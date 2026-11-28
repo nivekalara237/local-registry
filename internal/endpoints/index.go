@@ -324,6 +324,8 @@ func AddProductRoutes(reg *core.Registry) {
 	})
 }
 
+// AddProductSchemaRoutes fetch product card schema specification
+// GET /registry/json-schema
 func AddProductSchemaRoutes(reg *core.Registry) {
 	// l := reg.Layout
 	reg.AddRouteE("/registry/json-schema", "GET", func(s ...string) (any, error) {

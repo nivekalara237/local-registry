@@ -293,8 +293,7 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 	h := sha256.New()
 	size, err := io.Copy(io.MultiWriter(tmp, h), http.MaxBytesReader(w, r.Body, b.Limit))
 	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return nil, b.TooLarge
 		}
 		return nil, fmt.Errorf("reading upload body: %w", err)

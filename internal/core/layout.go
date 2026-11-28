@@ -27,7 +27,7 @@ func IsPublicFile(name string) bool {
 	if !fs.ValidPath(name) {
 		return false
 	}
-	for _, seg := range strings.Split(name, "/") {
+	for seg := range strings.SplitSeq(name, "/") {
 		if strings.HasPrefix(seg, ".") {
 			return false
 		}

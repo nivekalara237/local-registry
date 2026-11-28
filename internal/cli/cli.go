@@ -46,6 +46,20 @@ type arguments struct {
 
 	generateToken bool   // --disable-generate-token=false
 	tokenSource   string // where a configured token comes from, for the warning
+
+	storage storageArguments
+}
+
+type storageArguments struct {
+	stype     string // s3 | gcs | azureblob | d | g
+	bucket    string
+	prefix    string
+	downloads string // proxy | redirect
+	s3        struct {
+		region    string
+		endpoint  string
+		pathStyle bool
+	}
 }
 
 // limit turns a command-line value where 0 means "no limit" into an UploadConfig value,
@@ -86,6 +100,8 @@ func addFlags(fs *pflag.FlagSet) {
 	fs.String("audit-log", "", "audit log file (default <asset-path>/bin.local/audit.log)")
 	fs.String("public-url", "", "address clients reach the server at, e.g. https://registry.example.com: published artifacts.json paths become absolute URLs under it (default: relative paths)")
 	fs.Bool("disable-generate-token", true, "with =false, generate a random upload token at startup and print it on stdout only, unless a token is configured")
+
+	fs.String("storage-type", "disk", "")
 	fs.SortFlags = false
 	fs.VisitAll(func(f *pflag.Flag) {
 		f.Usage += " [env " + envName(f.Name) + "]"
