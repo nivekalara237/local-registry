@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/nivekalara237/local-registry/internal/storage"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -159,6 +160,20 @@ func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error
 	switch s.stype {
 	case "disk":
 		store = localregistry.NewDiskBackend(absAsset)
+	case "s3":
+		b, err := storage.NewAmazonS3(storage.S3Config{
+			Bucket:     s.bucket,
+			Prefix:     s.prefix,
+			Region:     s.s3.region,
+			Endpoint:   s.s3.endpoint,
+			PathStyle:  s.s3.pathStyle,
+			CheckWrite: args.uploadToken != "",
+		})
+		if err != nil {
+			return localregistry.Layout{}, err
+		}
+		store = b
+
 	default:
 		return localregistry.Layout{}, usagef("storage-type %q is not supported yet: use disk", s.stype)
 	}

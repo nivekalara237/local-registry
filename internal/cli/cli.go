@@ -51,16 +51,16 @@ type arguments struct {
 }
 
 type storageArguments struct {
-	stype   string // disk | s3
-	staging string // local | remote: where uploads wait for their publication
-	// bucket    string
-	// prefix    string
-	// downloads string // proxy | redirect
-	/*s3        struct {
+	stype     string // disk | s3
+	staging   string // local | remote: where uploads wait for their publication
+	bucket    string
+	prefix    string
+	downloads string // proxy | redirect
+	s3        struct {
 		region    string
 		endpoint  string
 		pathStyle bool
-	}*/
+	}
 }
 
 // limit turns a command-line value where 0 means "no limit" into an UploadConfig value,

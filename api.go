@@ -70,6 +70,10 @@ func NewDiskBackend(root string) Backend {
 	return storage.NewDisk(root)
 }
 
+func NewAmazonS3Backend(cfg storage.S3Config) Backend {
+	return storage.NewAmazonS3(cfg)
+}
+
 // NewLayoutWith is NewLayout with explicit backends: store holds the published versions,
 // staging the uploads waiting for their publication. Local temp files stay under assetPath.
 func NewLayoutWith(assetPath string, store, staging Backend) Layout {

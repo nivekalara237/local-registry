@@ -2,8 +2,19 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"fmt"
 	"io"
+	"net/http"
+	"os"
+	"strings"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 type S3Config struct {
@@ -16,10 +27,54 @@ type S3Config struct {
 }
 
 type S3Backend struct {
+	client     *s3.Client
+	uploader   any
+	downloader any
 }
 
-func NewAmazonS3(ctx context.Context, cfg S3Config) (*S3Backend, error) {
-	panic("TODO")
+func (b *S3Backend) PutFile(ctx context.Context, key, localPath string, opts PutOptions) error {
+	panic("implement me")
+}
+
+func NewAmazonS3(cfg S3Config) (*S3Backend, error) {
+	ctx := context.Background()
+	httpClient := http.DefaultClient
+	if os.Getenv("AWS_INSECURE_SKIP_VERIFY") == "true" {
+		httpClient = &http.Client{Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		}}
+	}
+	sdkConfig, err := config.LoadDefaultConfig(ctx,
+		config.WithRegion(cfg.Region),
+		config.WithHTTPClient(httpClient),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't load default configuration. Have you set up your AWS account %s", "?")
+	}
+
+	svc := s3.NewFromConfig(sdkConfig, func(options *s3.Options) {
+		if cfg.Endpoint != "" {
+			options.BaseEndpoint = aws.String(cfg.Endpoint)
+		}
+		options.UsePathStyle = cfg.PathStyle
+	})
+
+	backend := &S3Backend{
+		client:     svc,
+		uploader:   transfermanager.New(svc),
+		downloader: nil,
+	}
+
+	if cfg.CheckWrite {
+		key := "bin.local/.uploads-tmp/.check-" + rand.Text()
+		if err := backend.Put(ctx, key, strings.NewReader("ok"), 2, PutOptions{}); err != nil {
+			return nil, fmt.Errorf("s3: bucket %s is not writable: %w", cfg.Bucket, err)
+		}
+		if err := backend.Delete(ctx, key); err != nil {
+			return nil, fmt.Errorf("s3: bucket %s refuses deletes: %w", cfg.Bucket, err)
+		}
+	}
+	return backend, nil
 }
 
 // Stat runs HeadObject with ChecksumMode enabled; Sha256 is set only for single-part objects.
