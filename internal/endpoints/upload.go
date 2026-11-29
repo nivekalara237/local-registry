@@ -227,6 +227,18 @@ func (s *uploader) target(r *http.Request) (product, version, final, staging str
 	return product, version, final, staging, nil
 }
 
+// isPublished reports whether the version in final is published: its release.json exists. On a
+// store with directories (the disk), the version directory alone counts too: versions published
+// before release.json existed have none, and a rename cannot replace it. On an object store,
+// files without release.json are the leftovers of an interrupted publication, not a version.
+func isPublished(ctx context.Context, store storage.AbstractBackend, final string) (bool, error) {
+	ok, err := storage.Exists(ctx, store, path.Join(final, releaseFile))
+	if err != nil || ok || !store.Caps().AtomicRename {
+		return ok, err
+	}
+	return storage.DirExists(ctx, store, final)
+}
+
 func errPublished(product, version string) error {
 	return core.Errorf(http.StatusConflict, "version %s/%s is already published and cannot be changed", product, version)
 }
@@ -255,7 +267,7 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 	if name != artifactsFile && reservedFile(name) {
 		return nil, core.Errorf(http.StatusBadRequest, "%s is reserved: publishing writes it", name)
 	}
-	if published, err := storage.DirExists(ctx, store, final); err != nil || published {
+	if published, err := isPublished(ctx, store, final); err != nil || published {
 		if err != nil {
 			return nil, err
 		}
@@ -319,7 +331,7 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 
 	s.reg.UploadMu.Lock()
 	defer s.reg.UploadMu.Unlock()
-	if published, err := storage.DirExists(ctx, store, final); err != nil || published {
+	if published, err := isPublished(ctx, store, final); err != nil || published {
 		if err != nil {
 			return nil, err
 		}
@@ -404,7 +416,7 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 	s.reg.UploadMu.Lock()
 	defer s.reg.UploadMu.Unlock()
 
-	if published, err := storage.DirExists(contx, store, final); err != nil || published {
+	if published, err := isPublished(contx, store, final); err != nil || published {
 		if err != nil {
 			return nil, err
 		}

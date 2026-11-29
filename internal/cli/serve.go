@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -109,7 +110,12 @@ func isLoopback(addr string) bool {
 }
 
 func newServer() (*localregistry.LocalRegistryServer, error) {
-	server := localregistry.NewLocalRegistryServer(args.port, args.addr, args.absAsset)
+	l, err := newLayout(args.storage, args.absAsset)
+	if err != nil {
+		return nil, err
+	}
+	logStorage(args.storage, args.minFreeMB)
+	server := localregistry.NewLocalRegistryServerWith(args.port, args.addr, l)
 	if args.tlsCert != "" {
 		if err := server.SetTLS(args.tlsCert, args.tlsKey); err != nil {
 			return nil, err
@@ -141,11 +147,43 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 	server.AddProductSchema()
 	// Liveness probe (Docker HEALTHCHECK, load balancers): answers as soon as the server serves.
 	server.AddRoute("/healthz", "GET", func(...string) any { return map[string]string{"status": "ok"} })
-	l := server.Layout()
 	server.AddRouteE("/{product}/artifacts", "GET", fnGetArtifacts(l))
 	server.AddRouteE("/{product}/artifacts/{version}", "GET", fnGetArtifacts(l))
 	server.AddRouteE("/artifacts/all", "GET", fnGetAllArtifacts(l))
 	return server, nil
+}
+
+// newLayout builds the store storage-type names, then the layout storage-staging gives it.
+func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error) {
+	var store localregistry.Backend
+	switch s.stype {
+	case "disk":
+		store = localregistry.NewDiskBackend(absAsset)
+	default:
+		return localregistry.Layout{}, usagef("storage-type %q is not supported yet: use disk", s.stype)
+	}
+	return layoutFor(s, absAsset, store), nil
+}
+
+// layoutFor pairs store, which holds the published versions, with the staging backend, which
+// holds the uploads waiting for their publication. A remote staging is store itself: the same
+// bucket, so publishing copies server-side. A local staging is a disk backend on the asset path.
+// On the disk, both are the same backend and publishing renames.
+func layoutFor(s storageArguments, absAsset string, store localregistry.Backend) localregistry.Layout {
+	staging := store
+	if s.stype != "disk" && s.staging == "local" {
+		staging = localregistry.NewDiskBackend(absAsset)
+	}
+	return localregistry.NewLayoutWith(absAsset, store, staging)
+}
+
+// logStorage says where versions and uploads go; with a remote staging, min-free-mb only
+// protects the local temp files of the uploads.
+func logStorage(s storageArguments, minFreeMB int64) {
+	slog.Info("storage", "type", s.stype, "staging", s.staging)
+	if s.staging == "remote" && minFreeMB > 0 {
+		slog.Info("min-free-mb only covers bin.local/.uploads-tmp: the staging is remote")
+	}
 }
 
 // fnGetAllArtifacts returns the /artifacts/all route on the asset tree of l.

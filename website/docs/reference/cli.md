@@ -53,6 +53,8 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 | `--audit-log` | `LOCAL_REGISTRY_AUDIT_LOG` | `<asset-path>/bin.local/audit.log` | Audit log file. Refused inside `bin.local/assets/` or `assets/`, which are downloadable. |
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Address clients reach the server at, such as `https://registry.corp.example` (a path prefix is allowed). Makes the download URLs the server writes absolute. Empty: relative URLs. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false`: generate a random upload token at startup when none is configured. |
+| `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Where the published versions are stored. Only `disk` exists for now: the asset path. |
+| `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` for `disk` | Where uploads wait for their publication: `local` (the asset path) or `remote` (the storage of `storage-type`). `remote` needs an object storage. |
 | *(no flag)* | `LOCAL_REGISTRY_UPLOAD_TOKEN` | — | Upload token; config key `upload-token`. Empty: upload is disabled (`403`). |
 
 The quotas are explained in [Quotas and staging](../operations/quotas-and-staging.md).
@@ -135,6 +137,8 @@ audit-log               /srv/registry/bin.local/audit.log   default
 public-url              https://registry.corp.example        config file
 disable-generate-token  true                                default
 upload-token            set (token_id e2186dbdb1bb)         config file
+storage-type            disk                                default
+storage-staging         local                               default
 ```
 
 `-` means empty. `upload-token` reads `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only`, or `set (token_id …); generation skipped`. The token itself is never printed.
@@ -158,6 +162,9 @@ Any error stops the program before it starts, with exit code `2`, `Error: <messa
 | `<setting>: "<value>" is not a whole number` | Unparsable number from the environment or the file. |
 | `staging-ttl: "<value>" is not a duration such as 90m or 24h` | Unparsable duration. |
 | `disable-generate-token: "<value>" is not true or false` | Unparsable boolean. |
+| `storage-type "<value>" is not supported yet: use disk` | Only `disk` exists for now. |
+| `storage-staging must be local or remote, not "<value>"` | Unknown staging. |
+| `storage-staging=remote needs an object storage: with storage-type disk, use local` | A remote staging on the disk would be the asset path itself. |
 | `config file <file>: unknown setting "<key>"` | Unknown key in the file. |
 | `config file <file>: <reason>` | File missing, unreadable, or invalid YAML. |
 | `unknown flag: --<x>`, `unexpected argument "<x>" for "local-registry serve"`, `unknown command "<x>" for "local-registry"` | Command-line error. |

@@ -9,6 +9,8 @@ import (
 // noRename hides the Rename of a DiskBackend, as an object store has none.
 type noRename struct{ AbstractBackend }
 
+func (noRename) Caps() Capabilities { return Capabilities{} }
+
 // staged is a staged version and its files, release.json being the commit.
 var staged = map[string]string{
 	"bin.local/.uploads/p/v/a.bin":         "aaa",
@@ -105,5 +107,17 @@ func TestPromoteWithoutCommit(t *testing.T) {
 	}
 	if got := get(t, store, finalPrefix+"/a.bin"); got != "aaa" {
 		t.Fatalf("a.bin = %q", got)
+	}
+}
+
+func TestPromoteRemovesLeftovers(t *testing.T) {
+	staging, _ := newDisk(t, staged)
+	store, _ := newDisk(t, map[string]string{finalPrefix + "/old.bin": "interrupted"})
+	if err := Promote(context.Background(), staging, stagingPrefix, store, finalPrefix, stagedFiles, "release.json"); err != nil {
+		t.Fatal(err)
+	}
+	checkPromoted(t, store, staging)
+	if ok, _ := Exists(context.Background(), store, finalPrefix+"/old.bin"); ok {
+		t.Fatal("a leftover of an interrupted Promote joined the version")
 	}
 }

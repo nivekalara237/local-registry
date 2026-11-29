@@ -12,6 +12,9 @@ import (
 	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
+// releaseFile is the commit of a published version: a version exists only with it.
+const releaseFile = "release.json"
+
 // newestModTime is the latest modification time of the direct entries of prefix in b; an empty
 // prefix gives the zero time, so an empty staged version is always stale.
 func newestModTime(ctx context.Context, b storage.AbstractBackend, prefix string) (time.Time, error) {
@@ -69,6 +72,8 @@ func PurgeStaleUploads(reg *core.Registry, ttl time.Duration, now time.Time) {
 		}
 	}
 
+	purgeOrphans(ctx, reg, ttl, now)
+
 	tmps, _ := os.ReadDir(l.UploadTmpDir())
 	removed := 0
 	for _, e := range tmps {
@@ -82,6 +87,50 @@ func PurgeStaleUploads(reg *core.Registry, ttl time.Duration, now time.Time) {
 	}
 	if removed > 0 {
 		reg.Audit.Record(nil, "tmp_purged", map[string]any{"files": removed})
+	}
+}
+
+// purgeOrphans removes, from a store without directories, the version prefixes that have files
+// but no release.json and that nobody touched for longer than ttl: the leftovers of a
+// publication interrupted between the copy of the files and the commit. On a store with
+// directories (the disk), a version without release.json may be one published before
+// release.json existed: nothing is removed there.
+func purgeOrphans(ctx context.Context, reg *core.Registry, ttl time.Duration, now time.Time) {
+	l := reg.Layout
+	store := l.Store()
+	if store.Caps().AtomicRename {
+		return
+	}
+	products, _ := store.List(ctx, l.BinariesKey())
+	for _, product := range products {
+		if !product.IsDir {
+			continue
+		}
+		productDir := path.Join(l.BinariesKey(), product.Name)
+		versions, _ := store.List(ctx, productDir)
+		for _, version := range versions {
+			if !version.IsDir {
+				continue
+			}
+			dir := path.Join(productDir, version.Name)
+			if ok, err := storage.Exists(ctx, store, path.Join(dir, releaseFile)); err != nil || ok {
+				continue
+			}
+			newest, err := newestModTime(ctx, store, dir)
+			if err != nil || now.Sub(newest) <= ttl {
+				continue
+			}
+			bytes, files, _ := usage(ctx, store, dir)
+			if err := store.DeletePrefix(ctx, dir); err != nil {
+				slog.Error("orphan purge failed", "dir", dir, "error", err)
+				continue
+			}
+			reg.Audit.Record(nil, "orphan_purged", map[string]any{
+				"product": product.Name, "version": version.Name,
+				"files": files, "bytes": bytes,
+				"idle": now.Sub(newest).Round(time.Second).String(),
+			})
+		}
 	}
 }
 

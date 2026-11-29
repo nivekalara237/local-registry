@@ -27,17 +27,6 @@ const tokenKey = "upload-token"
 // minStagingTTL keeps the purge away from uploads still streaming (they may take 30 min).
 const minStagingTTL = time.Hour
 
-var stypes = map[string]bool{
-	"disk":         true,
-	"s3":           false,
-	"minio":        false,
-	"gcs":          false,
-	"azureblob":    false,
-	"alyiun-oss":   false,
-	"ovhblob":      false,
-	"digitalocean": false,
-}
-
 type arguments struct {
 	port        int
 	addr        string
@@ -62,7 +51,8 @@ type arguments struct {
 }
 
 type storageArguments struct {
-	stype     string // s3 | gcs | azureblob | d | g
+	stype     string // disk | s3
+	staging   string // local | remote: where uploads wait for their publication
 	bucket    string
 	prefix    string
 	downloads string // proxy | redirect
@@ -112,7 +102,8 @@ func addFlags(fs *pflag.FlagSet) {
 	fs.String("public-url", "", "address clients reach the server at, e.g. https://registry.example.com: published artifacts.json paths become absolute URLs under it (default: relative paths)")
 	fs.Bool("disable-generate-token", true, "with =false, generate a random upload token at startup and print it on stdout only, unless a token is configured")
 
-	fs.String("storage-type", "disk", "where versions are stored: disk (default)")
+	fs.String("storage-type", "disk", "where assets are stored: disk")
+	fs.String("storage-staging", "", "where uploads wait for their publication: local (the asset path) or remote (the storage of storage-type); default local for disk, remote for s3")
 	fs.SortFlags = false
 	fs.VisitAll(func(f *pflag.Flag) {
 		f.Usage += " [env " + envName(f.Name) + "]"
@@ -221,12 +212,7 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 	}
 	a.stagingTTL = ttl
 	a.storage.stype = str("storage-type")
-	k, ok := stypes[a.storage.stype]
-	if !ok {
-		errs = append(errs, fmt.Errorf("storage-type must be specified"))
-	} else if !k {
-		errs = append(errs, fmt.Errorf("storage-type %q is not or no yet supported", a.storage.stype))
-	}
+	a.storage.staging = str("storage-staging")
 	if len(errs) > 0 {
 		return a, usageError{errors.Join(errs...)}
 	}
@@ -311,11 +297,40 @@ func validate(a *arguments) error {
 	if rel, err := filepath.Rel(a.absAsset, a.auditLog); err == nil && localregistry.IsPublicFile(filepath.ToSlash(rel)) {
 		return usagef("audit-log %s would be downloadable: put it outside bin.local/assets and assets", a.auditLog)
 	}
-	switch a.storage.stype {
-	case "", "disk":
-		a.storage.stype = "disk"
+	return validateStorage(&a.storage)
+}
+
+// validateStorage checks storage-type and storage-staging, and fills their defaults.
+func validateStorage(s *storageArguments) error {
+	if s.stype == "" {
+		s.stype = "disk"
+	}
+	if err := resolveStaging(s); err != nil {
+		return err
+	}
+	if s.stype != "disk" {
+		return usagef("storage-type %q is not supported yet: use disk", s.stype)
+	}
+	return nil
+}
+
+// resolveStaging checks storage-staging against storage-type and fills its default: local for
+// the disk, remote for an object storage. An object storage takes both; the disk only local,
+// since a remote staging is the store itself.
+func resolveStaging(s *storageArguments) error {
+	switch s.staging {
+	case "":
+		s.staging = "local"
+		if s.stype != "disk" {
+			s.staging = "remote"
+		}
+	case "local":
+	case "remote":
+		if s.stype == "disk" {
+			return usagef("storage-staging=remote needs an object storage: with storage-type disk, use local")
+		}
 	default:
-		return usagef("storage-type %q is not supported yet: use disk", a.storage.stype)
+		return usagef("storage-staging must be local or remote, not %q", s.staging)
 	}
 	return nil
 }

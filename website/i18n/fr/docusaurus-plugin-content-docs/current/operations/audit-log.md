@@ -47,6 +47,7 @@ Chaque ligne a ces champs :
 | `publish_refused` | Une publication est refusée après authentification | `product`, `version`, `status`, `error`, `token_id` |
 | `staging_purged` | La purge a retiré une version en staging | `product`, `version`, `files`, `bytes`, `idle` |
 | `tmp_purged` | La purge a retiré des fichiers temporaires | `files` |
+| `orphan_purged` | La purge a retiré, d'un stockage objet, les fichiers d'une publication interrompue avant son `release.json` | `product`, `version`, `files`, `bytes`, `idle` |
 
 - `files` d'un événement `publish` liste `{name, size, sha256}` pour chaque fichier publié, y compris ceux qu'écrit le serveur : le `artifacts.json` réécrit, `artifacts.goreleaser.json`, `release.json` et un `checksums.txt` généré.
 - Pour un `500`, `error` contient la vraie cause. Le client n'a reçu que `internal error`.

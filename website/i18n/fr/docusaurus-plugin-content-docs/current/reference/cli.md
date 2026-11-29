@@ -53,6 +53,8 @@ Les options s'écrivent `--port 8077` ou `--port=8077` ; un seul tiret (`-port`)
 | `--audit-log` | `LOCAL_REGISTRY_AUDIT_LOG` | `<asset-path>/bin.local/audit.log` | Fichier du journal d'audit. Refusé dans `bin.local/assets/` ou `assets/`, qui sont téléchargeables. |
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Adresse par laquelle les clients joignent le serveur, comme `https://registry.corp.example` (un préfixe de chemin est permis). Rend absolues les URL de téléchargement écrites par le serveur. Vide : URL relatives. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false` : génère un jeton de dépôt aléatoire au démarrage quand aucun n'est configuré. |
+| `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Où sont rangées les versions publiées. Seul `disk` existe pour l'instant : l'asset path. |
+| `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` pour `disk` | Où les fichiers déposés attendent leur publication : `local` (l'asset path) ou `remote` (le stockage de `storage-type`). `remote` exige un stockage objet. |
 | *(pas d'option)* | `LOCAL_REGISTRY_UPLOAD_TOKEN` | — | Jeton de dépôt ; clé de configuration `upload-token`. Vide : dépôt désactivé (`403`). |
 
 Les quotas sont expliqués dans [Quotas et staging](../operations/quotas-and-staging.md).
@@ -135,6 +137,8 @@ audit-log               /srv/registry/bin.local/audit.log   default
 public-url              https://registry.corp.example        config file
 disable-generate-token  true                                default
 upload-token            set (token_id e2186dbdb1bb)         config file
+storage-type            disk                                default
+storage-staging         local                               default
 ```
 
 `-` signifie vide. `upload-token` vaut `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only` ou `set (token_id …); generation skipped`. Le jeton lui-même n'est jamais affiché.
@@ -158,6 +162,9 @@ Toute erreur arrête le programme avant son démarrage, avec le code de sortie `
 | `<setting>: "<value>" is not a whole number` | Nombre illisible dans l'environnement ou le fichier. |
 | `staging-ttl: "<value>" is not a duration such as 90m or 24h` | Durée illisible. |
 | `disable-generate-token: "<value>" is not true or false` | Booléen illisible. |
+| `storage-type "<value>" is not supported yet: use disk` | Seul `disk` existe pour l'instant. |
+| `storage-staging must be local or remote, not "<value>"` | Staging inconnu. |
+| `storage-staging=remote needs an object storage: with storage-type disk, use local` | Un staging distant sur le disque serait l'asset path lui-même. |
 | `config file <file>: unknown setting "<key>"` | Clé inconnue dans le fichier. |
 | `config file <file>: <reason>` | Fichier absent, illisible ou YAML invalide. |
 | `unknown flag: --<x>`, `unexpected argument "<x>" for "local-registry serve"`, `unknown command "<x>" for "local-registry"` | Erreur de ligne de commande. |

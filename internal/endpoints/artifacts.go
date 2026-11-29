@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -143,9 +144,7 @@ func rewriteArtifacts(published []artifact, baseURL string) ([]byte, error) {
 	out := make([]map[string]json.RawMessage, 0, len(published))
 	for _, a := range published {
 		fields := make(map[string]json.RawMessage, len(a.fields))
-		for k, v := range a.fields {
-			fields[k] = v
-		}
+		maps.Copy(fields, a.fields)
 		u, err := json.Marshal(baseURL + "/" + url.PathEscape(a.Name))
 		if err != nil {
 			return nil, err
@@ -180,6 +179,14 @@ func serveReleaseFile(l core.Layout) http.HandlerFunc {
 		}
 		dir, err := l.VersionKey(product, version)
 		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if ok, err := isPublished(r.Context(), l.Store(), dir); err != nil || !ok {
+			if err != nil {
+				core.WriteError(w, r, err)
+				return
+			}
 			http.NotFound(w, r)
 			return
 		}

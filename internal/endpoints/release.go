@@ -109,7 +109,7 @@ func ListRelease(l core.Layout, product, version, publicURL string) (*Release, e
 	fileURL := func(name string) string {
 		return releaseFilesURL(publicURL, product, version) + "/" + url.PathEscape(name)
 	}
-	if ok, err := storage.DirExists(ctx, store, dir); err != nil || !ok {
+	if ok, err := isPublished(ctx, store, dir); err != nil || !ok {
 		dir = l.LegacyVersionKey(product, version)
 		fileURL = func(name string) string {
 			return base + "/assets/binary/" + url.PathEscape(path.Join("assets", "binaries", product, version, name))
