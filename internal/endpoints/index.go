@@ -2,19 +2,20 @@ package endpoints
 
 import (
 	"cmp"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/nivekalara237/local-registry/internal/core"
+	"github.com/nivekalara237/local-registry/internal/storage"
 	"github.com/nivekalara237/local-registry/schema"
 )
 
@@ -62,21 +63,22 @@ func BuildIndex(l core.Layout, product string) (*ProductIndex, error) {
 	if product == reservedProduct {
 		return nil, core.ErrNotFound
 	}
-	dir, err := l.ProductDir(product)
+	ctx := context.TODO()
+	dir, err := l.ProductKey(product)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := l.Store().List(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
 	var docs []ReleaseDocument
 	for _, e := range entries {
-		if !e.IsDir() || !core.ValidName(e.Name()) || strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir || !core.ValidName(e.Name) || strings.HasPrefix(e.Name, ".") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name(), releaseFile))
-		if errors.Is(err, os.ErrNotExist) {
+		raw, err := l.Store().Get(ctx, path.Join(dir, e.Name, releaseFile))
+		if errors.Is(err, storage.ErrNotExist) {
 			continue // published before release.json existed
 		}
 		if err != nil {
@@ -86,7 +88,7 @@ func BuildIndex(l core.Layout, product string) (*ProductIndex, error) {
 		if err := json.Unmarshal(raw, &d); err != nil {
 			return nil, err
 		}
-		d.Version = e.Name() // the directory is the truth, as for every route
+		d.Version = e.Name // the directory is the truth, as for every route
 		docs = append(docs, d)
 	}
 	if len(docs) == 0 {
@@ -127,7 +129,7 @@ func BuildIndex(l core.Layout, product string) (*ProductIndex, error) {
 	}
 
 	idx.DisplayName = cardFrom.DisplayName
-	card, err := readProductFile(filepath.Join(dir, cardFrom.Version, productFile))
+	card, err := readProductFile(ctx, l.Store(), path.Join(dir, cardFrom.Version, productFile))
 	if err == nil && card != nil {
 		idx.Description, idx.License, idx.Install = card.Description, card.License, card.Install
 		if card.Owners != nil {
@@ -148,6 +150,7 @@ func BuildIndex(l core.Layout, product string) (*ProductIndex, error) {
 
 // writeIndex rewrites <product>/index.json from the disk, atomically.
 func writeIndex(l core.Layout, product string) error {
+	ctx := context.TODO()
 	idx, err := BuildIndex(l, product)
 	if err != nil {
 		return err
@@ -156,8 +159,8 @@ func writeIndex(l core.Layout, product string) error {
 	if err != nil {
 		return err
 	}
-	dir, _ := l.ProductDir(product)
-	return writeAtomic(filepath.Join(dir, indexFile), data)
+	dir, _ := l.ProductKey(product)
+	return putBytes(ctx, l.Store(), path.Join(dir, indexFile), data)
 }
 
 // ReadIndex returns <product>/index.json while it still matches the disk: the same versions
@@ -169,11 +172,12 @@ func ReadIndex(l core.Layout, product string) (*ProductIndex, error) {
 	if product == reservedProduct {
 		return nil, core.ErrNotFound
 	}
-	dir, err := l.ProductDir(product)
+	ctx := context.TODO()
+	dir, err := l.ProductKey(product)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, indexFile))
+	raw, err := l.Store().Get(ctx, path.Join(dir, indexFile))
 	if err != nil {
 		return BuildIndex(l, product)
 	}
@@ -199,26 +203,27 @@ func indexMatchesDisk(l core.Layout, dir, product string, idx *ProductIndex) (bo
 	for _, v := range idx.Versions {
 		listed[v.Version] = true
 	}
+	ctx := context.TODO()
 	if len(listed) != len(idx.Versions) {
 		return false, nil
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := l.Store().List(ctx, dir)
 	if err != nil {
 		return false, err
 	}
 	found := 0
 	for _, e := range entries {
-		if !e.IsDir() || !core.ValidName(e.Name()) || strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir || !core.ValidName(e.Name) || strings.HasPrefix(e.Name, ".") {
 			continue
 		}
-		_, err := os.Stat(filepath.Join(dir, e.Name(), releaseFile))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
+		ok, err := storage.Exists(ctx, l.Store(), path.Join(dir, e.Name, releaseFile))
 		if err != nil {
 			return false, err
 		}
-		if !listed[e.Name()] {
+		if !ok {
+			continue
+		}
+		if !listed[e.Name] {
 			return false, nil
 		}
 		found++
@@ -236,18 +241,19 @@ func indexMatchesDisk(l core.Layout, dir, product string, idx *ProductIndex) (bo
 // ListProducts summarises every product that has a version with a release.json, by name.
 func ListProducts(l core.Layout) ([]ProductSummary, error) {
 	out := []ProductSummary{}
-	entries, err := os.ReadDir(l.BinariesDir())
-	if errors.Is(err, os.ErrNotExist) {
+	ctx := context.TODO()
+	entries, err := l.Store().List(ctx, l.BinariesKey())
+	if errors.Is(err, storage.ErrNotExist) {
 		return out, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	for _, e := range entries {
-		if !e.IsDir() || !core.ValidName(e.Name()) || strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir || !core.ValidName(e.Name) || strings.HasPrefix(e.Name, ".") {
 			continue
 		}
-		idx, err := ReadIndex(l, e.Name())
+		idx, err := ReadIndex(l, e.Name)
 		if errors.Is(err, core.ErrNotFound) {
 			continue
 		}
@@ -264,6 +270,7 @@ func ListProducts(l core.Layout) ([]ProductSummary, error) {
 
 // ReadReleaseDocument returns the release.json of <product>/<version> ("latest" allowed) as is.
 func ReadReleaseDocument(l core.Layout, product, version string) (json.RawMessage, error) {
+	ctx := context.TODO()
 	if !core.ValidName(product) {
 		return nil, core.ErrNotFound
 	}
@@ -271,11 +278,11 @@ func ReadReleaseDocument(l core.Layout, product, version string) (json.RawMessag
 	if err != nil {
 		return nil, err
 	}
-	dir, err := l.VersionDir(product, version)
+	dir, err := l.VersionKey(product, version)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, releaseFile))
+	raw, err := l.Store().Get(ctx, path.Join(dir, releaseFile))
 	if err != nil {
 		return nil, err
 	}

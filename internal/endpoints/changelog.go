@@ -55,7 +55,7 @@ var sectionKinds = map[string]string{
 //     A security scope (fix(security): …) makes a security note; a breaking change
 //     (feat!: …) of an unknown type makes a changed note.
 func parseChangelog(text, version string) []Change {
-	var changes []Change
+	changes := []Change{}
 	section := "" // kind of the current Keep a Changelog section, if any
 	for line := range strings.Lines(versionSection(text, version)) {
 		line = strings.TrimRight(line, "\r\n")

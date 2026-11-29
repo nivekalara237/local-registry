@@ -67,6 +67,8 @@ A new server has **no route**: register the groups you need. The binary register
 | Function or method | Effect |
 | --- | --- |
 | `NewLocalRegistryServer(port int, addr, assetPath string) *LocalRegistryServer` | A server with no route, serving the tree under `assetPath` (absolute). |
+| `NewLocalRegistryServerWith(port int, addr string, l Layout) *LocalRegistryServer` | The same, on the layout `l` and its backends. See [Storage backends](#storage-backends). |
+| `Layout() Layout` | The layout the routes read and write. |
 | `SetTLS(certFile, keyFile string) error` | HTTPS only, TLS 1.2 or later. The pair is loaded now: a bad file fails here. |
 | `TLSEnabled() bool` | Whether `SetTLS` succeeded. |
 | `SetAuditLog(a *AuditLog)` | Send audit events to `a`. Without it, they go to `slog` (message `audit`). |
@@ -109,15 +111,16 @@ These functions read the tree directly, as the routes do.
 
 | Function | Returns |
 | --- | --- |
-| `NewLayout(assetPath string) Layout` | The paths of the tree: `Root`, `AssetsDir`, `BinariesDir`, `ProductDir`, `VersionDir`, `ArtifactsFile`, `StagingDir`, `UploadsDir`, `UploadTmpDir`. Path methods refuse invalid names with an error wrapping `ErrNotFound`. |
+| `NewLayout(assetPath string) Layout` | The tree under `assetPath`, stored on the disk. Local paths: `Root`, `AssetsDir`, `BinariesDir`, `ProductDir`, `VersionDir`, `ArtifactsFile`, `StagingDir`, `UploadsDir`, `UploadTmpDir`. Keys in the backends: `AssetsKey`, `BinariesKey`, `ProductKey`, `VersionKey`, `ArtifactsKey`, `StagingKey`, `UploadsKey`. Path and key methods refuse invalid names with an error wrapping `ErrNotFound`. |
 | `LatestVersion(l Layout, product string) (string, error)` | The version `<product>/release.json` designates; `ErrNotFound` when none. |
 | `ReadReleaseDocument(l Layout, product, version string) ([]byte, error)` | The `release.json` of a version, as stored; `latest` allowed. |
-| `BuildIndex(l Layout, product string) (*ProductIndex, error)` | The product's [index](./index-json.md), built from the disk. |
-| `ReadIndex(l Layout, product string) (*ProductIndex, error)` | What `GET /{product}/index` answers: `<product>/index.json` while it matches the disk, else `BuildIndex`. Writes nothing. |
+| `BuildIndex(l Layout, product string) (*ProductIndex, error)` | The product's [index](./index-json.md), built from the store. |
+| `ReadIndex(l Layout, product string) (*ProductIndex, error)` | What `GET /{product}/index` answers: `<product>/index.json` while it matches the store, else `BuildIndex`. Writes nothing. |
 | `ListProducts(l Layout) ([]ProductSummary, error)` | What `GET /products` answers. |
 | `ListRelease(l Layout, product, version, publicURL string) (*Release, error)` | What `POST /releases/{product}/{version}` answers. |
 | `ReadMetadata(l Layout, product, version string) (any, error)` | The decoded `metadata.json` of a version; `latest` or `""` for the latest. |
 | `(*Asset).FindAssetPaths(dir string)`, `(*Asset).FindAssetContents(dir string)` | The catalogue scan of `GET /artifacts/all`: paths, or contents. |
+| `(*Asset).FindAssetPathsIn(ctx, b Backend, prefix string)`, `(*Asset).FindAssetContentsIn(ctx, b Backend, prefix string)` | The same scan on the keys under `prefix` in `b`; the paths returned are keys. |
 
 ```go
 l := localregistry.NewLayout("/srv/registry")
@@ -130,10 +133,31 @@ var doc localregistry.ReleaseDocument
 err = json.Unmarshal(raw, &doc)
 ```
 
+## Storage backends
+
+A `Layout` keeps two backends: the **store** holds the published versions, the **staging** backend holds the uploaded files waiting for their publication. Request bodies always stream to `UploadTmpDir`, on the asset path, before they reach the staging backend.
+
+| Function or method | Returns |
+| --- | --- |
+| `NewDiskBackend(root string) Backend` | A backend that stores its keys as files under `root`, an existing directory. Keys go through an `os.Root`: neither `..` nor a symbolic link can lead outside `root`. |
+| `NewLayoutWith(assetPath string, store, staging Backend) Layout` | A layout on explicit backends. `NewLayout(p)` is `NewLayoutWith(p, d, d)`, with `d` a disk backend on `p`. |
+| `(Layout).Store() Backend`, `(Layout).Staging() Backend` | The two backends of a layout. |
+
+Only the disk backend exists for now. A version is published by renaming its staging directory when store and staging are the same disk backend; otherwise its files are copied, and `release.json` is written last, so a version without it is never visible.
+
+```go
+l := localregistry.NewLayoutWith("/srv/registry",
+	localregistry.NewDiskBackend("/mnt/published"), // published versions
+	localregistry.NewDiskBackend("/srv/registry"),  // staging
+)
+s := localregistry.NewLocalRegistryServerWith(8077, "0.0.0.0", l)
+```
+
 ## Types and helpers
 
 | Name | Meaning |
 | --- | --- |
+| `Backend` | Where a `Layout` stores its files. See [Storage backends](#storage-backends). |
 | `ReleaseDocument`, `ReleaseArtifact`, `ReleaseChecksums`, `Change` | [release.json](./release-json.md). |
 | `ProductIndex`, `IndexVersion`, `ProductSummary` | [index.json](./index-json.md) and `GET /products`. |
 | `ProductFile`, `Owner`, `Link` | [registry.yaml](./registry-yaml.md). |

@@ -10,13 +10,13 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nivekalara237/local-registry/internal/core"
+	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 type ProductQuery struct {
@@ -194,8 +194,8 @@ func (s *searchProductEntrypoint) parseQuery() (*ProductQuery, error) {
 
 	out := &ProductQuery{ApiVersion: APIVersion, Limit: params.limitValue(), Items: []ProductQueryItem{}}
 	raws := []rawProductItem{}
-	entries, err := os.ReadDir(s.layout.BinariesDir())
-	if errors.Is(err, os.ErrNotExist) {
+	entries, err := s.layout.Store().List(s.req.Context(), s.layout.BinariesKey())
+	if errors.Is(err, storage.ErrNotExist) {
 		return out, nil
 	}
 
@@ -204,10 +204,10 @@ func (s *searchProductEntrypoint) parseQuery() (*ProductQuery, error) {
 	}
 
 	for _, entry := range entries {
-		if !entry.IsDir() || !core.ValidName(entry.Name()) || strings.HasPrefix(entry.Name(), ".") {
+		if !entry.IsDir || !core.ValidName(entry.Name) || strings.HasPrefix(entry.Name, ".") {
 			continue
 		}
-		index, err := ReadIndex(s.layout, entry.Name())
+		index, err := ReadIndex(s.layout, entry.Name)
 		if errors.Is(err, core.ErrNotFound) {
 			continue
 		}

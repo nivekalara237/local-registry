@@ -18,7 +18,7 @@ type S3Config struct {
 type S3Backend struct {
 }
 
-func NewAmazonS3(ctx context.Context, cfg S3Backend) (*S3Backend, error) {
+func NewAmazonS3(ctx context.Context, cfg S3Config) (*S3Backend, error) {
 	panic("TODO")
 }
 

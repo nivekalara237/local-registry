@@ -2,14 +2,17 @@ package endpoints
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/url"
-	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 // ReleaseDocument is release.json: one published version, as the server describes it.
@@ -224,6 +227,7 @@ type goreleaserMetadata struct {
 
 // releaseInput is what buildRelease needs from a publish.
 type releaseInput struct {
+	store                 storage.AbstractBackend // the staging backend
 	dir, product, version string
 	filesURL              string // download URL of the files, without the trailing /name
 	tokenID               string
@@ -232,26 +236,26 @@ type releaseInput struct {
 	sums                  map[string]string
 }
 
-// buildRelease describes the staged version in in.dir: registry.yaml, the published entries
+// buildRelease describes the staged version in.dir: registry.yaml, the published entries
 // (of artifacts.json, or inferred from the files), and metadata.json and CHANGELOG.md when
 // they are there.
-func buildRelease(in releaseInput) (*ReleaseDocument, error) {
+func buildRelease(ctx context.Context, in releaseInput) (*ReleaseDocument, error) {
 	var meta goreleaserMetadata
-	if raw, err := os.ReadFile(filepath.Join(in.dir, metadataFile)); err == nil {
+	if raw, err := in.store.Get(ctx, path.Join(in.dir, metadataFile)); err == nil {
 		if err := json.Unmarshal(raw, &meta); err != nil {
 			return nil, unprocessable("metadata.json is not valid JSON")
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, storage.ErrNotExist) {
 		return nil, err
 	}
-	card, err := readProductFile(filepath.Join(in.dir, productFile))
+	card, err := readProductFile(ctx, in.store, path.Join(in.dir, productFile))
 	if err != nil {
 		return nil, err
 	}
 	changes := []Change{}
-	if text, err := os.ReadFile(filepath.Join(in.dir, changelogFile)); err == nil {
+	if text, err := in.store.Get(ctx, path.Join(in.dir, changelogFile)); err == nil {
 		changes = parseChangelog(string(text), in.version)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, storage.ErrNotExist) {
 		return nil, err
 	}
 
@@ -293,7 +297,7 @@ func buildRelease(in releaseInput) (*ReleaseDocument, error) {
 		case a.Type == "Checksum" && doc.Checksums == nil:
 			doc.Checksums = &ReleaseChecksums{Name: a.Name, URL: fileURL(a.Name)}
 		case artifactKinds[a.Type] != "":
-			info, err := os.Stat(filepath.Join(in.dir, a.Name))
+			info, err := in.store.Stat(ctx, path.Join(in.dir, a.Name))
 			if err != nil {
 				return nil, err
 			}
@@ -306,7 +310,7 @@ func buildRelease(in releaseInput) (*ReleaseDocument, error) {
 				OS:        nullable(a.Goos),
 				Arch:      nullable(a.Goarch),
 				Variant:   a.variant(),
-				Size:      info.Size(),
+				Size:      info.Size,
 				Sha256:    in.sums[a.Name],
 				URL:       fileURL(a.Name),
 			})

@@ -1,10 +1,13 @@
 package local_registry
 
 import (
+	"context"
+
 	"github.com/nivekalara237/local-registry/internal/audit"
 	"github.com/nivekalara237/local-registry/internal/core"
 	"github.com/nivekalara237/local-registry/internal/endpoints"
 	regfs "github.com/nivekalara237/local-registry/internal/fs"
+	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 // The library's public API. The implementation lives in internal/, which other modules cannot
@@ -41,6 +44,9 @@ type (
 	ProductFile = endpoints.ProductFile
 	Owner       = endpoints.Owner
 	Link        = endpoints.Link
+
+	// Backend is where a Layout stores the versions (see storage.AbstractBackend).
+	Backend = storage.AbstractBackend
 )
 
 // ErrNotFound makes an AddRouteE handler answer 404.
@@ -58,6 +64,17 @@ const (
 	DefaultMinFreeSpace    = regfs.DefaultMinFreeSpace
 	DefaultStagingTTL      = regfs.DefaultStagingTTL
 )
+
+// NewDiskBackend returns the backend that stores everything under root.
+func NewDiskBackend(root string) Backend {
+	return storage.NewDisk(root)
+}
+
+// NewLayoutWith is NewLayout with explicit backends: store holds the published versions,
+// staging the uploads waiting for their publication. Local temp files stay under assetPath.
+func NewLayoutWith(assetPath string, store, staging Backend) Layout {
+	return core.NewLayoutWith(assetPath, store, staging)
+}
 
 // NewLayout returns the asset tree under assetPath.
 func NewLayout(assetPath string) Layout { return core.NewLayout(assetPath) }
@@ -87,7 +104,7 @@ func ListRelease(l Layout, product, version, publicURL string) (*Release, error)
 
 // ReadMetadata returns the metadata.json of the published version <product>/<version> in l, decoded.
 func ReadMetadata(l Layout, product, version string) (any, error) {
-	return endpoints.ReadMetadata(l, product, version)
+	return endpoints.ReadMetadata(context.Background(), l, product, version)
 }
 
 // BuildIndex describes product from the disk: its versions that have a release.json, and its card.

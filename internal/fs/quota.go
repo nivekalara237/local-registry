@@ -1,14 +1,14 @@
 package fs
 
 import (
+	"context"
 	"errors"
-	"io/fs"
 	"net/http"
-	"os"
-	"path/filepath"
+	"path"
 	"time"
 
 	"github.com/nivekalara237/local-registry/internal/core"
+	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 // Defaults applied by the upload routes to the zero values of their configuration.
@@ -33,24 +33,14 @@ type Limits struct {
 	MaxStagingSize  int64 // the files staged for all versions (507 beyond)
 }
 
-// usage returns the total size and count of regular files under dir; a missing dir is empty.
-func usage(dir string) (bytes int64, files int, err error) {
-	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		bytes += info.Size()
+// usage returns the total size and count of the files under prefix in b; a missing prefix is empty.
+func usage(ctx context.Context, b storage.AbstractBackend, prefix string) (bytes int64, files int, err error) {
+	err = b.Walk(ctx, prefix, func(_ string, e storage.Entry) error {
+		bytes += e.Size
 		files++
 		return nil
 	})
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, storage.ErrNotExist) {
 		return 0, 0, nil
 	}
 	return bytes, files, err
@@ -64,19 +54,20 @@ type Budget struct {
 
 // UploadBudget applies the per-file, per-version and total staging quotas to the next file
 // named name in staging. A file replacing one of the same name does not count twice.
-func UploadBudget(cfg Limits, l core.Layout, product, version, staging, name string) (Budget, error) {
-	versionBytes, versionFiles, err := usage(staging)
+func UploadBudget(ctx context.Context, cfg Limits, l core.Layout, product, version, staging, name string) (Budget, error) {
+	st := l.Staging()
+	versionBytes, versionFiles, err := usage(ctx, st, staging)
 	if err != nil {
 		return Budget{}, err
 	}
-	allBytes, _, err := usage(l.UploadsDir())
+	allBytes, _, err := usage(ctx, st, l.UploadsKey())
 	if err != nil {
 		return Budget{}, err
 	}
 	var existing int64
 	replacing := false
-	if info, err := os.Stat(filepath.Join(staging, name)); err == nil && info.Mode().IsRegular() {
-		existing, replacing = info.Size(), true
+	if info, err := st.Stat(ctx, path.Join(staging, name)); err == nil {
+		existing, replacing = info.Size, true
 	}
 
 	if !replacing && cfg.MaxVersionFiles > 0 && versionFiles >= cfg.MaxVersionFiles {

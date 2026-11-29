@@ -67,6 +67,8 @@ Un nouveau serveur n'a **aucune route** : enregistrez les groupes dont vous avez
 | Fonction ou méthode | Effet |
 | --- | --- |
 | `NewLocalRegistryServer(port int, addr, assetPath string) *LocalRegistryServer` | Un serveur sans route, qui sert l'arborescence sous `assetPath` (absolu). |
+| `NewLocalRegistryServerWith(port int, addr string, l Layout) *LocalRegistryServer` | Idem, sur le layout `l` et ses backends. Consultez [Backends de stockage](#backends-de-stockage). |
+| `Layout() Layout` | Le layout que lisent et écrivent les routes. |
 | `SetTLS(certFile, keyFile string) error` | HTTPS uniquement, TLS 1.2 ou plus. La paire est chargée immédiatement : un mauvais fichier échoue ici. |
 | `TLSEnabled() bool` | Si `SetTLS` a réussi. |
 | `SetAuditLog(a *AuditLog)` | Envoie les événements d'audit à `a`. Sans lui, ils vont à `slog` (message `audit`). |
@@ -109,15 +111,16 @@ Ces fonctions lisent l'arborescence directement, comme le font les routes.
 
 | Fonction | Renvoie |
 | --- | --- |
-| `NewLayout(assetPath string) Layout` | Les chemins de l'arborescence : `Root`, `AssetsDir`, `BinariesDir`, `ProductDir`, `VersionDir`, `ArtifactsFile`, `StagingDir`, `UploadsDir`, `UploadTmpDir`. Les méthodes de chemin refusent les noms invalides avec une erreur qui enveloppe `ErrNotFound`. |
+| `NewLayout(assetPath string) Layout` | L'arborescence sous `assetPath`, stockée sur le disque. Chemins locaux : `Root`, `AssetsDir`, `BinariesDir`, `ProductDir`, `VersionDir`, `ArtifactsFile`, `StagingDir`, `UploadsDir`, `UploadTmpDir`. Clés dans les backends : `AssetsKey`, `BinariesKey`, `ProductKey`, `VersionKey`, `ArtifactsKey`, `StagingKey`, `UploadsKey`. Les méthodes de chemin et de clé refusent les noms invalides avec une erreur qui enveloppe `ErrNotFound`. |
 | `LatestVersion(l Layout, product string) (string, error)` | La version que désigne `<product>/release.json` ; `ErrNotFound` s'il n'y en a pas. |
 | `ReadReleaseDocument(l Layout, product, version string) ([]byte, error)` | Le `release.json` d'une version, tel que stocké ; `latest` accepté. |
-| `BuildIndex(l Layout, product string) (*ProductIndex, error)` | L'[index](./index-json.md) du produit, construit depuis le disque. |
-| `ReadIndex(l Layout, product string) (*ProductIndex, error)` | Ce que répond `GET /{product}/index` : `<product>/index.json` tant qu'il correspond au disque, sinon `BuildIndex`. N'écrit rien. |
+| `BuildIndex(l Layout, product string) (*ProductIndex, error)` | L'[index](./index-json.md) du produit, construit depuis le store. |
+| `ReadIndex(l Layout, product string) (*ProductIndex, error)` | Ce que répond `GET /{product}/index` : `<product>/index.json` tant qu'il correspond au store, sinon `BuildIndex`. N'écrit rien. |
 | `ListProducts(l Layout) ([]ProductSummary, error)` | Ce que répond `GET /products`. |
 | `ListRelease(l Layout, product, version, publicURL string) (*Release, error)` | Ce que répond `POST /releases/{product}/{version}`. |
 | `ReadMetadata(l Layout, product, version string) (any, error)` | Le `metadata.json` décodé d'une version ; `latest` ou `""` pour la dernière. |
 | `(*Asset).FindAssetPaths(dir string)`, `(*Asset).FindAssetContents(dir string)` | Le parcours du catalogue de `GET /artifacts/all` : chemins, ou contenus. |
+| `(*Asset).FindAssetPathsIn(ctx, b Backend, prefix string)`, `(*Asset).FindAssetContentsIn(ctx, b Backend, prefix string)` | Le même parcours sur les clés sous `prefix` dans `b` ; les chemins renvoyés sont des clés. |
 
 ```go
 l := localregistry.NewLayout("/srv/registry")
@@ -130,10 +133,31 @@ var doc localregistry.ReleaseDocument
 err = json.Unmarshal(raw, &doc)
 ```
 
+## Backends de stockage
+
+Un `Layout` garde deux backends : le **store** contient les versions publiées, le backend de **staging** contient les fichiers déposés en attente de publication. Le corps des requêtes est toujours écrit d'abord dans `UploadTmpDir`, sur l'asset path, avant d'atteindre le backend de staging.
+
+| Fonction ou méthode | Renvoie |
+| --- | --- |
+| `NewDiskBackend(root string) Backend` | Un backend qui stocke ses clés comme des fichiers sous `root`, un répertoire existant. Les clés passent par un `os.Root` : ni `..` ni un lien symbolique ne peut mener hors de `root`. |
+| `NewLayoutWith(assetPath string, store, staging Backend) Layout` | Un layout sur des backends explicites. `NewLayout(p)` équivaut à `NewLayoutWith(p, d, d)`, avec `d` un backend disque sur `p`. |
+| `(Layout).Store() Backend`, `(Layout).Staging() Backend` | Les deux backends d'un layout. |
+
+Seul le backend disque existe pour l'instant. Une version est publiée en renommant son répertoire de staging quand le store et le staging sont le même backend disque ; sinon ses fichiers sont copiés, et `release.json` est écrit en dernier : une version sans lui n'est jamais visible.
+
+```go
+l := localregistry.NewLayoutWith("/srv/registry",
+	localregistry.NewDiskBackend("/mnt/published"), // versions publiées
+	localregistry.NewDiskBackend("/srv/registry"),  // staging
+)
+s := localregistry.NewLocalRegistryServerWith(8077, "0.0.0.0", l)
+```
+
 ## Types et utilitaires
 
 | Nom | Signification |
 | --- | --- |
+| `Backend` | L'endroit où un `Layout` stocke ses fichiers. Consultez [Backends de stockage](#backends-de-stockage). |
 | `ReleaseDocument`, `ReleaseArtifact`, `ReleaseChecksums`, `Change` | [release.json](./release-json.md). |
 | `ProductIndex`, `IndexVersion`, `ProductSummary` | [index.json](./index-json.md) et `GET /products`. |
 | `ProductFile`, `Owner`, `Link` | [registry.yaml](./registry-yaml.md). |

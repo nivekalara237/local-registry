@@ -2,6 +2,8 @@ package endpoints
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -11,7 +13,7 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	"github.com/nivekalara237/local-registry/internal/audit"
 	"github.com/nivekalara237/local-registry/internal/core"
 	regfs "github.com/nivekalara237/local-registry/internal/fs"
+	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 const (
@@ -215,21 +218,13 @@ func (s *uploader) target(r *http.Request) (product, version, final, staging str
 		return "", "", "", "", core.Errorf(http.StatusBadRequest, "version name %s is reserved", version)
 	}
 	l := s.reg.Layout
-	if final, err = l.VersionDir(product, version); err != nil {
+	if final, err = l.VersionKey(product, version); err != nil {
 		return "", "", "", "", err
 	}
-	if staging, err = l.StagingDir(product, version); err != nil {
+	if staging, err = l.StagingKey(product, version); err != nil {
 		return "", "", "", "", err
 	}
 	return product, version, final, staging, nil
-}
-
-func exists(path string) (bool, error) {
-	_, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 func errPublished(product, version string) error {
@@ -246,6 +241,9 @@ type putResult struct {
 
 func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, error) {
 	cfg := s.cfg
+	ctx := r.Context()
+	l := s.reg.Layout
+	store, stagingStore := l.Store(), l.Staging()
 	product, version, final, staging, err := s.target(r)
 	if err != nil {
 		return nil, err
@@ -257,20 +255,20 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 	if name != artifactsFile && reservedFile(name) {
 		return nil, core.Errorf(http.StatusBadRequest, "%s is reserved: publishing writes it", name)
 	}
-	if published, err := exists(final); err != nil || published {
+	if published, err := storage.DirExists(ctx, store, final); err != nil || published {
 		if err != nil {
 			return nil, err
 		}
 		return nil, errPublished(product, version)
 	}
-	b, err := regfs.UploadBudget(cfg.limits(), s.reg.Layout, product, version, staging, name)
+	b, err := regfs.UploadBudget(ctx, cfg.limits(), l, product, version, staging, name)
 	if err != nil {
 		return nil, err
 	}
 	if r.ContentLength > b.Limit {
 		return nil, b.TooLarge
 	}
-	tmpDir := s.reg.Layout.UploadTmpDir()
+	tmpDir := l.UploadTmpDir()
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -321,39 +319,38 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 
 	s.reg.UploadMu.Lock()
 	defer s.reg.UploadMu.Unlock()
-	if published, err := exists(final); err != nil || published {
+	if published, err := storage.DirExists(ctx, store, final); err != nil || published {
 		if err != nil {
 			return nil, err
 		}
 		return nil, errPublished(product, version)
 	}
 	// Other uploads may have landed while this one streamed: check the quotas again, for good.
-	if b, err = regfs.UploadBudget(cfg.limits(), s.reg.Layout, product, version, staging, name); err != nil {
+	if b, err = regfs.UploadBudget(ctx, cfg.limits(), l, product, version, staging, name); err != nil {
 		return nil, err
 	}
 	if size > b.Limit {
 		return nil, b.TooLarge
 	}
 	if name == artifactsFile {
-		if err := checkUploadedArtifacts(tmp.Name(), staging, size); err != nil {
+		if err := checkUploadedArtifacts(ctx, stagingStore, tmp.Name(), staging, size); err != nil {
 			return nil, err
 		}
 		// Left by a publish that failed after its rewrite: it would shadow this upload.
-		if err := os.Remove(filepath.Join(staging, originalArtifactsFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := stagingStore.Delete(ctx, path.Join(staging, originalArtifactsFile)); err != nil {
 			return nil, err
 		}
 	}
-	dst := filepath.Join(staging, name)
-	replaced, err := exists(dst)
+	dst := path.Join(staging, name)
+	replaced, err := storage.Exists(ctx, stagingStore, dst)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(staging, 0o755); err != nil {
+
+	if err := stagingStore.PutFile(ctx, dst, tmp.Name(), storage.PutOptions{Sha256: sum}); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(tmp.Name(), dst); err != nil {
-		return nil, err
-	}
+
 	return &putResult{Name: name, Size: size, Sha256: sum, replaced: replaced}, nil
 }
 
@@ -375,7 +372,7 @@ type fileRecord struct {
 
 // checkUploadedArtifacts checks an artifacts.json being uploaded to staging: every file it
 // publishes must already be there, with its sha256.
-func checkUploadedArtifacts(file, staging string, size int64) error {
+func checkUploadedArtifacts(ctx context.Context, b storage.AbstractBackend, file, staging string, size int64) error {
 	if size > maxArtifactsSize {
 		return unprocessable("artifacts.json is larger than %d MiB", maxArtifactsSize>>20)
 	}
@@ -383,12 +380,15 @@ func checkUploadedArtifacts(file, staging string, size int64) error {
 	if err != nil {
 		return err
 	}
-	_, err = checkArtifacts(staging, data, nil)
+	_, err = checkArtifacts(ctx, b, staging, data, nil)
 	return err
 }
 
 func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResult, error) {
 	cfg := s.cfg
+	contx := r.Context()
+	layout := s.reg.Layout
+	store, stagingStore := layout.Store(), layout.Staging()
 	product, version, final, staging, err := s.target(r)
 	if err != nil {
 		return nil, err
@@ -404,14 +404,14 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 	s.reg.UploadMu.Lock()
 	defer s.reg.UploadMu.Unlock()
 
-	if published, err := exists(final); err != nil || published {
+	if published, err := storage.DirExists(contx, store, final); err != nil || published {
 		if err != nil {
 			return nil, err
 		}
 		return nil, errPublished(product, version)
 	}
-	entries, err := os.ReadDir(staging)
-	if errors.Is(err, os.ErrNotExist) {
+	entries, err := stagingStore.List(contx, staging)
+	if errors.Is(err, storage.ErrNotExist) {
 		return nil, core.Errorf(http.StatusNotFound, "nothing uploaded for %s/%s", product, version)
 	}
 	if err != nil {
@@ -419,18 +419,18 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 	}
 	var files []string
 	for _, e := range entries {
-		if e.Type().IsRegular() {
-			files = append(files, e.Name())
+		if !e.IsDir {
+			files = append(files, e.Name)
 		}
 	}
-	sums, checksums, err := checkRelease(staging, version, files)
+	sums, checksums, err := checkRelease(contx, stagingStore, staging, version, files)
 	if err != nil {
 		return nil, err
 	}
 	hasArtifacts := slices.Contains(files, artifactsFile)
 	var published []artifact
 	if hasArtifacts {
-		if published, files, err = rewriteStagedArtifacts(cfg, staging, product, version, files, sums); err != nil {
+		if published, files, err = rewriteStagedArtifacts(contx, stagingStore, cfg, staging, product, version, files, sums); err != nil {
 			return nil, err
 		}
 	}
@@ -452,39 +452,37 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 	if !slices.ContainsFunc(arts, func(a artifact) bool { return artifactKinds[a.Type] != "" }) {
 		return nil, unprocessable("no artifact to publish: upload at least one file besides %s", productFile)
 	}
-	if files, err = s.writeRelease(staging, product, version, arts, files, sums); err != nil {
+	if files, err = s.writeRelease(contx, stagingStore, staging, product, version, arts, files, sums); err != nil {
 		return nil, err
 	}
 	if generated != nil {
-		if err := writeAtomic(filepath.Join(staging, checksums), generated); err != nil {
+		if err := putBytes(contx, stagingStore, path.Join(staging, checksums), generated); err != nil {
 			return nil, err
 		}
 	}
 	records := make([]fileRecord, 0, len(files))
 	for _, f := range files {
-		info, err := os.Stat(filepath.Join(staging, f))
+		info, err := stagingStore.Stat(contx, path.Join(staging, f))
 		if err != nil {
 			return nil, err
 		}
-		records = append(records, fileRecord{Name: f, Size: info.Size(), Sha256: sums[f]})
+		records = append(records, fileRecord{Name: f, Size: info.Size, Sha256: sums[f]})
 	}
 
-	productDir := filepath.Dir(final)
-	if err := os.MkdirAll(productDir, 0o755); err != nil {
-		return nil, err
-	}
-	if err := os.Rename(staging, final); err != nil {
+	if err := storage.Promote(contx, stagingStore, staging, store, final, files, releaseFile); err != nil {
 		if generated != nil { // a later publish must not take it for an uploaded one
-			_ = os.Remove(filepath.Join(staging, checksums))
+			_ = stagingStore.Delete(contx, path.Join(staging, checksums))
 		}
 		return nil, err
 	}
+
+	productDir := path.Dir(final)
 	if latest {
-		if err := setLatest(productDir, final, hasArtifacts); err != nil {
+		if err := setLatest(contx, productDir, final, hasArtifacts, store); err != nil {
 			return nil, fmt.Errorf("version published but latest not updated: %w", err)
 		}
 	}
-	if err := writeIndex(s.reg.Layout, product); err != nil {
+	if err := writeIndex(layout, product); err != nil {
 		return nil, fmt.Errorf("version published but %s not updated: %w", indexFile, err)
 	}
 	return &publishResult{Product: product, Version: version, Files: files, Latest: latest, records: records}, nil
@@ -493,16 +491,17 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 // setLatest makes the published version in final the latest of the product in productDir:
 // <product>/release.json is its release.json, and <product>/artifacts.json its artifacts.json,
 // or no file when it has none. release.json, the mark LatestVersion reads, is written last.
-func setLatest(productDir, final string, hasArtifacts bool) error {
-	latestArtifacts := filepath.Join(productDir, artifactsFile)
+func setLatest(ctx context.Context, productDir, final string, hasArtifacts bool, backend storage.AbstractBackend) error {
+	latestArtifacts := path.Join(productDir, artifactsFile)
 	if hasArtifacts {
-		if err := copyAtomic(filepath.Join(final, artifactsFile), latestArtifacts); err != nil {
+		if err := backend.Copy(ctx, path.Join(final, artifactsFile), latestArtifacts); err != nil {
 			return err
 		}
-	} else if err := os.Remove(latestArtifacts); err != nil && !errors.Is(err, os.ErrNotExist) {
+	} else if err := backend.Delete(ctx, latestArtifacts); err != nil {
 		return err
 	}
-	return copyAtomic(filepath.Join(final, releaseFile), filepath.Join(productDir, releaseFile))
+	return backend.Copy(ctx, path.Join(final, releaseFile),
+		path.Join(productDir, releaseFile))
 }
 
 // writeChecksums is the checksums file of files, as goreleaser writes it: one
@@ -527,7 +526,7 @@ func unchecked(name string) bool {
 // checkRelease refuses (422) a staged release whose files do not agree: registry.yaml is
 // required; the checksums file, artifacts.json and metadata.json are checked when they are
 // there. It returns the sha256 of every file, and the name of the checksums file ("" for none).
-func checkRelease(dir, version string, files []string) (map[string]string, string, error) {
+func checkRelease(ctx context.Context, b storage.AbstractBackend, dir, version string, files []string) (map[string]string, string, error) {
 	var checksums string
 	for _, f := range files {
 		if strings.HasSuffix(strings.ToLower(f), "checksums.txt") {
@@ -543,14 +542,14 @@ func checkRelease(dir, version string, files []string) (map[string]string, strin
 
 	sums := make(map[string]string, len(files))
 	for _, f := range files {
-		got, err := fileSha256(filepath.Join(dir, f))
+		got, err := fileSha256(ctx, b, path.Join(dir, f))
 		if err != nil {
 			return nil, "", err
 		}
 		sums[f] = got
 	}
 	if checksums != "" {
-		listed, err := readChecksums(filepath.Join(dir, checksums))
+		listed, err := readChecksums(ctx, b, path.Join(dir, checksums))
 		if err != nil {
 			return nil, "", unprocessable("%s: %v", checksums, err)
 		}
@@ -569,7 +568,7 @@ func checkRelease(dir, version string, files []string) (map[string]string, strin
 	}
 
 	if slices.Contains(files, metadataFile) {
-		raw, err := os.ReadFile(filepath.Join(dir, metadataFile))
+		raw, err := b.Get(ctx, path.Join(dir, metadataFile))
 		if err != nil {
 			return nil, "", err
 		}
@@ -591,8 +590,8 @@ func checkRelease(dir, version string, files []string) (map[string]string, strin
 }
 
 // readChecksums parses "<sha256>  <name>" lines, as written by goreleaser and sha256sum.
-func readChecksums(path string) (map[string]string, error) {
-	f, err := os.Open(path)
+func readChecksums(ctx context.Context, b storage.AbstractBackend, path string) (map[string]string, error) {
+	f, err := b.Open(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -614,8 +613,8 @@ func readChecksums(path string) (map[string]string, error) {
 	return sums, sc.Err()
 }
 
-func fileSha256(path string) (string, error) {
-	f, err := os.Open(path)
+func fileSha256(ctx context.Context, b storage.AbstractBackend, path string) (string, error) {
+	f, err := b.Open(ctx, path)
 	if err != nil {
 		return "", err
 	}
@@ -630,25 +629,25 @@ func fileSha256(path string) (string, error) {
 // rewriteStagedArtifacts checks the staged artifacts.json against the staged files, then
 // replaces it by its rewritten form and keeps the uploaded one as artifacts.goreleaser.json.
 // It returns the published entries and the staged file names, and updates sums to match.
-func rewriteStagedArtifacts(cfg UploadConfig, staging, product, version string, files []string, sums map[string]string) ([]artifact, []string, error) {
+func rewriteStagedArtifacts(ctx context.Context, b storage.AbstractBackend, cfg UploadConfig, staging, product, version string, files []string, sums map[string]string) ([]artifact, []string, error) {
 	// An artifacts.goreleaser.json in staging was left by a publish that failed after its
 	// rewrite (uploading artifacts.json removes it): it is the uploaded artifacts.json.
-	original := filepath.Join(staging, originalArtifactsFile)
-	source := filepath.Join(staging, artifactsFile)
+	original := path.Join(staging, originalArtifactsFile)
+	source := path.Join(staging, artifactsFile)
 	hadOriginal := slices.Contains(files, originalArtifactsFile)
 	if hadOriginal {
 		source = original
 	}
-	if info, err := os.Stat(source); err != nil {
+	if info, err := b.Stat(ctx, source); err != nil {
 		return nil, nil, err
-	} else if info.Size() > maxArtifactsSize {
+	} else if info.Size > maxArtifactsSize {
 		return nil, nil, unprocessable("artifacts.json is larger than %d MiB", maxArtifactsSize>>20)
 	}
-	data, err := os.ReadFile(source)
+	data, err := b.Get(ctx, source)
 	if err != nil {
 		return nil, nil, err
 	}
-	published, err := checkArtifacts(staging, data, sums)
+	published, err := checkArtifacts(ctx, b, staging, data, sums)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -668,13 +667,13 @@ func rewriteStagedArtifacts(cfg UploadConfig, staging, product, version string, 
 		return nil, nil, err
 	}
 	if !hadOriginal {
-		if err := writeAtomic(original, data); err != nil {
+		if err := putBytes(ctx, b, original, data); err != nil {
 			return nil, nil, err
 		}
 		files = append(files, originalArtifactsFile)
 		slices.Sort(files)
 	}
-	if err := writeAtomic(filepath.Join(staging, artifactsFile), rewritten); err != nil {
+	if err := putBytes(ctx, b, path.Join(staging, artifactsFile), rewritten); err != nil {
 		return nil, nil, err
 	}
 	sums[originalArtifactsFile] = hexSha256(data)
@@ -687,43 +686,14 @@ func hexSha256(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// copyAtomic copies src over dst through a temp file and a rename, so readers never see half a file.
-func copyAtomic(src, dst string) error {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	return writeAtomic(dst, data)
-}
-
-// writeAtomic writes data to dst through a temp file and a rename, so readers never see half a file.
-func writeAtomic(dst string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), dst)
-}
-
 // writeRelease writes release.json into staging, from the staged files and the published
 // entries (of artifacts.json, or inferred). It returns the staged file names and updates sums to match.
-func (s *uploader) writeRelease(staging, product, version string, published []artifact, files []string, sums map[string]string) ([]string, error) {
-	doc, err := buildRelease(releaseInput{
+func (s *uploader) writeRelease(ctx context.Context, b storage.AbstractBackend, staging, product, version string, published []artifact, files []string, sums map[string]string) ([]string, error) {
+	doc, err := buildRelease(ctx, releaseInput{
 		dir: staging, product: product, version: version,
 		filesURL: releaseFilesURL(s.cfg.PublicURL, product, version),
 		tokenID:  s.tid, now: time.Now(), published: published, sums: sums,
+		store: b,
 	})
 	if err != nil {
 		return nil, err
@@ -732,7 +702,7 @@ func (s *uploader) writeRelease(staging, product, version string, published []ar
 	if err != nil {
 		return nil, err
 	}
-	if err := writeAtomic(filepath.Join(staging, releaseFile), data); err != nil {
+	if err := putBytes(ctx, b, path.Join(staging, releaseFile), data); err != nil {
 		return nil, err
 	}
 	if !slices.Contains(files, releaseFile) { // else left by a publish that failed later
@@ -741,4 +711,9 @@ func (s *uploader) writeRelease(staging, product, version string, published []ar
 	}
 	sums[releaseFile] = hexSha256(data)
 	return files, nil
+}
+
+// putBytes replaces key of b with data, atomically.
+func putBytes(ctx context.Context, b storage.AbstractBackend, key string, data []byte) error {
+	return b.Put(ctx, key, bytes.NewReader(data), int64(len(data)), storage.PutOptions{})
 }

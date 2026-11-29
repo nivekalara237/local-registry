@@ -141,38 +141,43 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 	server.AddProductSchema()
 	// Liveness probe (Docker HEALTHCHECK, load balancers): answers as soon as the server serves.
 	server.AddRoute("/healthz", "GET", func(...string) any { return map[string]string{"status": "ok"} })
-	server.AddRouteE("/{product}/artifacts", "GET", fnGetArtifacts)
-	server.AddRouteE("/{product}/artifacts/{version}", "GET", fnGetArtifacts)
-	server.AddRouteE("/artifacts/all", "GET", fnGetAllArtifacts)
+	l := server.Layout()
+	server.AddRouteE("/{product}/artifacts", "GET", fnGetArtifacts(l))
+	server.AddRouteE("/{product}/artifacts/{version}", "GET", fnGetArtifacts(l))
+	server.AddRouteE("/artifacts/all", "GET", fnGetAllArtifacts(l))
 	return server, nil
 }
 
-func fnGetAllArtifacts(vps ...string) (any, error) {
-	asset := &localregistry.Asset{}
-
-	return asset.FindAssetContents(localregistry.NewLayout(args.absAsset).AssetsDir())
+// fnGetAllArtifacts returns the /artifacts/all route on the asset tree of l.
+func fnGetAllArtifacts(l localregistry.Layout) func(...string) (any, error) {
+	return func(...string) (any, error) {
+		return (&localregistry.Asset{}).FindAssetContentsIn(context.TODO(), l.Store(), l.AssetsKey())
+	}
 }
 
-func fnGetArtifacts(pvs ...string) (any, error) {
-	var version string
-	var product string
-	if len(pvs) > 0 {
-		product = pvs[0]
+// fnGetArtifacts returns the /{product}/artifacts[/{version}] route on the asset tree of l.
+func fnGetArtifacts(l localregistry.Layout) func(...string) (any, error) {
+	return func(pvs ...string) (any, error) {
+		var version string
+		var product string
+		if len(pvs) > 0 {
+			product = pvs[0]
+		}
+		if len(pvs) > 1 {
+			version = pvs[1]
+		}
+		artifactsFile, err := l.ArtifactsKey(product, version)
+		if err != nil {
+			return nil, err
+		}
+		file, err := l.Store().Get(context.TODO(), artifactsFile)
+		if err != nil {
+			return nil, err
+		}
+		var res any
+		if err := json.Unmarshal(file, &res); err != nil {
+			return nil, err
+		}
+		return res, nil
 	}
-	if len(pvs) > 1 {
-		version = pvs[1]
-	}
-	artifactsFile, err := localregistry.NewLayout(args.absAsset).ArtifactsFile(product, version)
-	if err != nil {
-		return nil, err
-	}
-	file, err := os.ReadFile(artifactsFile)
-	if err != nil {
-		return nil, err
-	}
-	var res any
-	if err := json.Unmarshal(file, &res); err != nil {
-		return nil, err
-	}
-	return res, nil
 }

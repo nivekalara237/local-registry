@@ -50,7 +50,8 @@ func TestServeDefaultsAndFlags(t *testing.T) {
 	a := *r.served
 	if a.absAsset != dir || a.addr != "localhost" || a.port != 8077 || a.maxUploadMB != 200 ||
 		a.maxVersionMB != 2048 || a.maxVersionFiles != 100 || a.maxStagingMB != 10240 || a.minFreeMB != 1024 ||
-		a.stagingTTL != 24*time.Hour || a.auditLog != filepath.Join(dir, "bin.local", "audit.log") || a.uploadToken != "" {
+		a.stagingTTL != 24*time.Hour || a.auditLog != filepath.Join(dir, "bin.local", "audit.log") || a.uploadToken != "" ||
+		a.storage.stype != "disk" {
 		t.Fatalf("defaults = %+v", a)
 	}
 
@@ -177,6 +178,8 @@ func TestUsageErrors(t *testing.T) {
 		{"config nested key", nil, []string{"serve", "--config", nested}, `unknown setting "tls.cert"`},
 		{"config missing", nil, []string{"serve", "--config", filepath.Join(dir, "none.yaml")}, "config file"},
 		{"config broken", nil, []string{"serve", "--config", broken}, "config file"},
+		{"storage type s3", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3"}, `storage-type "s3" is not supported yet`},
+		{"storage type env", map[string]string{"LOCAL_REGISTRY_STORAGE_TYPE": "gcs"}, []string{"serve", "--asset-path", dir}, `storage-type "gcs"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -224,6 +227,7 @@ func TestConfigCommand(t *testing.T) {
 		"address", "0.0.0.0", "env LOCAL_REGISTRY_ADDRESS",
 		"max-upload-mb", "50", "flag",
 		"staging-ttl", "24h0m0s", "default",
+		"storage-type", "disk",
 		"upload-token", "set (token_id " + "", // token_id value checked below
 	} {
 		if !strings.Contains(r.stdout, want) {

@@ -1,17 +1,17 @@
 package endpoints
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/nivekalara237/local-registry/internal/storage"
 
 	"github.com/nivekalara237/local-registry/internal/core"
 )
@@ -46,12 +46,14 @@ func isChecksumName(name string) bool {
 // copies the release.json of the version there), when that version is published. It answers
 // ErrNotFound when no version is latest.
 func LatestVersion(l core.Layout, product string) (string, error) {
-	productDir, err := l.ProductDir(product)
+	ctx := context.TODO()
+	store := l.Store()
+	productDir, err := l.ProductKey(product)
 	if err != nil {
 		return "", err
 	}
-	raw, err := os.ReadFile(filepath.Join(productDir, releaseFile))
-	if errors.Is(err, os.ErrNotExist) {
+	raw, err := store.Get(ctx, path.Join(productDir, releaseFile))
+	if errors.Is(err, storage.ErrNotExist) {
 		return "", core.ErrNotFound
 	}
 	if err != nil {
@@ -66,8 +68,8 @@ func LatestVersion(l core.Layout, product string) (string, error) {
 	if !core.ValidName(doc.Version) || reservedFile(doc.Version) {
 		return "", core.ErrNotFound
 	}
-	if _, err := os.Stat(filepath.Join(productDir, doc.Version, releaseFile)); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+	if _, err := store.Stat(ctx, path.Join(productDir, doc.Version, releaseFile)); err != nil {
+		if errors.Is(err, storage.ErrNotExist) {
 			return "", core.ErrNotFound
 		}
 		return "", err
@@ -100,32 +102,33 @@ func ListRelease(l core.Layout, product, version, publicURL string) (*Release, e
 	if err != nil {
 		return nil, err
 	}
+	ctx := context.TODO()
+	store := l.Store()
+	dir, _ := l.VersionKey(product, version)
 	base := strings.TrimRight(publicURL, "/")
-
-	dir, _ := l.VersionDir(product, version)
 	fileURL := func(name string) string {
 		return releaseFilesURL(publicURL, product, version) + "/" + url.PathEscape(name)
 	}
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		dir = filepath.Join(l.Root(), "assets", "binaries", product, version)
+	if ok, err := storage.DirExists(ctx, store, dir); err != nil || !ok {
+		dir = l.LegacyVersionKey(product, version)
 		fileURL = func(name string) string {
 			return base + "/assets/binary/" + url.PathEscape(path.Join("assets", "binaries", product, version, name))
 		}
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := store.List(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
 	rel := &Release{TagName: version, Assets: []ReleaseAsset{}}
 	for _, e := range entries {
-		if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") {
+		if e.IsDir || strings.HasPrefix(e.Name, ".") {
 			continue
 		}
 		rel.Assets = append(rel.Assets, ReleaseAsset{
-			ID:         uuid.NewSHA1(assetNamespace, []byte(product+"/"+version+"/"+e.Name())).String(),
-			Name:       e.Name(),
-			URL:        fileURL(e.Name()),
-			IsChecksum: isChecksumName(e.Name()),
+			ID:         uuid.NewSHA1(assetNamespace, []byte(product+"/"+version+"/"+e.Name)).String(),
+			Name:       e.Name,
+			URL:        fileURL(e.Name),
+			IsChecksum: isChecksumName(e.Name),
 		})
 	}
 	return rel, nil
@@ -133,7 +136,7 @@ func ListRelease(l core.Layout, product, version, publicURL string) (*Release, e
 
 // ReadMetadata returns the metadata.json of the published version <product>/<version> in l
 // ("latest" or "" for the latest one), decoded.
-func ReadMetadata(l core.Layout, product, version string) (any, error) {
+func ReadMetadata(ctx context.Context, l core.Layout, product, version string) (any, error) {
 	if !core.ValidName(product) {
 		return nil, core.ErrNotFound
 	}
@@ -141,11 +144,11 @@ func ReadMetadata(l core.Layout, product, version string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := l.VersionDir(product, version)
+	dir, err := l.VersionKey(product, version)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, metadataFile))
+	raw, err := l.Store().Get(ctx, path.Join(dir, metadataFile))
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +182,7 @@ func AddReleaseRoutes(reg *core.Registry, publicURL string) {
 		core.WriteJSON(w, http.StatusOK, rel)
 	})
 	reg.Mux.HandleFunc("GET /artifacts/metadatas/{product}", func(w http.ResponseWriter, r *http.Request) {
-		meta, err := ReadMetadata(l, r.PathValue("product"), r.URL.Query().Get("version"))
+		meta, err := ReadMetadata(r.Context(), l, r.PathValue("product"), r.URL.Query().Get("version"))
 		if err != nil {
 			core.WriteError(w, r, err)
 			return

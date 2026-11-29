@@ -66,6 +66,19 @@ func NewLocalRegistryServer(port int, addr, absoluteAssetPath string) *LocalRegi
 	}
 }
 
+// NewLocalRegistryServerWith is NewLocalRegistryServer on the layout l, whose backends may be
+// other than the disk (see NewLayoutWith).
+func NewLocalRegistryServerWith(port int, addr string, l Layout) *LocalRegistryServer {
+	reg := core.NewRegistry(l.Root())
+	reg.Layout = l
+	return &LocalRegistryServer{port: port, address: addr, reg: reg}
+}
+
+// Layout returns the asset tree the routes read and write.
+func (s *LocalRegistryServer) Layout() Layout {
+	return s.reg.Layout
+}
+
 // Handler returns the routes registered so far, without logging or listening.
 func (s *LocalRegistryServer) Handler() http.Handler {
 	return s.reg.Mux

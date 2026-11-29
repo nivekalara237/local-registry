@@ -2,17 +2,18 @@ package endpoints
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
+	"path"
 	"slices"
 	"strings"
 
 	"github.com/nivekalara237/local-registry/internal/core"
+	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 const (
@@ -92,7 +93,7 @@ func parseArtifacts(data []byte) ([]artifact, error) {
 // checkArtifacts parses artifacts.json and checks that every file it publishes is staged in dir,
 // with the sha256 its extra.Checksum gives. sums holds the sha256 of staged files already
 // hashed; the others are hashed here. It returns the published entries.
-func checkArtifacts(dir string, data []byte, sums map[string]string) ([]artifact, error) {
+func checkArtifacts(ctx context.Context, b storage.AbstractBackend, dir string, data []byte, sums map[string]string) ([]artifact, error) {
 	arts, err := parseArtifacts(data)
 	if err != nil {
 		return nil, err
@@ -113,8 +114,8 @@ func checkArtifacts(dir string, data []byte, sums map[string]string) ([]artifact
 		}
 		seen[a.Name] = true
 
-		info, err := os.Lstat(filepath.Join(dir, a.Name))
-		if errors.Is(err, os.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
+		_, err := b.Stat(ctx, path.Join(dir, a.Name))
+		if errors.Is(err, storage.ErrNotExist) {
 			return nil, unprocessable("artifacts.json references %s, which is not uploaded: upload every file first, artifacts.json last", a.Name)
 		}
 		if err != nil {
@@ -123,7 +124,7 @@ func checkArtifacts(dir string, data []byte, sums map[string]string) ([]artifact
 		if want := a.sha256(); want != "" {
 			got, ok := sums[a.Name]
 			if !ok {
-				if got, err = fileSha256(filepath.Join(dir, a.Name)); err != nil {
+				if got, err = fileSha256(ctx, b, path.Join(dir, a.Name)); err != nil {
 					return nil, err
 				}
 			}
@@ -177,11 +178,11 @@ func serveReleaseFile(l core.Layout) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		dir, err := l.VersionDir(product, version)
+		dir, err := l.VersionKey(product, version)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		core.ServeFile(w, r, dir, name)
+		core.ServeFile(w, r, l.Store(), path.Join(dir, name))
 	}
 }
