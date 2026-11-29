@@ -70,6 +70,8 @@ func printConfig(w io.Writer, v *viper.Viper, fs *pflag.FlagSet, a arguments) {
 		{"public-url", a.publicURL},
 		{"disable-generate-token", fmt.Sprint(!a.generateToken)},
 		{tokenKey, token},
+		{"storage-type", a.storage.stype},
+		{"storage-staging", a.storage.staging},
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "SETTING\tVALUE\tSOURCE")

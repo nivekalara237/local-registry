@@ -3,9 +3,12 @@ package core
 import (
 	"fmt"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -27,7 +30,7 @@ func IsPublicFile(name string) bool {
 	if !fs.ValidPath(name) {
 		return false
 	}
-	for _, seg := range strings.Split(name, "/") {
+	for seg := range strings.SplitSeq(name, "/") {
 		if strings.HasPrefix(seg, ".") {
 			return false
 		}
@@ -48,11 +51,37 @@ func IsPublicFile(name string) bool {
 // Path methods validate their names and return an error wrapping ErrNotFound for a name
 // that is not a single safe segment.
 type Layout struct {
-	root string
+	root           string
+	store, staging storage.AbstractBackend
 }
 
 func NewLayout(assetPath string) Layout {
-	return Layout{root: assetPath}
+	d := storage.NewDisk(assetPath)
+	return Layout{
+		root:    assetPath,
+		store:   d,
+		staging: d,
+	}
+}
+
+// NewLayoutWith is NewLayout with explicit backends: store holds the published versions,
+// staging the uploads not yet published. assetPath still holds the local temp files.
+func NewLayoutWith(assetPath string, store, staging storage.AbstractBackend) Layout {
+	return Layout{
+		root:    assetPath,
+		store:   store,
+		staging: staging,
+	}
+}
+
+// Store is getter of backend of the published versions
+func (l Layout) Store() storage.AbstractBackend {
+	return l.store
+}
+
+// Staging is getter of backend of the uploaded files waiting for their publication
+func (l Layout) Staging() storage.AbstractBackend {
+	return l.staging
 }
 
 // Root is the asset path.
@@ -60,61 +89,117 @@ func (l Layout) Root() string {
 	return l.root
 }
 
-// AssetsDir is the tree walked by the catalogue (/artifacts/all).
-func (l Layout) AssetsDir() string {
-	return filepath.Join(l.root, "bin.local", "assets")
-}
+// AssetsKey is the key of the tree walked by the catalogue (/artifacts/all).
+func (l Layout) AssetsKey() string { return "bin.local/assets" }
 
-func (l Layout) BinariesDir() string {
-	return filepath.Join(l.AssetsDir(), "binaries")
-}
+// BinariesKey is the key under which every product lives.
+func (l Layout) BinariesKey() string { return "bin.local/assets/binaries" }
 
-func (l Layout) ProductDir(product string) (string, error) {
+// UploadsKey is the key of the staging area, outside AssetsKey.
+func (l Layout) UploadsKey() string { return "bin.local/.uploads" }
+
+// ProductKey is the key of <product>; an unsafe name gives an error wrapping ErrNotFound.
+func (l Layout) ProductKey(product string) (string, error) {
 	if !ValidName(product) {
 		return "", fmt.Errorf("product %q: %w", product, ErrNotFound)
 	}
-	return filepath.Join(l.BinariesDir(), product), nil
+	return path.Join(l.BinariesKey(), product), nil
 }
 
-func (l Layout) VersionDir(product, version string) (string, error) {
-	dir, err := l.ProductDir(product)
+// VersionKey is the key of the published <product>/<version>.
+func (l Layout) VersionKey(product, version string) (string, error) {
+	productDir, err := l.ProductKey(product)
 	if err != nil {
 		return "", err
 	}
 	if !ValidName(version) {
-		return "", fmt.Errorf("version %q: %w", version, ErrNotFound)
+		return "", fmt.Errorf("version %q, %w", version, ErrNotFound)
 	}
-	return filepath.Join(dir, version), nil
+	return path.Join(productDir, version), nil
+}
+
+// ArtifactsKey is ArtifactsFile as a key.
+func (l Layout) ArtifactsKey(product, version string) (string, error) {
+	var dir string
+	var err error
+	if version == "" || version == "latest" {
+		dir, err = l.ProductKey(product)
+	} else {
+		dir, err = l.VersionKey(product, version)
+	}
+	if err != nil {
+		return "", err
+	}
+	return path.Join(dir, "artifacts.json"), nil
+}
+
+// StagingKey is StagingDir as a key, in the Staging backend.
+func (l Layout) StagingKey(product, version string) (string, error) {
+	if !ValidName(product) || !ValidName(version) {
+		return "", fmt.Errorf("staging %q/%q: %w", product, version, ErrNotFound)
+	}
+	return path.Join(l.UploadsKey(), product, version), nil
+}
+
+// LegacyVersionKey is where versions lived before bin.local: assets/binaries/<product>/<version>.
+// Its names are not validated: callers check them first.
+func (l Layout) LegacyVersionKey(product, version string) string {
+	return path.Join("assets", "binaries", product, version)
+}
+
+// abs is the local path of key under the asset path.
+func (l Layout) abs(key string) string {
+	return filepath.Join(l.root, filepath.FromSlash(key))
+}
+
+// AssetsDir is the tree walked by the catalogue (/artifacts/all).
+func (l Layout) AssetsDir() string { return l.abs(l.AssetsKey()) }
+
+// BinariesDir is BinariesKey as a local path.
+func (l Layout) BinariesDir() string {
+	return l.abs(l.BinariesKey())
+}
+
+// ProductDir is ProductKey as a local path.
+func (l Layout) ProductDir(product string) (string, error) {
+	k, err := l.ProductKey(product)
+	if err != nil {
+		return "", err
+	}
+	return l.abs(k), nil
+}
+
+// VersionDir is VersionKey as a local path.
+func (l Layout) VersionDir(product, version string) (string, error) {
+	k, err := l.VersionKey(product, version)
+	if err != nil {
+		return "", err
+	}
+	return l.abs(k), nil
 }
 
 // ArtifactsFile is <product>/artifacts.json for version "" or "latest", else <product>/<version>/artifacts.json.
 func (l Layout) ArtifactsFile(product, version string) (string, error) {
-	if version == "" || version == "latest" {
-		dir, err := l.ProductDir(product)
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(dir, "artifacts.json"), nil
-	}
-	dir, err := l.VersionDir(product, version)
+	k, err := l.ArtifactsKey(product, version)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "artifacts.json"), nil
+	return l.abs(k), nil
 }
 
 // StagingDir holds the files PUT for a version until it is published. It lives in
 // bin.local/.uploads, outside AssetsDir, so the catalogue never sees half an upload.
 func (l Layout) StagingDir(product, version string) (string, error) {
-	if !ValidName(product) || !ValidName(version) {
-		return "", fmt.Errorf("staging %q/%q: %w", product, version, ErrNotFound)
+	k, err := l.StagingKey(product, version)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(l.UploadsDir(), product, version), nil
+	return l.abs(k), nil
 }
 
 // UploadsDir holds every StagingDir; its total size is what UploadConfig.MaxStagingSize caps.
 func (l Layout) UploadsDir() string {
-	return filepath.Join(l.root, "bin.local", ".uploads")
+	return l.abs(l.UploadsKey())
 }
 
 // UploadTmpDir receives request bodies while they stream in, before they move to a StagingDir.

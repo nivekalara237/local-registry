@@ -8,6 +8,7 @@ import (
 
 	"github.com/nivekalara237/local-registry/internal/core"
 	regfs "github.com/nivekalara237/local-registry/internal/fs"
+	"github.com/nivekalara237/local-registry/internal/storage"
 	"github.com/nivekalara237/local-registry/internal/testutil"
 )
 
@@ -51,6 +52,50 @@ func TestPurgeStaleUploads(t *testing.T) {
 	if len(events) != 2 || events[0]["event"] != "staging_purged" || events[0]["product"] != "gitlab" ||
 		events[0]["version"] != "v1" || events[0]["bytes"] != float64(5) || events[0]["files"] != float64(1) ||
 		events[1]["event"] != "tmp_purged" || events[1]["files"] != float64(1) {
+		t.Fatalf("audit events = %v", events)
+	}
+}
+
+// objectStore hides the directories of a DiskBackend, as an object store has none.
+type objectStore struct{ storage.AbstractBackend }
+
+func (objectStore) Caps() storage.Capabilities { return storage.Capabilities{} }
+
+func TestPurgeOrphanVersions(t *testing.T) {
+	root, storeDir := t.TempDir(), t.TempDir()
+	s := core.NewRegistry(root)
+	a, auditPath := testutil.TempAudit(t)
+	s.Audit = a
+	s.Layout = core.NewLayoutWith(root, objectStore{storage.NewDisk(storeDir)}, storage.NewDisk(root))
+
+	bins := filepath.Join(storeDir, "bin.local", "assets", "binaries")
+	orphan := filepath.Join(bins, "gitlab", "v1", "a.bin")
+	recent := filepath.Join(bins, "gitlab", "v2", "a.bin")
+	published := filepath.Join(bins, "gitlab", "v0")
+	testutil.WriteFile(t, orphan, "12345")
+	testutil.WriteFile(t, recent, "x")
+	testutil.WriteFile(t, filepath.Join(published, "a.bin"), "x")
+	testutil.WriteFile(t, filepath.Join(published, "release.json"), "{}")
+	testutil.WriteFile(t, filepath.Join(bins, "gitlab", "release.json"), "{}") // latest, not a version
+	for _, p := range []string{orphan, filepath.Join(published, "a.bin"), filepath.Join(published, "release.json")} {
+		testutil.Age(t, p, 48*time.Hour)
+	}
+
+	regfs.PurgeStaleUploads(s, 24*time.Hour, time.Now())
+
+	for path, wantExists := range map[string]bool{
+		filepath.Dir(orphan):              false,
+		recent:                            true, // may be a publication in progress
+		filepath.Join(published, "a.bin"): true,
+		filepath.Join(bins, "gitlab", "release.json"): true,
+	} {
+		if _, err := os.Stat(path); (err == nil) != wantExists {
+			t.Errorf("%s: exists = %v, want %v", path, err == nil, wantExists)
+		}
+	}
+	events := testutil.ReadAudit(t, auditPath)
+	if len(events) != 1 || events[0]["event"] != "orphan_purged" || events[0]["product"] != "gitlab" ||
+		events[0]["version"] != "v1" || events[0]["bytes"] != float64(5) || events[0]["files"] != float64(1) {
 		t.Fatalf("audit events = %v", events)
 	}
 }

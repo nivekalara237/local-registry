@@ -2,13 +2,16 @@ package cli
 
 import (
 	"encoding/json"
-	localregistry "github.com/nivekalara237/local-registry"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	localregistry "github.com/nivekalara237/local-registry"
+	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 func writeFile(t *testing.T, path, content string) {
@@ -35,7 +38,7 @@ func setup(t *testing.T) (string, http.Handler) {
 	writeFile(t, filepath.Join(root, "assets/binaries/gitlab/v0.0.9/tool_linux"), "BIN")
 
 	old := args
-	args = arguments{port: 0, addr: "localhost", absAsset: root}
+	args = arguments{port: 0, addr: "localhost", absAsset: root, storage: storageArguments{stype: "disk", staging: "local"}}
 	t.Cleanup(func() { args = old })
 	s, err := newServer()
 	if err != nil {
@@ -176,6 +179,49 @@ func TestReleaseRoutes(t *testing.T) {
 	get(t, h, http.MethodGet, "/artifacts/metadatas/gitlab?version=v0.1.0", &meta)
 	if meta["project_name"] != "tool" {
 		t.Fatalf("metadata = %v", meta)
+	}
+}
+
+func TestNewLayout(t *testing.T) {
+	root := t.TempDir()
+	l, err := newLayout(storageArguments{stype: "disk", staging: "local"}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := l.Staging().Put(ctx, "bin.local/.uploads/p/v/a", strings.NewReader("a"), 1, storage.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "bin.local/.uploads/p/v/a")); err != nil {
+		t.Fatalf("staging is not the asset path: %v", err)
+	}
+	if got, err := l.Store().Get(ctx, "bin.local/.uploads/p/v/a"); err != nil || string(got) != "a" {
+		t.Fatalf("store and staging differ on disk: %q, %v", got, err)
+	}
+	if _, err := newLayout(storageArguments{stype: "s3", staging: "remote"}, root); err == nil {
+		t.Fatal("newLayout accepted s3")
+	}
+}
+
+func TestLayoutForObjectStorage(t *testing.T) {
+	root := t.TempDir()
+	bucket := localregistry.NewDiskBackend(t.TempDir()) // stands for an s3 bucket
+
+	l := layoutFor(storageArguments{stype: "s3", staging: "remote"}, root, bucket)
+	if l.Store() != bucket || l.Staging() != bucket {
+		t.Fatal("remote staging: store and staging must be the same bucket")
+	}
+
+	l = layoutFor(storageArguments{stype: "s3", staging: "local"}, root, bucket)
+	if l.Store() != bucket || l.Staging() == bucket {
+		t.Fatal("local staging: the staging must not be the bucket")
+	}
+	ctx := t.Context()
+	if err := l.Staging().Put(ctx, "bin.local/.uploads/p/v/a", strings.NewReader("a"), 1, storage.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "bin.local/.uploads/p/v/a")); err != nil {
+		t.Fatalf("local staging is not the asset path: %v", err)
 	}
 }
 

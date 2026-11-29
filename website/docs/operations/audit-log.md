@@ -47,6 +47,7 @@ Events:
 | `publish_refused` | A publish is refused after authentication | `product`, `version`, `status`, `error`, `token_id` |
 | `staging_purged` | The purge removed a staged version | `product`, `version`, `files`, `bytes`, `idle` |
 | `tmp_purged` | The purge removed temporary files | `files` |
+| `orphan_purged` | The purge removed, from an object storage, the files of a publication interrupted before its `release.json` | `product`, `version`, `files`, `bytes`, `idle` |
 
 - `files` of a `publish` event lists `{name, size, sha256}` for every published file, including the files the server writes: the rewritten `artifacts.json`, `artifacts.goreleaser.json`, `release.json` and a generated `checksums.txt`.
 - For a `500`, `error` holds the real cause. The client only received `internal error`.

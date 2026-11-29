@@ -119,3 +119,27 @@ func TestAPINotFound(t *testing.T) {
 		t.Fatalf("ListProducts on an empty asset path = %+v, %v", products, err)
 	}
 }
+
+func TestAPIServerOnOtherBackends(t *testing.T) {
+	root, store := t.TempDir(), t.TempDir()
+	testutil.StubFreeSpace(t, 1<<40, true)
+	l := NewLayoutWith(root, NewDiskBackend(store), NewDiskBackend(t.TempDir()))
+	s := NewLocalRegistryServerWith(0, "localhost", l)
+	if s.Layout().Store() != l.Store() || s.Layout().Staging() != l.Staging() {
+		t.Fatal("the server does not use the given layout")
+	}
+	s.AddUploadRoutes(UploadConfig{Token: testutil.TestToken})
+	testutil.PutAll(t, s.Handler(), "v0.1.0", testutil.Release())
+	testutil.PublishOK(t, s.Handler(), "/gitlab/artifacts/v0.1.0/publish?latest=true")
+
+	if v, err := LatestVersion(s.Layout(), "gitlab"); err != nil || v != "v0.1.0" {
+		t.Fatalf("LatestVersion = %q, %v", v, err)
+	}
+	// The published version lives in the store, not on the asset path.
+	if _, err := os.Stat(filepath.Join(store, "bin.local", "assets", "binaries", "gitlab", "v0.1.0", "release.json")); err != nil {
+		t.Fatalf("release.json not in the store: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "bin.local", "assets")); err == nil {
+		t.Fatal("the asset path received published files")
+	}
+}

@@ -2,6 +2,7 @@ package endpoints
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nivekalara237/local-registry/internal/storage"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -135,9 +137,9 @@ func parseProductFile(data []byte) (*ProductFile, error) {
 }
 
 // readProductFile reads the registry.yaml at path; a missing file gives nil, nil.
-func readProductFile(path string) (*ProductFile, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+func readProductFile(ctx context.Context, b storage.AbstractBackend, path string) (*ProductFile, error) {
+	data, err := b.Get(ctx, path)
+	if errors.Is(err, storage.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {

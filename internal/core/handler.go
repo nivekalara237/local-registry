@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/nivekalara237/local-registry/internal/audit"
+	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 // ErrNotFound makes an AddRouteE handler answer 404. Errors wrapping
@@ -123,14 +124,14 @@ func (s *Registry) AddRouteE(uri, method string, f func(...string) (any, error))
 // The file is opened through an os.Root, so a symbolic link cannot lead outside the asset path.
 func (s *Registry) AddFileRoute(uri, method, filename string) {
 	s.Mux.HandleFunc(pattern(uri, method), func(writer http.ResponseWriter, req *http.Request) {
-		root := s.Layout.Root()
+		bcknd := s.Layout.Store()
 		if uri == "" {
 			pwd, err := os.Getwd()
 			if err != nil {
 				http.Error(writer, "internal error", http.StatusInternalServerError)
 				return
 			}
-			root = pwd
+			bcknd = storage.NewDisk(pwd)
 		}
 
 		// PathValue has already decoded the name once (%2F → /); it is not decoded again,
@@ -140,28 +141,29 @@ func (s *Registry) AddFileRoute(uri, method, filename string) {
 			http.NotFound(writer, req)
 			return
 		}
-		ServeFile(writer, req, root, name)
+		ServeFile(writer, req, bcknd, name)
 	})
 }
 
-// ServeFile sends name, a slash-separated path relative to root, as an attachment.
-// It is opened through an os.Root: a symbolic link cannot lead outside root.
-// A missing file, a directory or any other non-regular file answers 404.
-func ServeFile(w http.ResponseWriter, req *http.Request, root, name string) {
-	r, err := os.OpenRoot(root)
+// ServeFile sends key of b as an attachment. A missing key, a directory or any other
+// non-regular file answers 404. Range and conditional requests are handled by http.ServeContent.
+func ServeFile(w http.ResponseWriter, req *http.Request, backend storage.AbstractBackend, key string) {
+	ctx := req.Context()
+	info, err := backend.Stat(ctx, key)
 	if err != nil {
 		http.NotFound(w, req)
 		return
 	}
-	defer r.Close()
-	fsys := r.FS()
-	info, err := fs.Stat(fsys, name)
-	if err != nil || !info.Mode().IsRegular() {
+
+	object, err := backend.Open(ctx, key)
+	if err != nil {
 		http.NotFound(w, req)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(name)}))
-	http.ServeFileFS(w, req, fsys, name)
+	w.Header().Set("Content-Disposition",
+		mime.FormatMediaType("attachment",
+			map[string]string{"filename": path.Base(key)}))
+	http.ServeContent(w, req, path.Base(key), info.ModTime, object)
 }

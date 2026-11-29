@@ -1,13 +1,15 @@
 package endpoints
 
 import (
+	"context"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 type AssetPath struct {
@@ -27,82 +29,92 @@ type Asset struct {
 }
 
 func (a *Asset) FindAssetPaths(rootDir string) ([]AssetPath, error) {
+	paths, err := a.FindAssetPathsIn(context.TODO(), storage.NewDisk(rootDir), "")
+	if err != nil {
+		return nil, err
+	}
+	abs := func(key string) string {
+		if key == "" {
+			return ""
+		}
+		return filepath.Join(rootDir, filepath.FromSlash(key))
+	}
+	for i := range paths {
+		p := &paths[i]
+		if p.Provider == "." { // files right under rootDir
+			p.Provider = filepath.Base(rootDir)
+		}
+		p.ArtifactPath, p.MetadataPath, p.ChecksumsPath = abs(p.ArtifactPath), abs(p.MetadataPath), abs(p.ChecksumsPath)
+	}
+	return paths, nil
+}
+
+func (a *Asset) FindAssetContents(rootDir string) ([]AssetContents, error) {
+	contents, err := a.FindAssetContentsIn(context.TODO(), storage.NewDisk(rootDir), "")
+	for i := range contents {
+		if contents[i].Provider == "." { // files right under rootDir
+			contents[i].Provider = filepath.Base(rootDir)
+		}
+	}
+	return contents, err
+}
+
+// FindAssetPathsIn is FindAssetPaths on the keys under prefix in b; the paths it returns are keys.
+func (a *Asset) FindAssetPathsIn(ctx context.Context, b storage.AbstractBackend, prefix string) ([]AssetPath, error) {
 	byDir := make(map[string]*AssetPath)
-
-	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	entry := func(dir string) *AssetPath {
+		e, ok := byDir[dir]
+		if !ok {
+			e = &AssetPath{Provider: path.Base(dir)}
+			byDir[dir] = e
 		}
-
-		if d.IsDir() {
-			return nil
-		}
-
+		return e
+	}
+	err := b.Walk(ctx, prefix, func(key string, e storage.Entry) error {
+		dir := path.Dir(key)
 		switch {
-		case d.Name() == "artifacts.json", d.Name() == "metadata.json":
-			dir := filepath.Dir(path)
-			entry, ok := byDir[dir]
-			if !ok {
-				entry = &AssetPath{Provider: filepath.Base(dir)}
-				byDir[dir] = entry
-			}
-			if d.Name() == "artifacts.json" {
-				entry.ArtifactPath = path
-			}
-			if d.Name() == "metadata.json" {
-				entry.MetadataPath = path
-			}
-
-		case strings.HasSuffix(strings.ToLower(d.Name()), "_checksums.txt"):
-			dir := filepath.Dir(path)
-			entry, ok := byDir[dir]
-			if !ok {
-				entry = &AssetPath{Provider: filepath.Base(dir)}
-				byDir[dir] = entry
-			}
-			entry.ChecksumsPath = path
+		case e.Name == "artifacts.json":
+			entry(dir).ArtifactPath = key
+		case e.Name == "metadata.json":
+			entry(dir).MetadataPath = key
+		case strings.HasSuffix(strings.ToLower(e.Name), "_checksums.txt"):
+			entry(dir).ChecksumsPath = key
 		}
 		return nil
 	})
-
 	if err != nil {
 		return nil, fmt.Errorf("Asset-Path: %w", err)
 	}
-
-	// Sorted by directory, so the catalogue is stable from one call to the next.
 	out := make([]AssetPath, 0, len(byDir))
 	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
 		out = append(out, *byDir[dir])
 	}
-
 	return out, nil
 }
 
-func (a *Asset) FindAssetContents(rootDir string) ([]AssetContents, error) {
-	assetPaths, err := a.FindAssetPaths(rootDir)
+// FindAssetContentsIn is FindAssetContents on the keys under prefix in b.
+func (a *Asset) FindAssetContentsIn(ctx context.Context, b storage.AbstractBackend, prefix string) ([]AssetContents, error) {
+	paths, err := a.FindAssetPathsIn(ctx, b, prefix)
 	if err != nil {
 		return nil, err
 	}
+	read := func(key string) string {
+		data, _ := b.Get(ctx, key)
+		return string(data)
+	}
 	var out []AssetContents
-	for _, p := range assetPaths {
-		var assetcontents AssetContents
+	for _, p := range paths {
+		c := AssetContents{Provider: p.Provider}
 		if p.ArtifactPath != "" {
-			assetcontents.ArtifactJson = a.readFileContent(p.ArtifactPath)
+			c.ArtifactJson = read(p.ArtifactPath)
 		}
 		if p.MetadataPath != "" {
-			assetcontents.MetadataJson = a.readFileContent(p.MetadataPath)
+			c.MetadataJson = read(p.MetadataPath)
 		}
 		if p.ChecksumsPath != "" {
-			assetcontents.ChecksumsText = a.readFileContent(p.ChecksumsPath)
+			c.ChecksumsText = read(p.ChecksumsPath)
 		}
-		assetcontents.Provider = p.Provider
-		out = append(out, assetcontents)
+		out = append(out, c)
 	}
-
 	return out, nil
-}
-
-func (a *Asset) readFileContent(path string) string {
-	content, _ := os.ReadFile(path)
-	return string(content)
 }

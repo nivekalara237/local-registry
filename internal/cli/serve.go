@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -109,7 +110,12 @@ func isLoopback(addr string) bool {
 }
 
 func newServer() (*localregistry.LocalRegistryServer, error) {
-	server := localregistry.NewLocalRegistryServer(args.port, args.addr, args.absAsset)
+	l, err := newLayout(args.storage, args.absAsset)
+	if err != nil {
+		return nil, err
+	}
+	logStorage(args.storage, args.minFreeMB)
+	server := localregistry.NewLocalRegistryServerWith(args.port, args.addr, l)
 	if args.tlsCert != "" {
 		if err := server.SetTLS(args.tlsCert, args.tlsKey); err != nil {
 			return nil, err
@@ -141,38 +147,75 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 	server.AddProductSchema()
 	// Liveness probe (Docker HEALTHCHECK, load balancers): answers as soon as the server serves.
 	server.AddRoute("/healthz", "GET", func(...string) any { return map[string]string{"status": "ok"} })
-	server.AddRouteE("/{product}/artifacts", "GET", fnGetArtifacts)
-	server.AddRouteE("/{product}/artifacts/{version}", "GET", fnGetArtifacts)
-	server.AddRouteE("/artifacts/all", "GET", fnGetAllArtifacts)
+	server.AddRouteE("/{product}/artifacts", "GET", fnGetArtifacts(l))
+	server.AddRouteE("/{product}/artifacts/{version}", "GET", fnGetArtifacts(l))
+	server.AddRouteE("/artifacts/all", "GET", fnGetAllArtifacts(l))
 	return server, nil
 }
 
-func fnGetAllArtifacts(vps ...string) (any, error) {
-	asset := &localregistry.Asset{}
-
-	return asset.FindAssetContents(localregistry.NewLayout(args.absAsset).AssetsDir())
+// newLayout builds the store storage-type names, then the layout storage-staging gives it.
+func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error) {
+	var store localregistry.Backend
+	switch s.stype {
+	case "disk":
+		store = localregistry.NewDiskBackend(absAsset)
+	default:
+		return localregistry.Layout{}, usagef("storage-type %q is not supported yet: use disk", s.stype)
+	}
+	return layoutFor(s, absAsset, store), nil
 }
 
-func fnGetArtifacts(pvs ...string) (any, error) {
-	var version string
-	var product string
-	if len(pvs) > 0 {
-		product = pvs[0]
+// layoutFor pairs store, which holds the published versions, with the staging backend, which
+// holds the uploads waiting for their publication. A remote staging is store itself: the same
+// bucket, so publishing copies server-side. A local staging is a disk backend on the asset path.
+// On the disk, both are the same backend and publishing renames.
+func layoutFor(s storageArguments, absAsset string, store localregistry.Backend) localregistry.Layout {
+	staging := store
+	if s.stype != "disk" && s.staging == "local" {
+		staging = localregistry.NewDiskBackend(absAsset)
 	}
-	if len(pvs) > 1 {
-		version = pvs[1]
+	return localregistry.NewLayoutWith(absAsset, store, staging)
+}
+
+// logStorage says where versions and uploads go; with a remote staging, min-free-mb only
+// protects the local temp files of the uploads.
+func logStorage(s storageArguments, minFreeMB int64) {
+	slog.Info("storage", "type", s.stype, "staging", s.staging)
+	if s.staging == "remote" && minFreeMB > 0 {
+		slog.Info("min-free-mb only covers bin.local/.uploads-tmp: the staging is remote")
 	}
-	artifactsFile, err := localregistry.NewLayout(args.absAsset).ArtifactsFile(product, version)
-	if err != nil {
-		return nil, err
+}
+
+// fnGetAllArtifacts returns the /artifacts/all route on the asset tree of l.
+func fnGetAllArtifacts(l localregistry.Layout) func(...string) (any, error) {
+	return func(...string) (any, error) {
+		return (&localregistry.Asset{}).FindAssetContentsIn(context.TODO(), l.Store(), l.AssetsKey())
 	}
-	file, err := os.ReadFile(artifactsFile)
-	if err != nil {
-		return nil, err
+}
+
+// fnGetArtifacts returns the /{product}/artifacts[/{version}] route on the asset tree of l.
+func fnGetArtifacts(l localregistry.Layout) func(...string) (any, error) {
+	return func(pvs ...string) (any, error) {
+		var version string
+		var product string
+		if len(pvs) > 0 {
+			product = pvs[0]
+		}
+		if len(pvs) > 1 {
+			version = pvs[1]
+		}
+		artifactsFile, err := l.ArtifactsKey(product, version)
+		if err != nil {
+			return nil, err
+		}
+		file, err := l.Store().Get(context.TODO(), artifactsFile)
+		if err != nil {
+			return nil, err
+		}
+		var res any
+		if err := json.Unmarshal(file, &res); err != nil {
+			return nil, err
+		}
+		return res, nil
 	}
-	var res any
-	if err := json.Unmarshal(file, &res); err != nil {
-		return nil, err
-	}
-	return res, nil
 }
