@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 )
 
 type S3Config struct {
@@ -30,6 +32,7 @@ type S3Backend struct {
 	client     *s3.Client
 	uploader   any
 	downloader any
+	cfg        S3Config
 }
 
 func (b *S3Backend) PutFile(ctx context.Context, key, localPath string, opts PutOptions) error {
@@ -63,6 +66,7 @@ func NewAmazonS3(cfg S3Config) (*S3Backend, error) {
 		client:     svc,
 		uploader:   transfermanager.New(svc),
 		downloader: nil,
+		cfg:        cfg,
 	}
 
 	if cfg.CheckWrite {
@@ -104,7 +108,27 @@ func (b *S3Backend) Walk(ctx context.Context, prefix string, fn func(key string,
 
 // Put uploads through the multipart manager with a SHA-256 checksum computed by S3.
 func (b *S3Backend) Put(ctx context.Context, key string, r io.Reader, size int64, opts PutOptions) error {
-	panic("TODO")
+	_, err := b.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(b.cfg.Bucket),
+		Key:    aws.String(key),
+		Body:   r,
+	})
+	if err != nil {
+		var apiErr smithy.APIError
+		if errors.As(err, &apiErr) && apiErr.ErrorCode() == "EntityTooLarge" {
+			return fmt.Errorf("Error while uploading object to %s. The object is too large.\n", b.cfg.Bucket)
+		}
+		return fmt.Errorf("couldn't upload file %v to %v:%v. Here's why: %v", key, b.cfg.Bucket, key, err)
+	}
+
+	err = s3.NewObjectExistsWaiter(b.client).Wait(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(b.cfg.Bucket),
+		Key:    aws.String(key),
+	}, time.Minute)
+	if err != nil {
+		return fmt.Errorf("failed attempt to wait for object %s to exit", key)
+	}
+	return nil
 }
 
 // PutIfAbsent runs PutObject with If-None-Match: *; a 412 answer becomes ErrExists.

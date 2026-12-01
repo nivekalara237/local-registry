@@ -302,13 +302,17 @@ func validate(a *arguments) error {
 
 // validateStorage checks storage-type and storage-staging, and fills their defaults.
 func validateStorage(s *storageArguments) error {
+	availableStorageType := []string{
+		"disk",
+		"s3",
+	}
 	if s.stype == "" {
 		s.stype = "disk"
 	}
 	if err := resolveStaging(s); err != nil {
 		return err
 	}
-	if s.stype != "disk" {
+	if !slices.Contains(availableStorageType, s.stype) {
 		return usagef("storage-type %q is not supported yet: use disk", s.stype)
 	}
 	return nil

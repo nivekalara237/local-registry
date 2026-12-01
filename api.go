@@ -2,6 +2,7 @@ package local_registry
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/nivekalara237/local-registry/internal/audit"
 	"github.com/nivekalara237/local-registry/internal/core"
@@ -71,7 +72,12 @@ func NewDiskBackend(root string) Backend {
 }
 
 func NewAmazonS3Backend(cfg storage.S3Config) Backend {
-	return storage.NewAmazonS3(cfg)
+	store, err := storage.NewAmazonS3(cfg)
+	if err != nil {
+		fmt.Println(err)
+		return nil
+	}
+	return store
 }
 
 // NewLayoutWith is NewLayout with explicit backends: store holds the published versions,

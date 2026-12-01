@@ -161,7 +161,7 @@ func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error
 	case "disk":
 		store = localregistry.NewDiskBackend(absAsset)
 	case "s3":
-		b, err := storage.NewAmazonS3(storage.S3Config{
+		b := localregistry.NewAmazonS3Backend(storage.S3Config{
 			Bucket:     s.bucket,
 			Prefix:     s.prefix,
 			Region:     s.s3.region,
@@ -169,11 +169,11 @@ func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error
 			PathStyle:  s.s3.pathStyle,
 			CheckWrite: args.uploadToken != "",
 		})
-		if err != nil {
-			return localregistry.Layout{}, err
+		if b == nil {
+			return localregistry.Layout{},
+				usagef("unable to initialize s3 backend storage. Check the app log for more details")
 		}
 		store = b
-
 	default:
 		return localregistry.Layout{}, usagef("storage-type %q is not supported yet: use disk", s.stype)
 	}
