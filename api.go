@@ -108,8 +108,8 @@ func LatestVersion(l Layout, product string) (string, error) {
 }
 
 // ListRelease lists the files of <product>/<version> ("latest" allowed) in l.
-func ListRelease(l Layout, product, version, publicURL string) (*Release, error) {
-	return endpoints.ListRelease(l, product, version, publicURL)
+func ListRelease(ctx context.Context, l Layout, product, version, publicURL string) (*Release, error) {
+	return endpoints.ListRelease(ctx, l, product, version, publicURL)
 }
 
 // ReadMetadata returns the metadata.json of the published version <product>/<version> in l, decoded.
@@ -118,19 +118,21 @@ func ReadMetadata(l Layout, product, version string) (any, error) {
 }
 
 // BuildIndex describes product from the disk: its versions that have a release.json, and its card.
-func BuildIndex(l Layout, product string) (*ProductIndex, error) {
-	return endpoints.BuildIndex(l, product)
+func BuildIndex(ctx context.Context, l Layout, product string) (*ProductIndex, error) {
+	return endpoints.BuildIndex(ctx, l, product)
 }
 
 // ReadIndex returns <product>/index.json while it matches the disk, else rebuilds the index.
-func ReadIndex(l Layout, product string) (*ProductIndex, error) {
-	return endpoints.ReadIndex(l, product)
+func ReadIndex(ctx context.Context, l Layout, product string) (*ProductIndex, error) {
+	return endpoints.ReadIndex(ctx, l, product)
 }
 
 // ListProducts summarises every product that has a version with a release.json.
-func ListProducts(l Layout) ([]ProductSummary, error) { return endpoints.ListProducts(l) }
+func ListProducts(ctx context.Context, l Layout) ([]ProductSummary, error) {
+	return endpoints.ListProducts(ctx, l)
+}
 
 // ReadReleaseDocument returns the release.json of <product>/<version> ("latest" allowed) as is.
-func ReadReleaseDocument(l Layout, product, version string) ([]byte, error) {
-	return endpoints.ReadReleaseDocument(l, product, version)
+func ReadReleaseDocument(ctx context.Context, l Layout, product, version string) ([]byte, error) {
+	return endpoints.ReadReleaseDocument(ctx, l, product, version)
 }

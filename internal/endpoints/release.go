@@ -94,7 +94,7 @@ func resolveVersion(l core.Layout, product, version string) (string, error) {
 // (assets/binaries/<product>/<version>), whose files download through GET /assets/binary.
 // URLs are relative, or absolute under publicURL when it is set.
 // Only regular files are listed, hidden ones (".x") excepted, sorted by name.
-func ListRelease(l core.Layout, product, version, publicURL string) (*Release, error) {
+func ListRelease(ctx context.Context, l core.Layout, product, version, publicURL string) (*Release, error) {
 	if !core.ValidName(product) {
 		return nil, core.ErrNotFound
 	}
@@ -102,7 +102,6 @@ func ListRelease(l core.Layout, product, version, publicURL string) (*Release, e
 	if err != nil {
 		return nil, err
 	}
-	ctx := context.TODO()
 	store := l.Store()
 	dir, _ := l.VersionKey(product, version)
 	base := strings.TrimRight(publicURL, "/")
@@ -168,13 +167,13 @@ func ReadMetadata(ctx context.Context, l core.Layout, product, version string) (
 // publicURL, when set, makes the download URLs absolute (see UploadConfig.PublicURL).
 func AddReleaseRoutes(reg *core.Registry, publicURL string) {
 	l := reg.Layout
-	reg.AddRouteE("/releases/{product}/{version}", "POST", func(pvs ...string) (any, error) {
-		return ListRelease(l, pvs[0], pvs[1], publicURL)
+	reg.AddRouteE("/releases/{product}/{version}", "POST", func(ctx context.Context, pvs ...string) (any, error) {
+		return ListRelease(ctx, l, pvs[0], pvs[1], publicURL)
 	})
 	reg.Mux.HandleFunc("POST /releases/{version}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Deprecation", "true")
 		w.Header().Set("Link", `</releases/gitlab/`+url.PathEscape(r.PathValue("version"))+`>; rel="successor-version"`)
-		rel, err := ListRelease(l, "gitlab", r.PathValue("version"), publicURL)
+		rel, err := ListRelease(r.Context(), l, "gitlab", r.PathValue("version"), publicURL)
 		if err != nil {
 			core.WriteError(w, r, err)
 			return

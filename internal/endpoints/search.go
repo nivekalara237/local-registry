@@ -207,7 +207,7 @@ func (s *searchProductEntrypoint) parseQuery() (*ProductQuery, error) {
 		if !entry.IsDir || !core.ValidName(entry.Name) || strings.HasPrefix(entry.Name, ".") {
 			continue
 		}
-		index, err := ReadIndex(s.layout, entry.Name)
+		index, err := ReadIndex(s.req.Context(), s.layout, entry.Name)
 		if errors.Is(err, core.ErrNotFound) {
 			continue
 		}

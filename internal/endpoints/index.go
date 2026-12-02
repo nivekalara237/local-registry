@@ -59,11 +59,10 @@ type ProductSummary struct {
 // BuildIndex describes product from the disk: every published version that has a release.json,
 // and the card (registry.yaml) of the latest version, else of the last one published.
 // It answers ErrNotFound for a product with no such version.
-func BuildIndex(l core.Layout, product string) (*ProductIndex, error) {
+func BuildIndex(ctx context.Context, l core.Layout, product string) (*ProductIndex, error) {
 	if product == reservedProduct {
 		return nil, core.ErrNotFound
 	}
-	ctx := context.TODO()
 	dir, err := l.ProductKey(product)
 	if err != nil {
 		return nil, err
@@ -74,10 +73,25 @@ func BuildIndex(l core.Layout, product string) (*ProductIndex, error) {
 	}
 	var docs []ReleaseDocument
 	for _, e := range entries {
-		if !e.IsDir || !core.ValidName(e.Name) || strings.HasPrefix(e.Name, ".") {
+		isPathForRemote := func(p string) bool {
+			switch l.Store().(type) {
+			case *storage.DiskBackend:
+				return core.ValidName(p)
+			default:
+				return core.ValidPath(p)
+			}
+		}
+		if !e.IsDir || !isPathForRemote(e.Name) || strings.HasPrefix(e.Name, ".") {
 			continue
 		}
-		raw, err := l.Store().Get(ctx, path.Join(dir, e.Name, releaseFile))
+		var key string
+		switch l.Store().(type) {
+		case *storage.DiskBackend:
+			key = path.Join(dir, e.Name, releaseFile)
+		default:
+			key = path.Join(e.Name, releaseFile)
+		}
+		raw, err := l.Store().Get(ctx, key)
 		if errors.Is(err, storage.ErrNotExist) {
 			continue // published before release.json existed
 		}
@@ -91,6 +105,7 @@ func BuildIndex(l core.Layout, product string) (*ProductIndex, error) {
 		d.Version = e.Name // the directory is the truth, as for every route
 		docs = append(docs, d)
 	}
+
 	if len(docs) == 0 {
 		return nil, core.ErrNotFound
 	}
@@ -149,9 +164,8 @@ func BuildIndex(l core.Layout, product string) (*ProductIndex, error) {
 }
 
 // writeIndex rewrites <product>/index.json from the disk, atomically.
-func writeIndex(l core.Layout, product string) error {
-	ctx := context.TODO()
-	idx, err := BuildIndex(l, product)
+func writeIndex(ctx context.Context, l core.Layout, product string) error {
+	idx, err := BuildIndex(ctx, l, product)
 	if err != nil {
 		return err
 	}
@@ -168,29 +182,28 @@ func writeIndex(l core.Layout, product string) error {
 // stale, it rebuilds the index with BuildIndex, without writing it: publish owns index.json.
 // A published version never changes, so the card cannot change without the versions or the
 // latest version changing too.
-func ReadIndex(l core.Layout, product string) (*ProductIndex, error) {
+func ReadIndex(ctx context.Context, l core.Layout, product string) (*ProductIndex, error) {
 	if product == reservedProduct {
 		return nil, core.ErrNotFound
 	}
-	ctx := context.TODO()
 	dir, err := l.ProductKey(product)
 	if err != nil {
 		return nil, err
 	}
 	raw, err := l.Store().Get(ctx, path.Join(dir, indexFile))
 	if err != nil {
-		return BuildIndex(l, product)
+		return BuildIndex(ctx, l, product)
 	}
 	var idx ProductIndex
 	if json.Unmarshal(raw, &idx) != nil || idx.APIVersion != APIVersion || idx.Product != product || len(idx.Versions) == 0 {
-		return BuildIndex(l, product)
+		return BuildIndex(ctx, l, product)
 	}
 	fresh, err := indexMatchesDisk(l, dir, product, &idx)
 	if err != nil {
 		return nil, err
 	}
 	if !fresh {
-		return BuildIndex(l, product)
+		return BuildIndex(ctx, l, product)
 	}
 	return &idx, nil
 }
@@ -239,9 +252,8 @@ func indexMatchesDisk(l core.Layout, dir, product string, idx *ProductIndex) (bo
 }
 
 // ListProducts summarises every product that has a version with a release.json, by name.
-func ListProducts(l core.Layout) ([]ProductSummary, error) {
+func ListProducts(ctx context.Context, l core.Layout) ([]ProductSummary, error) {
 	out := []ProductSummary{}
-	ctx := context.TODO()
 	entries, err := l.Store().List(ctx, l.BinariesKey())
 	if errors.Is(err, storage.ErrNotExist) {
 		return out, nil
@@ -253,7 +265,7 @@ func ListProducts(l core.Layout) ([]ProductSummary, error) {
 		if !e.IsDir || !core.ValidName(e.Name) || strings.HasPrefix(e.Name, ".") {
 			continue
 		}
-		idx, err := ReadIndex(l, e.Name)
+		idx, err := ReadIndex(ctx, l, e.Name)
 		if errors.Is(err, core.ErrNotFound) {
 			continue
 		}
@@ -269,8 +281,7 @@ func ListProducts(l core.Layout) ([]ProductSummary, error) {
 }
 
 // ReadReleaseDocument returns the release.json of <product>/<version> ("latest" allowed) as is.
-func ReadReleaseDocument(l core.Layout, product, version string) (json.RawMessage, error) {
-	ctx := context.TODO()
+func ReadReleaseDocument(ctx context.Context, l core.Layout, product, version string) (json.RawMessage, error) {
 	if !core.ValidName(product) {
 		return nil, core.ErrNotFound
 	}
@@ -300,14 +311,14 @@ func ReadReleaseDocument(l core.Layout, product, version string) (json.RawMessag
 //	GET /{product}/releases/{version}    release.json of a version ("latest" allowed)
 func AddProductRoutes(reg *core.Registry) {
 	l := reg.Layout
-	reg.AddRouteE("/products", "GET", func(...string) (any, error) {
-		return ListProducts(l)
+	reg.AddRouteE("/products", "GET", func(ctx context.Context, s ...string) (any, error) {
+		return ListProducts(ctx, l)
 	})
-	reg.AddRouteE("/{product}/index", "GET", func(pvs ...string) (any, error) {
-		return ReadIndex(l, pvs[0])
+	reg.AddRouteE("/{product}/index", "GET", func(ctx context.Context, pvs ...string) (any, error) {
+		return ReadIndex(ctx, l, pvs[0])
 	})
-	reg.AddRouteE("/{product}/releases/{version}", "GET", func(pvs ...string) (any, error) {
-		return ReadReleaseDocument(l, pvs[0], pvs[1])
+	reg.AddRouteE("/{product}/releases/{version}", "GET", func(ctx context.Context, pvs ...string) (any, error) {
+		return ReadReleaseDocument(ctx, l, pvs[0], pvs[1])
 	})
 
 	reg.Mux.HandleFunc("GET /products/search", func(w http.ResponseWriter, req *http.Request) {
@@ -335,7 +346,7 @@ func AddProductRoutes(reg *core.Registry) {
 // GET /registry/json-schema
 func AddProductSchemaRoutes(reg *core.Registry) {
 	// l := reg.Layout
-	reg.AddRouteE("/registry/json-schema", "GET", func(s ...string) (any, error) {
+	reg.AddRouteE("/registry/json-schema", "GET", func(ctx context.Context, s ...string) (any, error) {
 		schemaJson := schema.RegistrySchemaJson
 		if len(schemaJson) == 0 {
 			return nil, errors.New("registry.schema.json not found")

@@ -494,7 +494,7 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 			return nil, fmt.Errorf("version published but latest not updated: %w", err)
 		}
 	}
-	if err := writeIndex(layout, product); err != nil {
+	if err := writeIndex(contx, layout, product); err != nil {
 		return nil, fmt.Errorf("version published but %s not updated: %w", indexFile, err)
 	}
 	return &publishResult{Product: product, Version: version, Files: files, Latest: latest, records: records}, nil

@@ -12,10 +12,24 @@ import (
 )
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var pathRe = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/?$`)
 
 // ValidName reports whether s is a single path segment that stays inside its parent directory.
 func ValidName(s string) bool {
 	return nameRe.MatchString(s) && s != "." && s != ".."
+}
+
+// ValidPath reports whether s is a safe relative path.
+func ValidPath(s string) bool {
+	if !pathRe.MatchString(s) {
+		return false
+	}
+	for segment := range strings.SplitSeq(strings.TrimSuffix(s, "/"), "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // publicDirs are the only trees, relative to the asset path, that file routes serve:

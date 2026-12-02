@@ -54,13 +54,29 @@ type storageArguments struct {
 	stype     string // disk | s3
 	staging   string // local | remote: where uploads wait for their publication
 	bucket    string
-	prefix    string
+	prefix    string // bucket prefix or Microsoft container
 	downloads string // proxy | redirect
 	s3        struct {
 		region    string
 		endpoint  string
 		pathStyle bool
 	}
+	/*microsoft struct {
+		container string
+	}
+	openstack struct {
+		container string
+		region    string
+	}
+	alibaba struct {
+		endpoint string
+	}
+	tencent struct {
+		endpoint string
+	}
+	oracle struct {
+		compartmentId string
+	}*/
 }
 
 // limit turns a command-line value where 0 means "no limit" into an UploadConfig value,
@@ -104,6 +120,13 @@ func addFlags(fs *pflag.FlagSet) {
 
 	fs.String("storage-type", "disk", "where assets are stored: disk")
 	fs.String("storage-staging", "", "where uploads wait for their publication: local (the asset path) or remote (the storage of storage-type); default local for disk, remote for s3")
+	fs.String("storage-bucket", "", "")
+	fs.String("storage-prefix", "", "")
+	fs.String("storage-downloads", "", "")
+	fs.Bool("storage-s3-path-style", false, "")
+	fs.String("storage-s3-endpoint", "", "")
+	fs.String("storage-s3-region", "", "")
+
 	fs.SortFlags = false
 	fs.VisitAll(func(f *pflag.Flag) {
 		f.Usage += " [env " + envName(f.Name) + "]"
@@ -176,6 +199,13 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 		}
 		return n
 	}
+	boolean := func(key string) bool {
+		b, err := cast.ToBoolE(v.Get(key))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %v", key, err))
+		}
+		return b
+	}
 	// path also expands $VAR, ${VAR} and a leading ~: a value from the config file, a systemd
 	// unit or a single-quoted argument never went through a shell.
 	path := func(key string) string {
@@ -213,6 +243,13 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 	a.stagingTTL = ttl
 	a.storage.stype = str("storage-type")
 	a.storage.staging = str("storage-staging")
+	a.storage.bucket = str("storage-bucket")
+	a.storage.prefix = str("storage-prefix")
+	a.storage.downloads = str("storage-downloads")
+	a.storage.s3.pathStyle = boolean("storage-s3-path-style")
+	a.storage.s3.endpoint = str("storage-s3-endpoint")
+	a.storage.s3.region = str("storage-s3-region")
+
 	if len(errs) > 0 {
 		return a, usageError{errors.Join(errs...)}
 	}
@@ -255,9 +292,13 @@ func validate(a *arguments) error {
 	if err != nil {
 		return usagef("asset-path: %v", err)
 	}
-	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
-		return usagef("asset-path %s is not an existing directory", abs)
+
+	if args.storage.stype == "disk" || args.storage.staging == "remote" {
+		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+			return usagef("asset-path %s is not an existing directory", abs)
+		}
 	}
+
 	a.absAsset = abs
 
 	if a.port < 0 || a.port > 65535 {

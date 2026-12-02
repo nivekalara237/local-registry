@@ -146,8 +146,8 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 	server.AddReleaseRoutes(args.publicURL)
 	server.AddProductRoutes()
 	server.AddProductSchema()
-	// Liveness probe (Docker HEALTHCHECK, load balancers): answers as soon as the server serves.
-	server.AddRoute("/healthz", "GET", func(...string) any { return map[string]string{"status": "ok"} })
+	// Liveness probe (Docker HEALTH CHECK, load balancers): answers as soon as the server serves.
+	server.AddRoute("/healthz", "GET", func(ctx context.Context, s ...string) any { return map[string]string{"status": "ok"} })
 	server.AddRouteE("/{product}/artifacts", "GET", fnGetArtifacts(l))
 	server.AddRouteE("/{product}/artifacts/{version}", "GET", fnGetArtifacts(l))
 	server.AddRouteE("/artifacts/all", "GET", fnGetAllArtifacts(l))
@@ -202,15 +202,15 @@ func logStorage(s storageArguments, minFreeMB int64) {
 }
 
 // fnGetAllArtifacts returns the /artifacts/all route on the asset tree of l.
-func fnGetAllArtifacts(l localregistry.Layout) func(...string) (any, error) {
-	return func(...string) (any, error) {
-		return (&localregistry.Asset{}).FindAssetContentsIn(context.TODO(), l.Store(), l.AssetsKey())
+func fnGetAllArtifacts(l localregistry.Layout) func(context context.Context, s ...string) (any, error) {
+	return func(context context.Context, s ...string) (any, error) {
+		return (&localregistry.Asset{}).FindAssetContentsIn(context, l.Store(), l.AssetsKey())
 	}
 }
 
 // fnGetArtifacts returns the /{product}/artifacts[/{version}] route on the asset tree of l.
-func fnGetArtifacts(l localregistry.Layout) func(...string) (any, error) {
-	return func(pvs ...string) (any, error) {
+func fnGetArtifacts(l localregistry.Layout) func(context context.Context, s ...string) (any, error) {
+	return func(context context.Context, pvs ...string) (any, error) {
 		var version string
 		var product string
 		if len(pvs) > 0 {
@@ -223,7 +223,7 @@ func fnGetArtifacts(l localregistry.Layout) func(...string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		file, err := l.Store().Get(context.TODO(), artifactsFile)
+		file, err := l.Store().Get(context, artifactsFile)
 		if err != nil {
 			return nil, err
 		}

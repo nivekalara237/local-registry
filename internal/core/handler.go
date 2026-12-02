@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,15 +91,15 @@ func pattern(uri, method string) string {
 }
 
 // AddRoute registers a JSON route; f receives the path values in the order they appear in uri.
-func (s *Registry) AddRoute(uri, method string, f func(...string) any) {
-	s.AddRouteE(uri, method, func(pvs ...string) (any, error) {
-		return f(pvs...), nil
+func (s *Registry) AddRoute(uri, method string, f func(ctx context.Context, s ...string) any) {
+	s.AddRouteE(uri, method, func(ctx context.Context, pvs ...string) (any, error) {
+		return f(ctx, pvs...), nil
 	})
 }
 
 // AddRouteE is AddRoute for handlers that can fail: the error becomes a JSON
 // {"error": "..."} body: 404 for ErrNotFound and fs.ErrNotExist, an *HTTPError's own status, else 500.
-func (s *Registry) AddRouteE(uri, method string, f func(...string) (any, error)) {
+func (s *Registry) AddRouteE(uri, method string, f func(ctx context.Context, s ...string) (any, error)) {
 	var varNames []string
 	for _, match := range pathVarRe.FindAllStringSubmatch(uri, -1) {
 		varNames = append(varNames, match[1])
@@ -110,7 +111,7 @@ func (s *Registry) AddRouteE(uri, method string, f func(...string) (any, error))
 			values[i] = req.PathValue(name)
 		}
 
-		res, err := f(values...)
+		res, err := f(req.Context(), values...)
 		if err != nil {
 			WriteError(w, req, err)
 			return
@@ -145,7 +146,7 @@ func (s *Registry) AddFileRoute(uri, method, filename string) {
 	})
 }
 
-// ServeFile sends key of b as an attachment. A missing key, a directory or any other
+// ServeFile sends key of backend as an attachment. A missing key, a directory or any other
 // non-regular file answers 404. Range and conditional requests are handled by http.ServeContent.
 func ServeFile(w http.ResponseWriter, req *http.Request, backend storage.AbstractBackend, key string) {
 	ctx := req.Context()
