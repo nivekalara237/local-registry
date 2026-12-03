@@ -7,15 +7,30 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var pathRe = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/?$`)
 
 // ValidName reports whether s is a single path segment that stays inside its parent directory.
 func ValidName(s string) bool {
 	return nameRe.MatchString(s) && s != "." && s != ".."
+}
+
+// ValidPath reports whether s is a safe relative path.
+func ValidPath(s string) bool {
+	if !pathRe.MatchString(s) {
+		return false
+	}
+	for segment := range strings.SplitSeq(strings.TrimSuffix(s, "/"), "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // publicDirs are the only trees, relative to the asset path, that file routes serve:
@@ -53,6 +68,9 @@ func IsPublicFile(name string) bool {
 type Layout struct {
 	root           string
 	store, staging storage.AbstractBackend
+	cache          *ReadCache    // nil on a store with directories: the disk is read each time
+	usage          *StagingUsage // nil on a staging with directories: the disk is walked each time
+	signTTL        time.Duration // > 0: downloads redirect to URLs signed for that long
 }
 
 func NewLayout(assetPath string) Layout {
@@ -66,12 +84,56 @@ func NewLayout(assetPath string) Layout {
 
 // NewLayoutWith is NewLayout with explicit backends: store holds the published versions,
 // staging the uploads not yet published. assetPath still holds the local temp files.
+// On an object store (no rename), reads are cached for DefaultCacheTTL (see WithReadCache) and
+// the staged files are tracked in memory for the quotas.
 func NewLayoutWith(assetPath string, store, staging storage.AbstractBackend) Layout {
-	return Layout{
+	l := Layout{
 		root:    assetPath,
 		store:   store,
 		staging: staging,
 	}
+	if !store.Caps().AtomicRename {
+		l.cache = NewReadCache(DefaultCacheTTL)
+	}
+	if !staging.Caps().AtomicRename {
+		l.usage = &StagingUsage{}
+	}
+	return l
+}
+
+// WithReadCache returns l with its reads of an object store cached for ttl (0: not cached).
+// It has no effect on a store with directories, which is read at each request.
+func (l Layout) WithReadCache(ttl time.Duration) Layout {
+	if !l.store.Caps().AtomicRename {
+		l.cache = NewReadCache(ttl)
+	}
+	return l
+}
+
+// WithSignedDownloads returns l with its downloads redirected (302) to URLs of the store signed
+// for ttl, instead of streamed by the server. It has no effect on a store that cannot sign
+// (the disk), whose files are still streamed.
+func (l Layout) WithSignedDownloads(ttl time.Duration) Layout {
+	if _, ok := l.store.(storage.Signer); ok && l.store.Caps().SignedURL {
+		l.signTTL = ttl
+	}
+	return l
+}
+
+// SignedDownloadTTL is how long the URLs downloads redirect to are valid; 0: the server streams
+// the files.
+func (l Layout) SignedDownloadTTL() time.Duration {
+	return l.signTTL
+}
+
+// Cache is the read cache of an object store, nil on the disk.
+func (l Layout) Cache() *ReadCache {
+	return l.cache
+}
+
+// StagingUsage tracks the files staged in an object store for the quotas, nil on the disk.
+func (l Layout) StagingUsage() *StagingUsage {
+	return l.usage
 }
 
 // Store is getter of backend of the published versions
@@ -97,6 +159,11 @@ func (l Layout) BinariesKey() string { return "bin.local/assets/binaries" }
 
 // UploadsKey is the key of the staging area, outside AssetsKey.
 func (l Layout) UploadsKey() string { return "bin.local/.uploads" }
+
+// UploadPartsKey holds, in the staging backend, the uploads being sent to a staging without
+// rename (an object store): each lands there under a random name, then is copied into its
+// version. It is outside UploadsKey, so publishing, quotas and the staging purge never see it.
+func (l Layout) UploadPartsKey() string { return "bin.local/.uploads-parts" }
 
 // ProductKey is the key of <product>; an unsafe name gives an error wrapping ErrNotFound.
 func (l Layout) ProductKey(product string) (string, error) {

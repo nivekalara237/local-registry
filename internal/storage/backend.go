@@ -80,6 +80,19 @@ type AbstractBackend interface {
 	Caps() Capabilities
 }
 
+// Described is an Object that carries the Info of its key, read when it was opened: serving it
+// needs no extra Stat. Both backends' objects are Described.
+type Described interface {
+	Info() Info
+}
+
+// SizedCopier copies an object whose Info the caller already knows, saving the Stat that Copy
+// needs: its size chooses between a single and a multipart copy, and its SHA-256 (when known)
+// is kept on the copy.
+type SizedCopier interface {
+	CopySized(ctx context.Context, src, dst string, known Info) error
+}
+
 type Renamer interface {
 	// Rename moves src to dst in one atomic step (a whole directory on disk).
 	Rename(ctx context.Context, src, dst string) error
@@ -89,6 +102,12 @@ type Signer interface {
 	// SignedURL returns a temporary GET URL for key, downloaded under filename.
 	SignedURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error)
 }
+
+// Bounds of a signed URL's validity: SigV4 accepts up to 7 days.
+const (
+	MinSignedURLTTL = time.Minute
+	MaxSignedURLTTL = 7 * 24 * time.Hour
+)
 
 // Exists reports whether the object key exists.
 func Exists(ctx context.Context, b AbstractBackend, key string) (bool, error) {

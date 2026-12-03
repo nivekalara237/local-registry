@@ -90,13 +90,13 @@ func (s *LocalRegistryServer) SetAuditLog(a *AuditLog) {
 }
 
 // AddRoute registers a JSON route; f receives the path values in the order they appear in uri.
-func (s *LocalRegistryServer) AddRoute(uri, method string, f func(...string) any) {
+func (s *LocalRegistryServer) AddRoute(uri, method string, f func(ctx context.Context, s ...string) any) {
 	s.reg.AddRoute(uri, method, f)
 }
 
 // AddRouteE is AddRoute for handlers that can fail: the error becomes a JSON
 // {"error": "..."} body: 404 for ErrNotFound and fs.ErrNotExist, an *HTTPError's own status, else 500.
-func (s *LocalRegistryServer) AddRouteE(uri, method string, f func(...string) (any, error)) {
+func (s *LocalRegistryServer) AddRouteE(uri, method string, f func(ctx context.Context, s ...string) (any, error)) {
 	s.reg.AddRouteE(uri, method, f)
 }
 

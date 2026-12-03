@@ -182,7 +182,7 @@ func serveReleaseFile(l core.Layout) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		if ok, err := isPublished(r.Context(), l.Store(), dir); err != nil || !ok {
+		if ok, err := servesVersion(r.Context(), l, product, version, dir); err != nil || !ok {
 			if err != nil {
 				core.WriteError(w, r, err)
 				return
@@ -190,6 +190,23 @@ func serveReleaseFile(l core.Layout) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		core.ServeFile(w, r, l.Store(), path.Join(dir, name))
+		core.ServeFile(w, r, l.Store(), path.Join(dir, name), l.SignedDownloadTTL())
 	}
+}
+
+// servesVersion reports whether the files of <product>/<version>, in dir, may be served: the
+// version is published. On an object store, the cached index answers without a request when
+// it lists the version; otherwise (the disk, or a version the index lacks, such as one whose
+// index.json could not be rewritten) isPublished checks the store.
+func servesVersion(ctx context.Context, l core.Layout, product, version, dir string) (bool, error) {
+	if !l.Store().Caps().AtomicRename {
+		if idx, err := ReadIndex(ctx, l, product); err == nil {
+			for _, v := range idx.Versions {
+				if v.Version == version {
+					return true, nil
+				}
+			}
+		}
+	}
+	return isPublished(ctx, l.Store(), dir)
 }

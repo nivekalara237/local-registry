@@ -62,7 +62,7 @@ func TestServeContextDrainsInFlightRequestsOnShutdown(t *testing.T) {
 	port := freePort(t)
 	s := NewLocalRegistryServer(port, "localhost", t.TempDir())
 	started := make(chan struct{})
-	s.AddRoute("/slow", "GET", func(...string) any {
+	s.AddRoute("/slow", "GET", func(context.Context, ...string) any {
 		close(started)
 		time.Sleep(300 * time.Millisecond)
 		return "done"
@@ -178,7 +178,7 @@ func TestServeContextTLS(t *testing.T) {
 	if !s.TLSEnabled() {
 		t.Fatal("TLSEnabled = false after SetTLS")
 	}
-	s.AddRoute("/ping", "GET", func(...string) any { return "pong" })
+	s.AddRoute("/ping", "GET", func(context.Context, ...string) any { return "pong" })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)

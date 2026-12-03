@@ -99,3 +99,31 @@ func TestPurgeOrphanVersions(t *testing.T) {
 		t.Fatalf("audit events = %v", events)
 	}
 }
+
+func TestPurgeUploadParts(t *testing.T) {
+	root, stagingDir := t.TempDir(), t.TempDir()
+	s := core.NewRegistry(root)
+	a, auditPath := testutil.TempAudit(t)
+	s.Audit = a
+	staging := objectStore{storage.NewDisk(stagingDir)}
+	s.Layout = core.NewLayoutWith(root, staging, staging)
+
+	parts := filepath.Join(stagingDir, filepath.FromSlash(s.Layout.UploadPartsKey()))
+	old, recent := filepath.Join(parts, "OLD"), filepath.Join(parts, "NEW")
+	testutil.WriteFile(t, old, "x")
+	testutil.WriteFile(t, recent, "x")
+	testutil.Age(t, old, 48*time.Hour)
+
+	regfs.PurgeStaleUploads(s, 24*time.Hour, time.Now())
+
+	if _, err := os.Stat(old); err == nil {
+		t.Error("stale upload part not purged")
+	}
+	if _, err := os.Stat(recent); err != nil {
+		t.Error("upload part in progress purged")
+	}
+	events := testutil.ReadAudit(t, auditPath)
+	if len(events) != 1 || events[0]["event"] != "tmp_purged" || events[0]["files"] != float64(1) {
+		t.Fatalf("audit events = %v", events)
+	}
+}

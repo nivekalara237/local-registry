@@ -46,20 +46,40 @@ type arguments struct {
 
 	generateToken bool   // --disable-generate-token=false
 	tokenSource   string // where a configured token comes from, for the warning
+	debug         bool   // debug messages on stderr: storage operations, transfer progress
 
 	storage storageArguments
 }
 
 type storageArguments struct {
-	stype   string // disk | s3
-	staging string // local | remote: where uploads wait for their publication
-	// bucket    string
-	// prefix    string
-	// downloads string // proxy | redirect
-	/*s3        struct {
+	stype     string // disk | s3
+	staging   string // local | remote: where uploads wait for their publication
+	bucket    string
+	prefix    string // prepended to every key in the bucket
+	downloads string // proxy (the server streams the files) | redirect (302 to signed URLs)
+	signedTTL time.Duration
+	cacheTTL  time.Duration
+	s3        struct {
+		region         string
+		endpoint       string
+		publicEndpoint string // endpoint of the signed URLs, when clients reach the bucket elsewhere
+		pathStyle      bool
+	}
+	/*microsoft struct {
+		container string
+	}
+	openstack struct {
+		container string
 		region    string
-		endpoint  string
-		pathStyle bool
+	}
+	alibaba struct {
+		endpoint string
+	}
+	tencent struct {
+		endpoint string
+	}
+	oracle struct {
+		compartmentId string
 	}*/
 }
 
@@ -101,9 +121,20 @@ func addFlags(fs *pflag.FlagSet) {
 	fs.String("audit-log", "", "audit log file (default <asset-path>/bin.local/audit.log)")
 	fs.String("public-url", "", "address clients reach the server at, e.g. https://registry.example.com: published artifacts.json paths become absolute URLs under it (default: relative paths)")
 	fs.Bool("disable-generate-token", true, "with =false, generate a random upload token at startup and print it on stdout only, unless a token is configured")
+	fs.Bool("debug", false, "write debug messages on stderr: storage operations, upload and download progress (never in the audit log)")
 
-	fs.String("storage-type", "disk", "where assets are stored: disk")
+	fs.String("storage-type", "disk", "where published versions are stored: disk (the asset path) or s3 (a bucket)")
 	fs.String("storage-staging", "", "where uploads wait for their publication: local (the asset path) or remote (the storage of storage-type); default local for disk, remote for s3")
+	fs.String("storage-bucket", "", "bucket of storage-type s3 (required with it)")
+	fs.String("storage-prefix", "", "key prefix inside the bucket, such as registry/ (default: none)")
+	fs.Duration("storage-cache-ttl", localregistry.DefaultCacheTTL, "how long the product list and indexes read from a bucket are kept in memory; 0: not cached (the disk is never cached)")
+	fs.String("storage-downloads", "proxy", "how files are downloaded from a bucket: proxy (the server streams them) or redirect (302 to a signed URL of the bucket)")
+	fs.Duration("storage-signed-url-ttl", 5*time.Minute, "with storage-downloads redirect, how long a signed URL is valid, from 1m to 168h")
+	fs.Bool("storage-s3-path-style", false, "address the bucket as <endpoint>/<bucket> (MinIO and some compatible stores)")
+	fs.String("storage-s3-endpoint", "", "S3-compatible endpoint, such as http://minio:9000 (default: AWS)")
+	fs.String("storage-s3-public-endpoint", "", "endpoint written in signed URLs, when clients reach the bucket at another address than the server (default: storage-s3-endpoint)")
+	fs.String("storage-s3-region", "", "region of the bucket, such as eu-west-3 (default: AWS_REGION or the AWS profile)")
+
 	fs.SortFlags = false
 	fs.VisitAll(func(f *pflag.Flag) {
 		f.Usage += " [env " + envName(f.Name) + "]"
@@ -176,6 +207,13 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 		}
 		return n
 	}
+	boolean := func(key string) bool {
+		b, err := cast.ToBoolE(v.Get(key))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %v", key, err))
+		}
+		return b
+	}
 	// path also expands $VAR, ${VAR} and a leading ~: a value from the config file, a systemd
 	// unit or a single-quoted argument never went through a shell.
 	path := func(key string) string {
@@ -206,6 +244,7 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 		errs = append(errs, fmt.Errorf("disable-generate-token: %q is not true or false", v.Get("disable-generate-token")))
 	}
 	a.generateToken = !disableGen
+	a.debug = boolean("debug")
 	ttl, err := cast.ToDurationE(v.Get("staging-ttl"))
 	if err != nil {
 		errs = append(errs, fmt.Errorf("staging-ttl: %q is not a duration such as 90m or 24h", v.Get("staging-ttl")))
@@ -213,6 +252,24 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 	a.stagingTTL = ttl
 	a.storage.stype = str("storage-type")
 	a.storage.staging = str("storage-staging")
+	a.storage.bucket = str("storage-bucket")
+	a.storage.prefix = str("storage-prefix")
+	a.storage.downloads = str("storage-downloads")
+	cacheTTL, err := cast.ToDurationE(v.Get("storage-cache-ttl"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("storage-cache-ttl: %q is not a duration such as 5m", v.Get("storage-cache-ttl")))
+	}
+	a.storage.cacheTTL = cacheTTL
+	a.storage.s3.pathStyle = boolean("storage-s3-path-style")
+	a.storage.s3.endpoint = str("storage-s3-endpoint")
+	a.storage.s3.publicEndpoint = str("storage-s3-public-endpoint")
+	signedTTL, err := cast.ToDurationE(v.Get("storage-signed-url-ttl"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("storage-signed-url-ttl: %q is not a duration such as 5m", v.Get("storage-signed-url-ttl")))
+	}
+	a.storage.signedTTL = signedTTL
+	a.storage.s3.region = str("storage-s3-region")
+
 	if len(errs) > 0 {
 		return a, usageError{errors.Join(errs...)}
 	}
@@ -255,6 +312,8 @@ func validate(a *arguments) error {
 	if err != nil {
 		return usagef("asset-path: %v", err)
 	}
+	// Whatever the storage, the asset path holds the uploads being received (.uploads-tmp)
+	// and the default audit log.
 	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
 		return usagef("asset-path %s is not an existing directory", abs)
 	}
@@ -302,14 +361,54 @@ func validate(a *arguments) error {
 
 // validateStorage checks storage-type and storage-staging, and fills their defaults.
 func validateStorage(s *storageArguments) error {
+	availableStorageType := []string{
+		"disk",
+		"s3",
+	}
 	if s.stype == "" {
 		s.stype = "disk"
 	}
 	if err := resolveStaging(s); err != nil {
 		return err
 	}
-	if s.stype != "disk" {
-		return usagef("storage-type %q is not supported yet: use disk", s.stype)
+	if !slices.Contains(availableStorageType, s.stype) {
+		return usagef("storage-type %q is not supported yet: use disk or s3", s.stype)
+	}
+	if s.cacheTTL < 0 {
+		return usagef("storage-cache-ttl cannot be negative")
+	}
+	switch s.downloads {
+	case "", "proxy":
+		s.downloads = "proxy"
+	case "redirect":
+		if s.stype == "disk" {
+			return usagef("storage-downloads=redirect needs storage-type s3: the disk cannot sign URLs")
+		}
+		if s.signedTTL < localregistry.MinSignedURLTTL || s.signedTTL > localregistry.MaxSignedURLTTL {
+			return usagef("storage-signed-url-ttl must be between 1m and 168h, not %s", s.signedTTL)
+		}
+	default:
+		return usagef("storage-downloads must be proxy or redirect, not %q", s.downloads)
+	}
+	if s.stype != "s3" {
+		// Without storage-type s3 these settings would be ignored: versions would land on the
+		// disk while the bucket is believed to hold them.
+		if s.bucket != "" || s.prefix != "" || s.s3.region != "" || s.s3.endpoint != "" || s.s3.publicEndpoint != "" || s.s3.pathStyle {
+			return usagef("storage-bucket, storage-prefix and storage-s3-* need storage-type s3")
+		}
+		return nil
+	}
+	if s.bucket == "" {
+		return usagef("storage-type s3 needs storage-bucket")
+	}
+	for key, endpoint := range map[string]string{"storage-s3-endpoint": s.s3.endpoint, "storage-s3-public-endpoint": s.s3.publicEndpoint} {
+		if endpoint == "" {
+			continue
+		}
+		u, err := url.Parse(endpoint)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return usagef("%s %q must be an http or https URL, such as http://minio:9000", key, endpoint)
+		}
 	}
 	return nil
 }

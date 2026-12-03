@@ -47,6 +47,9 @@ type (
 
 	// Backend is where a Layout stores the versions (see storage.AbstractBackend).
 	Backend = storage.AbstractBackend
+	// S3Config configures NewAmazonS3Backend: bucket, optional key prefix, region, and the
+	// endpoint and path style of an S3-compatible store (MinIO…).
+	S3Config = storage.S3Config
 )
 
 // ErrNotFound makes an AddRouteE handler answer 404.
@@ -63,11 +66,34 @@ const (
 	DefaultMaxStagingSize  = regfs.DefaultMaxStagingSize
 	DefaultMinFreeSpace    = regfs.DefaultMinFreeSpace
 	DefaultStagingTTL      = regfs.DefaultStagingTTL
+	// DefaultCacheTTL is how long reads of an object store are cached (see Layout.WithReadCache).
+	DefaultCacheTTL = core.DefaultCacheTTL
+	// MinSignedURLTTL and MaxSignedURLTTL bound the ttl of Layout.WithSignedDownloads.
+	MinSignedURLTTL = storage.MinSignedURLTTL
+	MaxSignedURLTTL = storage.MaxSignedURLTTL
 )
 
 // NewDiskBackend returns the backend that stores everything under root.
 func NewDiskBackend(root string) Backend {
 	return storage.NewDisk(root)
+}
+
+// NewAmazonS3Backend returns a backend on an S3 bucket (AWS S3 or a compatible store). It
+// checks that the bucket is reachable, and with cfg.CheckWrite that it is writable; ctx bounds
+// these checks. Credentials come from the default chain of the AWS SDK (AWS_* variables,
+// profile, IAM role), never from cfg.
+func NewAmazonS3Backend(ctx context.Context, cfg S3Config) (Backend, error) {
+	store, err := storage.NewAmazonS3(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return store, nil
+}
+
+// NewDebugBackend returns b with each of its operations written at the debug level of slog, under
+// name (disk, s3): the operation, its keys, the size, how long it took and its error.
+func NewDebugBackend(b Backend, name string) Backend {
+	return storage.Debug(b, name)
 }
 
 // NewLayoutWith is NewLayout with explicit backends: store holds the published versions,
@@ -98,8 +124,8 @@ func LatestVersion(l Layout, product string) (string, error) {
 }
 
 // ListRelease lists the files of <product>/<version> ("latest" allowed) in l.
-func ListRelease(l Layout, product, version, publicURL string) (*Release, error) {
-	return endpoints.ListRelease(l, product, version, publicURL)
+func ListRelease(ctx context.Context, l Layout, product, version, publicURL string) (*Release, error) {
+	return endpoints.ListRelease(ctx, l, product, version, publicURL)
 }
 
 // ReadMetadata returns the metadata.json of the published version <product>/<version> in l, decoded.
@@ -108,19 +134,21 @@ func ReadMetadata(l Layout, product, version string) (any, error) {
 }
 
 // BuildIndex describes product from the disk: its versions that have a release.json, and its card.
-func BuildIndex(l Layout, product string) (*ProductIndex, error) {
-	return endpoints.BuildIndex(l, product)
+func BuildIndex(ctx context.Context, l Layout, product string) (*ProductIndex, error) {
+	return endpoints.BuildIndex(ctx, l, product)
 }
 
 // ReadIndex returns <product>/index.json while it matches the disk, else rebuilds the index.
-func ReadIndex(l Layout, product string) (*ProductIndex, error) {
-	return endpoints.ReadIndex(l, product)
+func ReadIndex(ctx context.Context, l Layout, product string) (*ProductIndex, error) {
+	return endpoints.ReadIndex(ctx, l, product)
 }
 
 // ListProducts summarises every product that has a version with a release.json.
-func ListProducts(l Layout) ([]ProductSummary, error) { return endpoints.ListProducts(l) }
+func ListProducts(ctx context.Context, l Layout) ([]ProductSummary, error) {
+	return endpoints.ListProducts(ctx, l)
+}
 
 // ReadReleaseDocument returns the release.json of <product>/<version> ("latest" allowed) as is.
-func ReadReleaseDocument(l Layout, product, version string) ([]byte, error) {
-	return endpoints.ReadReleaseDocument(l, product, version)
+func ReadReleaseDocument(ctx context.Context, l Layout, product, version string) ([]byte, error) {
+	return endpoints.ReadReleaseDocument(ctx, l, product, version)
 }

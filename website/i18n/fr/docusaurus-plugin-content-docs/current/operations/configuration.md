@@ -82,8 +82,18 @@ audit-log               /var/log/local-registry/audit.log   config file
 public-url              https://registry.corp.example:8443   config file
 disable-generate-token  true                                default
 upload-token            set (token_id e2186dbdb1bb)         config file
+debug                   false                               default
 storage-type            disk                                default
 storage-staging         local                               default
+storage-bucket          -                                   default
+storage-prefix          -                                   default
+storage-cache-ttl       5m0s                                default
+storage-downloads       proxy                               default
+storage-signed-url-ttl  5m0s                                default
+storage-s3-region       -                                   default
+storage-s3-endpoint     -                                   default
+storage-s3-public-endpoint -                                default
+storage-s3-path-style   false                               default
 ```
 
 - `-` dans la colonne `VALUE` signifie vide.

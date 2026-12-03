@@ -178,10 +178,23 @@ func TestUsageErrors(t *testing.T) {
 		{"config nested key", nil, []string{"serve", "--config", nested}, `unknown setting "tls.cert"`},
 		{"config missing", nil, []string{"serve", "--config", filepath.Join(dir, "none.yaml")}, "config file"},
 		{"config broken", nil, []string{"serve", "--config", broken}, "config file"},
-		{"storage type s3", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3"}, `storage-type "s3" is not supported yet`},
+		{"storage type azureblob", nil, []string{"serve", "--asset-path", dir, "--storage-type", "azureblob"}, `storage-type "azureblob" is not supported yet`},
 		{"storage type env", map[string]string{"LOCAL_REGISTRY_STORAGE_TYPE": "gcs"}, []string{"serve", "--asset-path", dir}, `storage-type "gcs"`},
 		{"remote staging on disk", nil, []string{"serve", "--asset-path", dir, "--storage-staging", "remote"}, "storage-staging=remote needs an object storage"},
 		{"remote staging env", map[string]string{"LOCAL_REGISTRY_STORAGE_STAGING": "remote"}, []string{"serve", "--asset-path", dir}, "storage-staging=remote"},
+		{"s3 without bucket", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3"}, "storage-type s3 needs storage-bucket"},
+		{"bucket on disk", nil, []string{"serve", "--asset-path", dir, "--storage-bucket", "b"}, "need storage-type s3"},
+		{"s3 endpoint on disk", map[string]string{"LOCAL_REGISTRY_STORAGE_S3_ENDPOINT": "http://minio:9000"}, []string{"serve", "--asset-path", dir}, "need storage-type s3"},
+		{"bad s3 endpoint", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-s3-endpoint", "minio:9000"}, "must be an http or https URL"},
+		{"redirect downloads on disk", nil, []string{"serve", "--asset-path", dir, "--storage-downloads", "redirect"}, "storage-downloads=redirect needs storage-type s3"},
+		{"short signed url ttl", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-downloads", "redirect", "--storage-signed-url-ttl", "30s"}, "storage-signed-url-ttl must be between 1m and 168h"},
+		{"long signed url ttl", map[string]string{"LOCAL_REGISTRY_STORAGE_SIGNED_URL_TTL": "200h"}, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-downloads", "redirect"}, "storage-signed-url-ttl must be between 1m and 168h"},
+		{"bad signed url ttl", map[string]string{"LOCAL_REGISTRY_STORAGE_SIGNED_URL_TTL": "soon"}, []string{"serve", "--asset-path", dir}, "storage-signed-url-ttl"},
+		{"public endpoint on disk", nil, []string{"serve", "--asset-path", dir, "--storage-s3-public-endpoint", "https://files.example.com"}, "need storage-type s3"},
+		{"bad public endpoint", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-s3-public-endpoint", "files.example.com"}, "storage-s3-public-endpoint \"files.example.com\" must be an http or https URL"},
+		{"negative cache ttl", nil, []string{"serve", "--asset-path", dir, "--storage-cache-ttl", "-1m"}, "storage-cache-ttl cannot be negative"},
+		{"bad cache ttl", map[string]string{"LOCAL_REGISTRY_STORAGE_CACHE_TTL": "soon"}, []string{"serve", "--asset-path", dir}, "storage-cache-ttl"},
+		{"bad downloads", nil, []string{"serve", "--asset-path", dir, "--storage-downloads", "cdn"}, `storage-downloads must be proxy or redirect, not "cdn"`},
 		{"bad staging", nil, []string{"serve", "--asset-path", dir, "--storage-staging", "bucket"}, `storage-staging must be local or remote, not "bucket"`},
 	}
 	for _, tt := range tests {
@@ -238,6 +251,20 @@ func TestStorageStaging(t *testing.T) {
 	}
 }
 
+func TestS3Settings(t *testing.T) {
+	cleanEnv(t)
+	r := runCLI(t, "serve", "--asset-path", t.TempDir(), "--storage-type", "s3", "--storage-bucket", "registry",
+		"--storage-prefix", "lr", "--storage-s3-endpoint", "http://minio:9000", "--storage-s3-path-style", "--storage-s3-region", "eu-west-3")
+	if r.code != 0 {
+		t.Fatalf("code = %d, stderr = %s", r.code, r.stderr)
+	}
+	s := r.served.storage
+	if s.stype != "s3" || s.staging != "remote" || s.bucket != "registry" || s.prefix != "lr" || s.downloads != "proxy" ||
+		s.s3.endpoint != "http://minio:9000" || !s.s3.pathStyle || s.s3.region != "eu-west-3" || s.cacheTTL != 5*time.Minute {
+		t.Fatalf("storage = %+v", s)
+	}
+}
+
 func TestServeFailureExitsOne(t *testing.T) {
 	cleanEnv(t)
 	var errOut bytes.Buffer
@@ -272,6 +299,9 @@ func TestConfigCommand(t *testing.T) {
 		"staging-ttl", "24h0m0s", "default",
 		"storage-type", "disk",
 		"storage-staging", "local",
+		"storage-cache-ttl", "5m0s",
+		"storage-downloads", "proxy",
+		"storage-s3-path-style", "false",
 		"upload-token", "set (token_id " + "", // token_id value checked below
 	} {
 		if !strings.Contains(r.stdout, want) {
@@ -283,6 +313,46 @@ func TestConfigCommand(t *testing.T) {
 	}
 	if r := runCLI(t, "config"); r.code != 2 { // validated like serve
 		t.Fatalf("config without asset-path: %+v", r)
+	}
+}
+
+func TestRedirectDownloadsSetting(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	r := runCLI(t, "serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b",
+		"--storage-downloads", "redirect", "--storage-signed-url-ttl", "15m", "--storage-s3-public-endpoint", "https://files.example.com")
+	if r.code != 0 || r.served == nil {
+		t.Fatalf("code = %d, stderr = %s", r.code, r.stderr)
+	}
+	s := r.served.storage
+	if s.downloads != "redirect" || s.signedTTL != 15*time.Minute || s.s3.publicEndpoint != "https://files.example.com" {
+		t.Fatalf("storage = %+v", s)
+	}
+	r = runCLI(t, "config", "--asset-path", dir)
+	for _, want := range []string{"storage-signed-url-ttl", "5m0s", "storage-s3-public-endpoint"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("config output lacks %q:\n%s", want, r.stdout)
+		}
+	}
+}
+
+func TestDebugSetting(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	if r := runCLI(t, "serve", "--asset-path", dir); r.code != 0 || r.served.debug {
+		t.Fatalf("debug by default: %+v", r)
+	}
+	if r := runCLI(t, "serve", "--asset-path", dir, "--debug"); r.code != 0 || !r.served.debug {
+		t.Fatalf("--debug: %+v", r)
+	}
+	t.Setenv("LOCAL_REGISTRY_DEBUG", "true")
+	r := runCLI(t, "config", "--asset-path", dir)
+	if r.code != 0 || !strings.Contains(r.stdout, "debug") || !strings.Contains(r.stdout, "env LOCAL_REGISTRY_DEBUG") {
+		t.Fatalf("config: %+v", r)
+	}
+	t.Setenv("LOCAL_REGISTRY_DEBUG", "maybe")
+	if r := runCLI(t, "serve", "--asset-path", dir); r.code != 2 || !strings.Contains(r.stderr, "debug") {
+		t.Fatalf("bad debug: %+v", r)
 	}
 }
 

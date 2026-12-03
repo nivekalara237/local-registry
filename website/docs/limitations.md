@@ -28,6 +28,7 @@ These guarantees hold under two conditions:
 
 ### Access control
 
+- **Signed downloads (`storage-downloads: redirect`) need clients that follow redirects (`curl -L`) and reach the bucket.** A signed URL may show in the logs of a proxy until it expires.
 - **Reads are public.** Everything under `bin.local/assets/` and `assets/` can be downloaded without authentication. Restrict access at the network level, or with an authenticating proxy, if releases are confidential.
 - **One token per server.** Every publisher shares the same upload token. There are no per-user tokens, scopes or per-product permissions. The audit log tells publications apart by address and time, not by publisher.
 - **Without TLS, the token travels in clear text.** Run HTTPS in the server or in a proxy. See [Security](operations/security.md).
@@ -36,8 +37,7 @@ These guarantees hold under two conditions:
 ### Availability and scale
 
 - **One instance per asset path.** There is no clustering or replication. High availability means a fast restart on the same volume, and backups.
-- **No cache.** Each request reads the disk. Product and index routes scan the version directories of a product at each call.
-- **Downloads must finish within 20 seconds.** A large file over a slow link is cut. Clients can resume with a `Range` request (`curl -C -`). Put a caching proxy in front for large files.
+- **No cache on disk.** With `storage-type: disk`, each request reads the disk: product and index routes scan the version directories of a product at each call. With a bucket, the product list and the indexes are kept in memory for `storage-cache-ttl` (5 minutes by default) and emptied at each publication; a change made to the bucket by hand shows only after that delay, or after a restart. Files themselves are never cached. See [Settings](reference/cli.md#settings).
 - **No metrics endpoint.** Monitor through `/healthz`, the request logs and the audit log. See [Monitoring](operations/monitoring.md).
 
 ### Content

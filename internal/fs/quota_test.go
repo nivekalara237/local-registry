@@ -1,12 +1,16 @@
 package fs_test
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/nivekalara237/local-registry/internal/core"
 	"github.com/nivekalara237/local-registry/internal/endpoints"
 	regfs "github.com/nivekalara237/local-registry/internal/fs"
+	"github.com/nivekalara237/local-registry/internal/storage"
 	"github.com/nivekalara237/local-registry/internal/testutil"
 )
 
@@ -110,5 +114,33 @@ func TestUploadConfigDefaults(t *testing.T) {
 	off := endpoints.UploadConfig{MaxVersionSize: -1, MaxVersionFiles: -1, MaxStagingSize: -1, MinFreeSpace: -1, StagingTTL: -1}.WithDefaults()
 	if off.MaxVersionSize != -1 || off.MaxVersionFiles != -1 || off.MaxStagingSize != -1 || off.MinFreeSpace != -1 || off.StagingTTL != -1 {
 		t.Fatalf("disabled limits were changed: %+v", off)
+	}
+}
+
+// walkFails is a disk backend whose Walk of failPrefix fails.
+type walkFails struct {
+	storage.AbstractBackend
+	failPrefix string
+}
+
+func (w walkFails) Walk(ctx context.Context, prefix string, fn func(string, storage.Entry) error) error {
+	if prefix == w.failPrefix {
+		return errors.New("walk failed")
+	}
+	return w.AbstractBackend.Walk(ctx, prefix, fn)
+}
+
+func TestUploadBudgetWalkFails(t *testing.T) {
+	root := t.TempDir()
+	disk := storage.NewDisk(root)
+	l := core.NewLayout(root)
+	staging, _ := l.StagingKey("p", "v1")
+	// The version is walked first, then the whole staging: either failing fails the budget.
+	for _, prefix := range []string{staging, l.UploadsKey()} {
+		failing := walkFails{disk, prefix}
+		layout := core.NewLayoutWith(root, disk, failing)
+		if _, err := regfs.UploadBudget(context.Background(), regfs.Limits{}, layout, "p", "v1", staging, "a"); err == nil {
+			t.Fatalf("walk of %s failing: no error", prefix)
+		}
 	}
 }

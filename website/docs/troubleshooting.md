@@ -74,5 +74,9 @@ Find your symptom below: each row gives the cause and the fix. Most messages com
 | `404` on `/assets/binary/…` | The path must be relative to the asset path and every `/` encoded as `%2F`. Staging, hidden files and links leaving the version are never served. | Use the URLs given in `release.json` instead. |
 | Relative `path` or `url` values | `public-url` is not set. | Set it. It applies to versions published afterwards. See [Configuration](operations/configuration.md). |
 | A version or a product is missing from `/products` or `/<product>/index` | The version has no `release.json`: it was published before the `local-registry/v1` standard. | Publish it again under a new version number. |
-| Download cut after 20 seconds | The write timeout of read routes. | Resume with `curl -C -`. See [Monitoring](operations/monitoring.md). |
+| A bucket is slow, or an upload or download seems stuck | Unknown without details. | Start the server with `--debug`: each storage operation, the S3 parts and the progress of each transfer are written on standard error. See [Monitoring](operations/monitoring.md#debug-output). |
+| A download answers `302` and an empty body | `storage-downloads: redirect`: the file is downloaded from the bucket. | Follow the redirect: `curl -L`. |
+| The signed URL answers `403` (`SignatureDoesNotMatch`, `Request has expired`) | The clock of the server is wrong, the URL expired, or the session of temporary credentials ended. | Synchronise the clock (NTP); raise `storage-signed-url-ttl`; request the file from the server again. |
+| The signed URL cannot be reached | Clients reach the bucket at another address than the server. | Set `storage-s3-public-endpoint`. |
+| Download cut | No data could be sent for 20 seconds (stalled client or storage). | Resume with `curl -C -`. See [Monitoring](operations/monitoring.md). |
 | Unexpected `301` | `..` or `//` in the URL. | Clean the URL. |

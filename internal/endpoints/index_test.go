@@ -1,6 +1,7 @@
 package endpoints_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,7 +42,7 @@ func setLatest(t testing.TB, bin, product, version string) {
 // writeIndexFile writes <product>/index.json from the disk, as publish does.
 func writeIndexFile(t testing.TB, l core.Layout, product string) {
 	t.Helper()
-	idx, err := endpoints.BuildIndex(l, product)
+	idx, err := endpoints.BuildIndex(context.Background(), l, product)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestReadIndex(t *testing.T) {
 
 			tc.change(t, bin)
 
-			got, err := endpoints.ReadIndex(reg.Layout, "tool")
+			got, err := endpoints.ReadIndex(context.Background(), reg.Layout, "tool")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,7 +130,7 @@ func TestReadIndex(t *testing.T) {
 				}
 				return
 			}
-			want, err := endpoints.BuildIndex(reg.Layout, "tool")
+			want, err := endpoints.BuildIndex(context.Background(), reg.Layout, "tool")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -149,8 +150,8 @@ func TestReadIndexNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, product := range []string{"tool", "missing", "products", ".."} {
-		if _, err := endpoints.ReadIndex(reg.Layout, product); !errors.Is(err, core.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("ReadIndex(%q) error = %v, want not found", product, err)
+		if _, err := endpoints.ReadIndex(context.Background(), reg.Layout, product); !errors.Is(err, core.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("ReadIndex(context.Background(), %q) error = %v, want not found", product, err)
 		}
 	}
 }
@@ -170,7 +171,7 @@ func benchProduct(b *testing.B, n int) core.Layout {
 func BenchmarkBuildIndex50(b *testing.B) {
 	l := benchProduct(b, 50)
 	for b.Loop() {
-		if _, err := endpoints.BuildIndex(l, "tool"); err != nil {
+		if _, err := endpoints.BuildIndex(context.Background(), l, "tool"); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -179,7 +180,7 @@ func BenchmarkBuildIndex50(b *testing.B) {
 func BenchmarkReadIndex50(b *testing.B) {
 	l := benchProduct(b, 50)
 	for b.Loop() {
-		if _, err := endpoints.ReadIndex(l, "tool"); err != nil {
+		if _, err := endpoints.ReadIndex(context.Background(), l, "tool"); err != nil {
 			b.Fatal(err)
 		}
 	}

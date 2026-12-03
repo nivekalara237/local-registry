@@ -53,11 +53,46 @@ Les options s'écrivent `--port 8077` ou `--port=8077` ; un seul tiret (`-port`)
 | `--audit-log` | `LOCAL_REGISTRY_AUDIT_LOG` | `<asset-path>/bin.local/audit.log` | Fichier du journal d'audit. Refusé dans `bin.local/assets/` ou `assets/`, qui sont téléchargeables. |
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Adresse par laquelle les clients joignent le serveur, comme `https://registry.corp.example` (un préfixe de chemin est permis). Rend absolues les URL de téléchargement écrites par le serveur. Vide : URL relatives. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false` : génère un jeton de dépôt aléatoire au démarrage quand aucun n'est configuré. |
-| `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Où sont rangées les versions publiées. Seul `disk` existe pour l'instant : l'asset path. |
+| `--debug` | `LOCAL_REGISTRY_DEBUG` | `false` | Écrit des messages de debug sur la sortie d'erreur : opérations de stockage, progression des uploads et des téléchargements. Jamais dans le journal d'audit. Consultez [Supervision](../operations/monitoring.md#sortie-de-debug). |
+| `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Où sont rangées les versions publiées : `disk` (l'asset path) ou `s3` (un bucket). |
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` pour `disk` | Où les fichiers déposés attendent leur publication : `local` (l'asset path) ou `remote` (le stockage de `storage-type`). `remote` exige un stockage objet. |
+| `--storage-bucket` | `LOCAL_REGISTRY_STORAGE_BUCKET` | — | Bucket de `storage-type: s3` ; obligatoire avec lui. |
+| `--storage-prefix` | `LOCAL_REGISTRY_STORAGE_PREFIX` | — | Préfixe des clés dans le bucket, par exemple `registry/`. |
+| `--storage-cache-ttl` | `LOCAL_REGISTRY_STORAGE_CACHE_TTL` | `5m` | Avec un bucket, durée pendant laquelle la liste des produits et les index sont gardés en mémoire. `0` : pas de cache. Le disque n'est jamais mis en cache. |
+| `--storage-downloads` | `LOCAL_REGISTRY_STORAGE_DOWNLOADS` | `proxy` | Comment les fichiers d'un bucket sont téléchargés : `proxy`, le serveur les transmet ; `redirect`, le serveur répond `302` vers une URL du bucket signée pour `storage-signed-url-ttl`, et le client télécharge depuis le bucket. `redirect` exige `storage-type: s3`. Consultez [Téléchargements signés](#téléchargements-signés). |
+| `--storage-signed-url-ttl` | `LOCAL_REGISTRY_STORAGE_SIGNED_URL_TTL` | `5m` | Avec `redirect`, durée de validité d'une URL signée, de `1m` à `168h`. Un téléchargement commencé avant la fin continue après. |
+| `--storage-s3-region` | `LOCAL_REGISTRY_STORAGE_S3_REGION` | `AWS_REGION` ou le profil AWS | Région du bucket, par exemple `eu-west-3`. |
+| `--storage-s3-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_ENDPOINT` | AWS | Endpoint d'un stockage compatible S3, par exemple `http://minio:9000`. |
+| `--storage-s3-public-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_PUBLIC_ENDPOINT` | `storage-s3-endpoint` | Endpoint écrit dans les URLs signées, quand les clients joignent le bucket à une autre adresse que le serveur (`http://minio:9000` dans Docker, `https://files.example.com` à l'extérieur). |
+| `--storage-s3-path-style` | `LOCAL_REGISTRY_STORAGE_S3_PATH_STYLE` | `false` | `true` : adresse le bucket en `<endpoint>/<bucket>` (MinIO et certains stockages compatibles). |
 | *(pas d'option)* | `LOCAL_REGISTRY_UPLOAD_TOKEN` | — | Jeton de dépôt ; clé de configuration `upload-token`. Vide : dépôt désactivé (`403`). |
 
 Les quotas sont expliqués dans [Quotas et staging](../operations/quotas-and-staging.md).
+
+**S3.** Aucun réglage ne contient d'identifiant : ils viennent de la chaîne par défaut du SDK AWS (`AWS_ACCESS_KEY_ID` et `AWS_SECRET_ACCESS_KEY`, `AWS_PROFILE`, rôle IAM). Pour une autorité de certification privée, définissez `AWS_CA_BUNDLE`. Les identifiants ont besoin de `s3:ListBucket` sur le bucket, et de `s3:GetObject`, `s3:PutObject` et `s3:DeleteObject` sur ses clés : sans `s3:ListBucket`, S3 répond `403` au lieu de `404` pour une clé absente, et toute recherche échoue. Au démarrage, le serveur vérifie que le bucket est joignable et, quand le dépôt est activé, qu'il accepte les écritures ; sinon il s'arrête avec le code `1`. L'asset path contient toujours les fichiers en cours de réception et le journal d'audit.
+
+Avec un bucket, le serveur fait confiance aux `index.json` qu'il a écrits, garde la liste des produits et les index en mémoire pendant `storage-cache-ttl`, et vide ce cache à chaque publication. Il suit aussi les fichiers en staging en mémoire pour les quotas, au lieu de lister le staging à chaque dépôt. Une modification faite à la main dans le bucket (une restauration, une version retirée) apparaît au plus tard après `storage-cache-ttl`, ou tout de suite après un redémarrage.
+
+### Téléchargements signés
+
+Avec `storage-downloads: redirect`, les routes de fichiers (`/{product}/artifacts/{version}/files/{name}`, `/assets/binary/…`) vérifient la requête comme en mode `proxy` (version publiée, fichier public), puis :
+
+| Requête | Réponse |
+| --- | --- |
+| `GET` | `302 Found` vers une URL du bucket signée pour `storage-signed-url-ttl`, avec `Cache-Control: no-store`. Le bucket envoie le fichier, sous son nom (`Content-Disposition`). |
+| `GET` avec `Range` | `302` : le client renvoie `Range` au bucket, qui répond `206`. |
+| `GET` avec `If-None-Match` ou `If-Modified-Since` qui correspond | `304`, par le serveur : rien ne sort du bucket. |
+| `HEAD` | `200` avec la taille et les en-têtes du fichier, par le serveur : une URL signée pour `GET` n'accepte pas `HEAD`. |
+| Un fichier absent | `404`, par le serveur. |
+
+Les URLs de `release.json` ne changent pas : elles désignent le serveur, qui redirige. Le serveur ne transporte plus les octets, et la limite d'inactivité de 20 secondes ne s'applique plus. La sortie de données du bucket est facturée de la même façon.
+
+- **Les clients doivent suivre les redirections** : `curl -L`, `wget` et les clients Go le font. Go et curl retirent l'en-tête `Authorization` quand une redirection change d'hôte : le jeton de dépôt n'est jamais envoyé au bucket.
+- **Les clients doivent joindre le bucket.** S'ils le joignent à une autre adresse que le serveur, définissez `storage-s3-public-endpoint`.
+- **Une URL signée donne accès au fichier jusqu'à son expiration** : le serveur ne la journalise jamais, mais elle peut apparaître dans les logs d'un proxy. Elle contient l'access key ID, jamais le secret. Gardez une durée courte.
+- **Identifiants temporaires** (rôle IAM, SSO) : une URL signée expire avec la session qui l'a signée, même avant sa durée.
+
+Chaque objet écrit par le serveur porte son SHA-256 dans la métadonnée `x-amz-meta-sha256` : un fichier envoyé en plusieurs parties n'a pas de checksum SHA-256 complet dans S3, et la publication lit la métadonnée au lieu de télécharger le fichier pour le hacher. Les copies à l'intérieur du bucket la conservent ; une copie faite à la main doit la conserver aussi (`aws s3 cp` le fait par défaut), sinon la prochaine publication de ce fichier le télécharge une fois. Les fichiers de plus de 512 Mio sont copiés en plusieurs parties, 4 à la fois.
 
 **Chemins.** `config`, `asset-path`, `tls-cert`, `tls-key` et `audit-log` développent `$VAR`, `${VAR}`, `~` et `~/`, quelle que soit leur source : utile là où aucun shell ne tourne (fichier de configuration, unité systemd, apostrophes). Une variable non définie est une erreur, pas une chaîne vide ; `~user` est refusé. Un chemin relatif est résolu depuis le répertoire courant, pas depuis le répertoire du fichier de configuration.
 
@@ -137,8 +172,18 @@ audit-log               /srv/registry/bin.local/audit.log   default
 public-url              https://registry.corp.example        config file
 disable-generate-token  true                                default
 upload-token            set (token_id e2186dbdb1bb)         config file
+debug                   false                               default
 storage-type            disk                                default
 storage-staging         local                               default
+storage-bucket          -                                   default
+storage-prefix          -                                   default
+storage-cache-ttl       5m0s                                default
+storage-downloads       proxy                               default
+storage-signed-url-ttl  5m0s                                default
+storage-s3-region       -                                   default
+storage-s3-endpoint     -                                   default
+storage-s3-public-endpoint -                                default
+storage-s3-path-style   false                               default
 ```
 
 `-` signifie vide. `upload-token` vaut `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only` ou `set (token_id …); generation skipped`. Le jeton lui-même n'est jamais affiché.
@@ -162,7 +207,12 @@ Toute erreur arrête le programme avant son démarrage, avec le code de sortie `
 | `<setting>: "<value>" is not a whole number` | Nombre illisible dans l'environnement ou le fichier. |
 | `staging-ttl: "<value>" is not a duration such as 90m or 24h` | Durée illisible. |
 | `disable-generate-token: "<value>" is not true or false` | Booléen illisible. |
-| `storage-type "<value>" is not supported yet: use disk` | Seul `disk` existe pour l'instant. |
+| `storage-type "<value>" is not supported yet: use disk or s3` | Seuls `disk` et `s3` existent pour l'instant. |
+| `storage-type s3 needs storage-bucket` | Indiquez le bucket. |
+| `storage-bucket, storage-prefix and storage-s3-* need storage-type s3` | Sans `storage-type: s3`, les versions iraient sur le disque. |
+| `storage-s3-endpoint "<value>" must be an http or https URL, …` | Écrivez le schéma, par exemple `http://minio:9000`. |
+| `storage-downloads=redirect needs storage-type s3: …` | Le disque ne sait pas signer d'URL : gardez `proxy`. |
+| `storage-signed-url-ttl must be between 1m and 168h, …` | S3 signe des URLs pour 7 jours au plus. |
 | `storage-staging must be local or remote, not "<value>"` | Staging inconnu. |
 | `storage-staging=remote needs an object storage: with storage-type disk, use local` | Un staging distant sur le disque serait l'asset path lui-même. |
 | `config file <file>: unknown setting "<key>"` | Clé inconnue dans le fichier. |

@@ -46,6 +46,27 @@ func usage(ctx context.Context, b storage.AbstractBackend, prefix string) (bytes
 	return bytes, files, err
 }
 
+// stagedUsage returns the bytes and files staged for the version at staging, the size of its
+// file name (-1 when absent), and the bytes staged for all versions. On an object store they
+// come from the in-memory core.StagingUsage, loaded once; on disk, the staging is walked.
+func stagedUsage(ctx context.Context, l core.Layout, staging, name string) (versionBytes int64, versionFiles int, existing, allBytes int64, err error) {
+	st := l.Staging()
+	if u := l.StagingUsage(); u != nil {
+		return u.Usage(ctx, st, l.UploadsKey(), staging, name)
+	}
+	if versionBytes, versionFiles, err = usage(ctx, st, staging); err != nil {
+		return 0, 0, 0, 0, err
+	}
+	if allBytes, _, err = usage(ctx, st, l.UploadsKey()); err != nil {
+		return 0, 0, 0, 0, err
+	}
+	existing = -1
+	if info, err := st.Stat(ctx, path.Join(staging, name)); err == nil {
+		existing = info.Size
+	}
+	return versionBytes, versionFiles, existing, allBytes, nil
+}
+
 // Budget is how many bytes the next file of a version may hold, and the error to answer beyond it.
 type Budget struct {
 	Limit    int64
@@ -55,20 +76,12 @@ type Budget struct {
 // UploadBudget applies the per-file, per-version and total staging quotas to the next file
 // named name in staging. A file replacing one of the same name does not count twice.
 func UploadBudget(ctx context.Context, cfg Limits, l core.Layout, product, version, staging, name string) (Budget, error) {
-	st := l.Staging()
-	versionBytes, versionFiles, err := usage(ctx, st, staging)
+	versionBytes, versionFiles, existing, allBytes, err := stagedUsage(ctx, l, staging, name)
 	if err != nil {
 		return Budget{}, err
 	}
-	allBytes, _, err := usage(ctx, st, l.UploadsKey())
-	if err != nil {
-		return Budget{}, err
-	}
-	var existing int64
-	replacing := false
-	if info, err := st.Stat(ctx, path.Join(staging, name)); err == nil {
-		existing, replacing = info.Size, true
-	}
+	replacing := existing >= 0
+	existing = max(existing, 0)
 
 	if !replacing && cfg.MaxVersionFiles > 0 && versionFiles >= cfg.MaxVersionFiles {
 		return Budget{}, core.Errorf(http.StatusUnprocessableEntity,

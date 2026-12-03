@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -86,6 +87,9 @@ func generateToken(a *arguments, stdout, stderr io.Writer) error {
 // serveRegistry runs the server until SIGINT or SIGTERM.
 func serveRegistry(a arguments, stderr io.Writer) error {
 	args = a
+	if args.debug {
+		slog.SetLogLoggerLevel(slog.LevelDebug)
+	}
 	if args.uploadToken == "" {
 		fmt.Fprintf(stderr, "%s is not set: upload is disabled\n", envName(tokenKey))
 	}
@@ -145,22 +149,42 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 	server.AddReleaseRoutes(args.publicURL)
 	server.AddProductRoutes()
 	server.AddProductSchema()
-	// Liveness probe (Docker HEALTHCHECK, load balancers): answers as soon as the server serves.
-	server.AddRoute("/healthz", "GET", func(...string) any { return map[string]string{"status": "ok"} })
+	// Liveness probe (Docker HEALTH CHECK, load balancers): answers as soon as the server serves.
+	server.AddRoute("/healthz", "GET", func(ctx context.Context, s ...string) any { return map[string]string{"status": "ok"} })
 	server.AddRouteE("/{product}/artifacts", "GET", fnGetArtifacts(l))
 	server.AddRouteE("/{product}/artifacts/{version}", "GET", fnGetArtifacts(l))
 	server.AddRouteE("/artifacts/all", "GET", fnGetAllArtifacts(l))
 	return server, nil
 }
 
+// storageCheckTimeout bounds the startup checks of a remote storage: an unreachable endpoint
+// stops the server instead of blocking it.
+const storageCheckTimeout = 30 * time.Second
+
 // newLayout builds the store storage-type names, then the layout storage-staging gives it.
 func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error) {
 	var store localregistry.Backend
 	switch s.stype {
 	case "disk":
-		store = localregistry.NewDiskBackend(absAsset)
+		store = debugBackend(localregistry.NewDiskBackend(absAsset), "disk")
+	case "s3":
+		ctx, cancel := context.WithTimeout(context.Background(), storageCheckTimeout)
+		defer cancel()
+		b, err := localregistry.NewAmazonS3Backend(ctx, localregistry.S3Config{
+			Bucket:         s.bucket,
+			Prefix:         s.prefix,
+			Region:         s.s3.region,
+			Endpoint:       s.s3.endpoint,
+			PathStyle:      s.s3.pathStyle,
+			CheckWrite:     args.uploadToken != "",
+			PublicEndpoint: s.s3.publicEndpoint,
+		})
+		if err != nil {
+			return localregistry.Layout{}, fmt.Errorf("storage-type s3: %w", err)
+		}
+		store = debugBackend(b, "s3")
 	default:
-		return localregistry.Layout{}, usagef("storage-type %q is not supported yet: use disk", s.stype)
+		return localregistry.Layout{}, usagef("storage-type %q is not supported yet: use disk or s3", s.stype)
 	}
 	return layoutFor(s, absAsset, store), nil
 }
@@ -172,30 +196,43 @@ func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error
 func layoutFor(s storageArguments, absAsset string, store localregistry.Backend) localregistry.Layout {
 	staging := store
 	if s.stype != "disk" && s.staging == "local" {
-		staging = localregistry.NewDiskBackend(absAsset)
+		staging = debugBackend(localregistry.NewDiskBackend(absAsset), "disk")
 	}
-	return localregistry.NewLayoutWith(absAsset, store, staging)
+	l := localregistry.NewLayoutWith(absAsset, store, staging).
+		WithReadCache(s.cacheTTL)
+	if s.downloads == "redirect" {
+		l = l.WithSignedDownloads(s.signedTTL)
+	}
+	return l
+}
+
+// debugBackend is b with its operations written at the debug level under --debug, else b.
+func debugBackend(b localregistry.Backend, name string) localregistry.Backend {
+	if !args.debug {
+		return b
+	}
+	return localregistry.NewDebugBackend(b, name)
 }
 
 // logStorage says where versions and uploads go; with a remote staging, min-free-mb only
 // protects the local temp files of the uploads.
 func logStorage(s storageArguments, minFreeMB int64) {
-	slog.Info("storage", "type", s.stype, "staging", s.staging)
+	slog.Info("storage", "type", s.stype, "staging", s.staging, "downloads", s.downloads)
 	if s.staging == "remote" && minFreeMB > 0 {
 		slog.Info("min-free-mb only covers bin.local/.uploads-tmp: the staging is remote")
 	}
 }
 
 // fnGetAllArtifacts returns the /artifacts/all route on the asset tree of l.
-func fnGetAllArtifacts(l localregistry.Layout) func(...string) (any, error) {
-	return func(...string) (any, error) {
-		return (&localregistry.Asset{}).FindAssetContentsIn(context.TODO(), l.Store(), l.AssetsKey())
+func fnGetAllArtifacts(l localregistry.Layout) func(context context.Context, s ...string) (any, error) {
+	return func(context context.Context, s ...string) (any, error) {
+		return (&localregistry.Asset{}).FindAssetContentsIn(context, l.Store(), l.AssetsKey())
 	}
 }
 
 // fnGetArtifacts returns the /{product}/artifacts[/{version}] route on the asset tree of l.
-func fnGetArtifacts(l localregistry.Layout) func(...string) (any, error) {
-	return func(pvs ...string) (any, error) {
+func fnGetArtifacts(l localregistry.Layout) func(context context.Context, s ...string) (any, error) {
+	return func(context context.Context, pvs ...string) (any, error) {
 		var version string
 		var product string
 		if len(pvs) > 0 {
@@ -208,7 +245,7 @@ func fnGetArtifacts(l localregistry.Layout) func(...string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		file, err := l.Store().Get(context.TODO(), artifactsFile)
+		file, err := l.Store().Get(context, artifactsFile)
 		if err != nil {
 			return nil, err
 		}

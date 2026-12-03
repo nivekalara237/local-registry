@@ -75,6 +75,36 @@ Autres lignes possibles :
 | `ERROR audit log write failed` | Le journal d'audit n'a pas pu être écrit. La requête a quand même réussi. |
 | `ERROR staging purge failed` | Une version en staging n'a pas pu être retirée. |
 
+## Sortie de debug
+
+`--debug` (ou `LOCAL_REGISTRY_DEBUG=true`, ou `debug: true` dans le fichier de configuration) ajoute des lignes `DEBUG` sur la sortie d'erreur, entre les logs de requêtes. Elles n'atteignent jamais le journal d'audit, et le jeton de dépôt, l'en-tête `Authorization` et les identifiants AWS ne sont jamais écrits. Sans `--debug`, la sortie ne change pas.
+
+Surtout utile avec un bucket, la sortie de debug montre :
+
+- **Chaque opération de stockage** : son backend (`disk`, `s3`), ses clés, la taille, la durée, et son erreur. Une clé absente donne `missing=true`, pas une erreur. Une copie à l'intérieur d'un bucket écrit une ligne au début et une autre à la fin.
+- **Les détails S3** : un `PutObject` ou un upload multipart et ses parties (`part=3/5`, taille, durée), les copies multipart au-delà de 512 Mio, les uploads multipart annulés, et les messages du SDK AWS.
+- **Les téléchargements signés** : `download redirected` avec la clé, la taille et la durée ; jamais l'URL signée. Le log de requêtes montre le `302`, avec `bytes=0`.
+- **Un fichier haché à nouveau** à la publication, quand le stockage ne connaît pas son SHA-256 (le disque, ou un objet sans sa `x-amz-meta-sha256`) : sa progression, puis `sha256 computed` avec sa taille et sa durée.
+- **Les étapes d'upload et de publication** : l'attente du verrou d'upload, le fichier mis en staging, les vérifications, la promotion et sa durée, la purge.
+- **La progression de chaque transfert** : le corps de la requête (`client` vers `disk`), son envoi au bucket (`disk` vers `s3`), la publication depuis un staging local, et les téléchargements (`s3` ou `disk` vers `client`). Un fichier de 8 Mio ou plus a une ligne toutes les 5 secondes ; chaque fichier a une dernière ligne avec sa taille, sa durée et son débit, ou l'endroit où il s'est arrêté.
+
+```
+DEBUG [client:===================>          :disk]  66%  200.0MiB/300.0MiB  40.0MiB/s  5s  ETA 2s op=upload file=big/1.0.0/big.bin
+DEBUG [client:==============================:disk] 100%  300.0MiB in 7s (40.0MiB/s) op=upload file=big/1.0.0/big.bin
+DEBUG s3 put key=bin.local/.uploads-parts/WDDV43O37O675HD65P2O2HWEVW size=314572800 method=multipart parts=5 concurrency=4
+DEBUG s3 part op=upload key=bin.local/.uploads-parts/WDDV43O37O675HD65P2O2HWEVW part=1/5 size=67108864 duration=592ms
+DEBUG [disk:==============================:s3] 100%  300.0MiB in 820ms (365.7MiB/s) op=upload file=big/1.0.0/big.bin
+DEBUG upload lock acquired op=upload target=big/1.0.0/big.bin waited=208ns
+DEBUG storage backend=s3 op=Copy src=bin.local/.uploads-parts/WDDV43O37O675HD65P2O2HWEVW dst=bin.local/.uploads/big/1.0.0/big.bin duration=219ms
+DEBUG [s3:==============>               :client]  50%  152.5MiB/300.0MiB  30.4MiB/s  5s  ETA 5s op=download file=big/1.0.0/big.bin
+DEBUG [s3:==============================:client] 100% (from 50%)  150.0MiB in 5s (30.5MiB/s) op=download file=big/1.0.0/big.bin
+```
+
+Un téléchargement repris avec `Range` part de son offset : `(from 50%)`. Une ligne de progression compte les octets lus à la source : sur un endpoint en HTTP simple, le SDK lit une partie une fois pour la signer, puis une fois pour l'envoyer, donc la barre peut avoir une partie d'avance sur le réseau.
+
+> [!WARNING]
+> La sortie de debug écrit plusieurs lignes par requête. Activez-la pour diagnostiquer, pas en permanence en production.
+
 ## Codes de sortie
 
 | Code | Quand |
@@ -90,13 +120,14 @@ Avec systemd, `Restart=on-failure` redémarre sur `1` et aussi sur `2`. Une erre
 | Délai | Valeur | Portée |
 | --- | --- | --- |
 | Lecture des en-têtes de requête | 5 s | Toutes les requêtes. |
-| Écriture de la réponse | **20 s** | Toutes les routes sauf upload et publication, téléchargements compris. |
+| Écriture de la réponse | **20 s** | Toutes les routes sauf upload, publication et téléchargements de fichiers. |
+| Inactivité d'un téléchargement | 20 s | Téléchargements de fichiers : le délai entre deux blocs envoyés, pas le téléchargement entier. |
 | Lecture et écriture | 30 min | `PUT …/files/{name}` et `POST …/publish`. |
 | Connexion keep-alive inactive | 60 s | Toutes les connexions. |
 | Arrêt propre | 10 s | Requêtes en cours après `SIGINT` ou `SIGTERM`. |
 
-> [!WARNING]
-> Un téléchargement doit finir en 20 secondes. Un gros fichier sur une liaison lente est coupé. Les clients peuvent reprendre avec une requête `Range`, par exemple `curl -C -`. Placez les gros téléchargements derrière un proxy de cache si cela compte pour vous.
+> [!NOTE]
+> Un téléchargement peut durer le temps nécessaire. Il n'est coupé que si aucune donnée n'a pu être envoyée pendant 20 secondes (client ou stockage bloqué). Les clients peuvent alors reprendre avec une requête `Range`, par exemple `curl -C -`.
 
 Laissez à votre superviseur plus de 10 secondes pour arrêter le processus : `TimeoutStopSec=15` pour systemd, `terminationGracePeriodSeconds: 30` pour Kubernetes.
 

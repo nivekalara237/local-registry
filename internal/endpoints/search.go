@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/nivekalara237/local-registry/internal/core"
-	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
 type ProductQuery struct {
@@ -194,20 +193,13 @@ func (s *searchProductEntrypoint) parseQuery() (*ProductQuery, error) {
 
 	out := &ProductQuery{ApiVersion: APIVersion, Limit: params.limitValue(), Items: []ProductQueryItem{}}
 	raws := []rawProductItem{}
-	entries, err := s.layout.Store().List(s.req.Context(), s.layout.BinariesKey())
-	if errors.Is(err, storage.ErrNotExist) {
-		return out, nil
-	}
-
+	names, err := productNames(s.req.Context(), s.layout)
 	if err != nil {
 		return nil, err
 	}
 
-	for _, entry := range entries {
-		if !entry.IsDir || !core.ValidName(entry.Name) || strings.HasPrefix(entry.Name, ".") {
-			continue
-		}
-		index, err := ReadIndex(s.layout, entry.Name)
+	for _, name := range names {
+		index, err := ReadIndex(s.req.Context(), s.layout, name)
 		if errors.Is(err, core.ErrNotFound) {
 			continue
 		}

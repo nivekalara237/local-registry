@@ -132,3 +132,14 @@ func TestLayoutBackends(t *testing.T) {
 		t.Fatalf("UploadTmpDir = %q, want it on the asset path", got)
 	}
 }
+
+func TestValidPath(t *testing.T) {
+	for s, want := range map[string]bool{
+		"a": true, "a/b.c": true, "a/b/": true, "a-b_c.d/e": true,
+		"": false, "/a": false, "a//b": false, "a/../b": false, "./a": false, "a/.": false, "a b": false, "a\\b": false,
+	} {
+		if got := ValidPath(s); got != want {
+			t.Errorf("ValidPath(%q) = %v, want %v", s, got, want)
+		}
+	}
+}

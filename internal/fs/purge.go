@@ -32,7 +32,7 @@ func newestModTime(ctx context.Context, b storage.AbstractBackend, prefix string
 }
 
 // PurgeStaleUploads removes the staged versions nobody touched for longer than ttl, and the
-// temporary files an interrupted server left behind. Each removal is audited.
+// temporary files and upload parts an interrupted server left behind. Each removal is audited.
 func PurgeStaleUploads(reg *core.Registry, ttl time.Duration, now time.Time) {
 	reg.UploadMu.Lock()
 	defer reg.UploadMu.Unlock()
@@ -40,6 +40,12 @@ func PurgeStaleUploads(reg *core.Registry, ttl time.Duration, now time.Time) {
 	ctx := context.Background()
 	l := reg.Layout
 	staging := l.Staging()
+	started := time.Now()
+	slog.DebugContext(ctx, "purge started", "ttl", ttl)
+	defer func() { slog.DebugContext(ctx, "purge done", "duration", time.Since(started)) }()
+	// Removed versions change the staging, and orphans the products listed: forget both.
+	defer l.Cache().Invalidate()
+	defer l.StagingUsage().Reset()
 	productDirs, _ := staging.List(ctx, l.UploadsKey())
 	for _, product := range productDirs {
 		if !product.IsDir {
@@ -74,8 +80,19 @@ func PurgeStaleUploads(reg *core.Registry, ttl time.Duration, now time.Time) {
 
 	purgeOrphans(ctx, reg, ttl, now)
 
-	tmps, _ := os.ReadDir(l.UploadTmpDir())
 	removed := 0
+	// Parts of uploads an interrupted server did not copy into staging (object stores only).
+	parts, _ := staging.List(ctx, l.UploadPartsKey())
+	for _, p := range parts {
+		if p.IsDir || now.Sub(p.ModTime) <= ttl {
+			continue
+		}
+		if staging.Delete(ctx, path.Join(l.UploadPartsKey(), p.Name)) == nil {
+			removed++
+		}
+	}
+
+	tmps, _ := os.ReadDir(l.UploadTmpDir())
 	for _, e := range tmps {
 		info, err := e.Info()
 		if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) <= ttl {

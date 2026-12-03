@@ -46,7 +46,7 @@ Events:
 | `publish` | A version is published | `product`, `version`, `latest`, `files`, `token_id` |
 | `publish_refused` | A publish is refused after authentication | `product`, `version`, `status`, `error`, `token_id` |
 | `staging_purged` | The purge removed a staged version | `product`, `version`, `files`, `bytes`, `idle` |
-| `tmp_purged` | The purge removed temporary files | `files` |
+| `tmp_purged` | The purge removed temporary files: local ones, and the upload parts of a bucket | `files` |
 | `orphan_purged` | The purge removed, from an object storage, the files of a publication interrupted before its `release.json` | `product`, `version`, `files`, `bytes`, `idle` |
 
 - `files` of a `publish` event lists `{name, size, sha256}` for every published file, including the files the server writes: the rewritten `artifacts.json`, `artifacts.goreleaser.json`, `release.json` and a generated `checksums.txt`.

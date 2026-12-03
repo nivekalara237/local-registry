@@ -28,6 +28,7 @@ Ces garanties tiennent à deux conditions :
 
 ### Contrôle d'accès
 
+- **Les téléchargements signés (`storage-downloads: redirect`) exigent des clients qui suivent les redirections (`curl -L`) et joignent le bucket.** Une URL signée peut apparaître dans les logs d'un proxy jusqu'à son expiration.
 - **Les lectures sont publiques.** Tout ce qui est sous `bin.local/assets/` et `assets/` se télécharge sans authentification. Restreignez l'accès au niveau réseau, ou par un proxy qui authentifie, si les releases sont confidentielles.
 - **Un token par serveur.** Tous les éditeurs partagent le même token d'upload. Il n'y a ni token par utilisateur, ni portée, ni permission par produit. Le journal d'audit distingue les publications par adresse et par date, pas par éditeur.
 - **Sans TLS, le token circule en clair.** Activez HTTPS dans le serveur ou dans un proxy. Consultez [Sécurité](operations/security.md).
@@ -36,8 +37,7 @@ Ces garanties tiennent à deux conditions :
 ### Disponibilité et montée en charge
 
 - **Une instance par asset path.** Il n'y a ni cluster ni réplication. La haute disponibilité passe par un redémarrage rapide sur le même volume, et par des sauvegardes.
-- **Pas de cache.** Chaque requête lit le disque. Les routes de produit et d'index parcourent les répertoires de version d'un produit à chaque appel.
-- **Les téléchargements doivent finir en 20 secondes.** Un gros fichier sur une liaison lente est coupé. Les clients peuvent reprendre avec une requête `Range` (`curl -C -`). Placez un proxy de cache devant pour les gros fichiers.
+- **Pas de cache sur disque.** Avec `storage-type: disk`, chaque requête lit le disque : les routes de produit et d'index parcourent les répertoires de version d'un produit à chaque appel. Avec un bucket, la liste des produits et les index sont gardés en mémoire pendant `storage-cache-ttl` (5 minutes par défaut) et vidés à chaque publication ; une modification faite à la main dans le bucket n'apparaît qu'après ce délai, ou après un redémarrage. Les fichiers eux-mêmes ne sont jamais mis en cache. Consultez [Réglages](reference/cli.md#réglages).
 - **Pas de point de métriques.** Supervisez par `/healthz`, les logs de requêtes et le journal d'audit. Consultez [Supervision](operations/monitoring.md).
 
 ### Contenu

@@ -1,6 +1,7 @@
 package endpoints_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -76,7 +77,7 @@ func TestListReleasePublished(t *testing.T) {
 		}
 	}
 	// IDs do not change from one call to the next.
-	again, err := endpoints.ListRelease(core.NewLayout(root), "gitlab", "v0.1.0", "")
+	again, err := endpoints.ListRelease(context.Background(), core.NewLayout(root), "gitlab", "v0.1.0", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,14 +93,14 @@ func TestListReleasePublicURL(t *testing.T) {
 	testutil.WriteFile(t, filepath.Join(root, "assets/binaries/github/v1/tool"), "BIN")
 	l := core.NewLayout(root)
 
-	rel, err := endpoints.ListRelease(l, "gitlab", "v0.1.0", "https://registry.example.com/sub/")
+	rel, err := endpoints.ListRelease(context.Background(), l, "gitlab", "v0.1.0", "https://registry.example.com/sub/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := "https://registry.example.com/sub/gitlab/artifacts/v0.1.0/files/metadata.json"; rel.Assets[2].URL != want {
 		t.Fatalf("url = %q, want %q", rel.Assets[2].URL, want)
 	}
-	rel, err = endpoints.ListRelease(l, "github", "v1", "https://registry.example.com/sub/")
+	rel, err = endpoints.ListRelease(context.Background(), l, "github", "v1", "https://registry.example.com/sub/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestListReleaseLegacy(t *testing.T) {
 	testutil.WriteFile(t, filepath.Join(legacy, "my tool+x%.bin"), "x")
 	_ = os.Mkdir(filepath.Join(legacy, "empty"), 0o755)
 
-	rel, err := endpoints.ListRelease(core.NewLayout(root), "github", "v1.0.0", "")
+	rel, err := endpoints.ListRelease(context.Background(), core.NewLayout(root), "github", "v1.0.0", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,7 @@ func TestListReleaseLegacy(t *testing.T) {
 
 	// An empty version lists [], not null.
 	testutil.WriteFile(t, filepath.Join(root, "assets/binaries/github/v2/.keep"), "")
-	rel, err = endpoints.ListRelease(core.NewLayout(root), "github", "v2", "")
+	rel, err = endpoints.ListRelease(context.Background(), core.NewLayout(root), "github", "v2", "")
 	if err != nil || rel.Assets == nil || len(rel.Assets) != 0 {
 		t.Fatalf("empty release = %+v, %v", rel, err)
 	}
@@ -144,8 +145,8 @@ func TestListReleaseNotFound(t *testing.T) {
 	root, h := newReleaseServer(t, "")
 	l := core.NewLayout(root)
 	for _, c := range [][2]string{{"gitlab", "v9"}, {"github", "latest"}, {"..", "v0.1.0"}, {"gitlab", ".."}, {"", "v0.1.0"}} {
-		if _, err := endpoints.ListRelease(l, c[0], c[1], ""); !errors.Is(err, os.ErrNotExist) && !errors.Is(err, core.ErrNotFound) {
-			t.Fatalf("endpoints.ListRelease(%q, %q) err = %v", c[0], c[1], err)
+		if _, err := endpoints.ListRelease(context.Background(), l, c[0], c[1], ""); !errors.Is(err, os.ErrNotExist) && !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("endpoints.ListRelease(context.Background(), %q, %q) err = %v", c[0], c[1], err)
 		}
 	}
 	for _, target := range []string{"/releases/gitlab/v9", "/releases/github/latest", "/releases/gitlab/..%2F..", "/releases/v9"} {

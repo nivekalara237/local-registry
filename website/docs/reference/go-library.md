@@ -50,7 +50,7 @@ func main() {
 	s.AddReleaseRoutes(publicURL)
 	s.AddProductRoutes()
 	s.AddFileRoute("/assets/binary/{filePath}", "GET", "filePath")
-	s.AddRoute("/healthz", "GET", func(...string) any { return map[string]string{"status": "ok"} })
+	s.AddRoute("/healthz", "GET", func(context.Context, ...string) any { return map[string]string{"status": "ok"} })
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -76,8 +76,8 @@ A new server has **no route**: register the groups you need. The binary register
 | `AddReleaseRoutes(publicURL string)` | `POST /releases/{product}/{version}`, `POST /releases/{version}`, `GET /artifacts/metadatas/{product}`. |
 | `AddProductRoutes()` | `GET /products`, `GET /products/search`, `GET /{product}/index`, `GET /{product}/releases/{version}`. |
 | `AddFileRoute(uri, method, varName string)` | Serve the public file named by the path variable `varName`, as `/assets/binary` does. |
-| `AddRoute(uri, method string, f func(...string) any)` | A JSON route; `f` gets the path variables in the order they appear in `uri`. |
-| `AddRouteE(uri, method string, f func(...string) (any, error))` | Same, with errors: an `*HTTPError` answers its status and message; `ErrNotFound` or `fs.ErrNotExist` answers `404`; any other error answers `500 internal error` and is only logged. |
+| `AddRoute(uri, method string, f func(ctx context.Context, vars ...string) any)` | A JSON route; `f` gets the request context, then the path variables in the order they appear in `uri`. |
+| `AddRouteE(uri, method string, f func(ctx context.Context, vars ...string) (any, error))` | Same, with errors: an `*HTTPError` answers its status and message; `ErrNotFound` or `fs.ErrNotExist` answers `404`; any other error answers `500 internal error` and is only logged. |
 | `ServeContext(ctx context.Context) error` | Bind the address (a busy port fails at once), serve until `ctx` is done, then drain requests for up to 10 s. Runs the staging purge. `nil` after a clean stop. |
 | `Serve()` | `ServeContext` until `SIGINT`/`SIGTERM`; exits the process with code `1` on error. |
 | `Handler() http.Handler` | The routes registered so far, without request logging nor timeouts: for `httptest`. |
@@ -103,6 +103,7 @@ A new server has **no route**: register the groups you need. The binary register
 | `DefaultMaxStagingSize` | 10 GiB |
 | `DefaultMinFreeSpace` | 1 GiB |
 | `DefaultStagingTTL` | 24 h |
+| `DefaultCacheTTL` | 5 min |
 | `APIVersion` | `"local-registry/v1"` |
 
 ## Reading the storage
@@ -113,22 +114,23 @@ These functions read the tree directly, as the routes do.
 | --- | --- |
 | `NewLayout(assetPath string) Layout` | The tree under `assetPath`, stored on the disk. Local paths: `Root`, `AssetsDir`, `BinariesDir`, `ProductDir`, `VersionDir`, `ArtifactsFile`, `StagingDir`, `UploadsDir`, `UploadTmpDir`. Keys in the backends: `AssetsKey`, `BinariesKey`, `ProductKey`, `VersionKey`, `ArtifactsKey`, `StagingKey`, `UploadsKey`. Path and key methods refuse invalid names with an error wrapping `ErrNotFound`. |
 | `LatestVersion(l Layout, product string) (string, error)` | The version `<product>/release.json` designates; `ErrNotFound` when none. |
-| `ReadReleaseDocument(l Layout, product, version string) ([]byte, error)` | The `release.json` of a version, as stored; `latest` allowed. |
-| `BuildIndex(l Layout, product string) (*ProductIndex, error)` | The product's [index](./index-json.md), built from the store. |
-| `ReadIndex(l Layout, product string) (*ProductIndex, error)` | What `GET /{product}/index` answers: `<product>/index.json` while it matches the store, else `BuildIndex`. Writes nothing. |
-| `ListProducts(l Layout) ([]ProductSummary, error)` | What `GET /products` answers. |
-| `ListRelease(l Layout, product, version, publicURL string) (*Release, error)` | What `POST /releases/{product}/{version}` answers. |
+| `ReadReleaseDocument(ctx context.Context, l Layout, product, version string) ([]byte, error)` | The `release.json` of a version, as stored; `latest` allowed. |
+| `BuildIndex(ctx context.Context, l Layout, product string) (*ProductIndex, error)` | The product's [index](./index-json.md), built from the store. |
+| `ReadIndex(ctx context.Context, l Layout, product string) (*ProductIndex, error)` | What `GET /{product}/index` answers: `<product>/index.json` while it matches the store, else `BuildIndex`. Writes nothing. |
+| `ListProducts(ctx context.Context, l Layout) ([]ProductSummary, error)` | What `GET /products` answers. |
+| `ListRelease(ctx context.Context, l Layout, product, version, publicURL string) (*Release, error)` | What `POST /releases/{product}/{version}` answers. |
 | `ReadMetadata(l Layout, product, version string) (any, error)` | The decoded `metadata.json` of a version; `latest` or `""` for the latest. |
 | `(*Asset).FindAssetPaths(dir string)`, `(*Asset).FindAssetContents(dir string)` | The catalogue scan of `GET /artifacts/all`: paths, or contents. |
 | `(*Asset).FindAssetPathsIn(ctx, b Backend, prefix string)`, `(*Asset).FindAssetContentsIn(ctx, b Backend, prefix string)` | The same scan on the keys under `prefix` in `b`; the paths returned are keys. |
 
 ```go
+ctx := context.Background()
 l := localregistry.NewLayout("/srv/registry")
 v, err := localregistry.LatestVersion(l, "bridge")
 if errors.Is(err, localregistry.ErrNotFound) {
 	// no latest version
 }
-raw, err := localregistry.ReadReleaseDocument(l, "bridge", v)
+raw, err := localregistry.ReadReleaseDocument(ctx, l, "bridge", v)
 var doc localregistry.ReleaseDocument
 err = json.Unmarshal(raw, &doc)
 ```
@@ -141,9 +143,15 @@ A `Layout` keeps two backends: the **store** holds the published versions, the *
 | --- | --- |
 | `NewDiskBackend(root string) Backend` | A backend that stores its keys as files under `root`, an existing directory. Keys go through an `os.Root`: neither `..` nor a symbolic link can lead outside `root`. |
 | `NewLayoutWith(assetPath string, store, staging Backend) Layout` | A layout on explicit backends. `NewLayout(p)` is `NewLayoutWith(p, d, d)`, with `d` a disk backend on `p`. |
+| `NewAmazonS3Backend(ctx context.Context, cfg S3Config) (Backend, error)` | A backend on an S3 bucket: AWS S3, or a compatible store through `cfg.Endpoint`. It checks that the bucket is reachable, and with `cfg.CheckWrite` that a test object can be written and deleted; `ctx` bounds these checks. Credentials come from the default chain of the AWS SDK (`AWS_*` variables, profile, IAM role). |
+| `NewDebugBackend(b Backend, name string) Backend` | `b` with each of its operations written at the debug level of `slog`, under `name` (`disk`, `s3`): the operation, its keys, the size, the duration and the error. `Rename` is kept when `b` has it. Pass the same wrapped backend as store and staging when they are one. |
 | `(Layout).Store() Backend`, `(Layout).Staging() Backend` | The two backends of a layout. |
+| `(Layout).WithSignedDownloads(ttl time.Duration) Layout` | The layout with its downloads redirected (`302`) to URLs of the store signed for `ttl`, between `MinSignedURLTTL` (1 min) and `MaxSignedURLTTL` (7 days), instead of streamed. No effect on a store that cannot sign (the disk). `S3Config.PublicEndpoint` sets the endpoint written in the URLs. |
+| `(Layout).WithReadCache(ttl time.Duration) Layout` | The layout with the reads of an object store (product list, indexes) cached for `ttl`; `0`: not cached. `NewLayoutWith` caches for `DefaultCacheTTL` (5 min). No effect on the disk, read at each request. |
 
-Only the disk backend exists for now. A version is published by renaming its staging directory when store and staging are the same disk backend; otherwise its files are copied, and `release.json` is written last, so a version without it is never visible.
+`S3Config` fields: `Bucket`; `Prefix`, prepended to every key; `Region`; `Endpoint`, empty for AWS; `PathStyle`, `true` for MinIO and some compatible stores; `CheckWrite`; `PublicEndpoint`, the endpoint written in signed URLs, empty for `Endpoint`.
+
+A version is published by renaming its staging directory when store and staging are the same disk backend. Otherwise its files are copied (server-side within one bucket), and `release.json` is written last, so a version without it is never visible.
 
 ```go
 l := localregistry.NewLayoutWith("/srv/registry",
@@ -157,7 +165,7 @@ s := localregistry.NewLocalRegistryServerWith(8077, "0.0.0.0", l)
 
 | Name | Meaning |
 | --- | --- |
-| `Backend` | Where a `Layout` stores its files. See [Storage backends](#storage-backends). |
+| `Backend`, `S3Config` | Where a `Layout` stores its files, and the settings of an S3 backend. See [Storage backends](#storage-backends). |
 | `ReleaseDocument`, `ReleaseArtifact`, `ReleaseChecksums`, `Change` | [release.json](./release-json.md). |
 | `ProductIndex`, `IndexVersion`, `ProductSummary` | [index.json](./index-json.md) and `GET /products`. |
 | `ProductFile`, `Owner`, `Link` | [registry.yaml](./registry-yaml.md). |
