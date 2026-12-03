@@ -178,10 +178,16 @@ func TestUsageErrors(t *testing.T) {
 		{"config nested key", nil, []string{"serve", "--config", nested}, `unknown setting "tls.cert"`},
 		{"config missing", nil, []string{"serve", "--config", filepath.Join(dir, "none.yaml")}, "config file"},
 		{"config broken", nil, []string{"serve", "--config", broken}, "config file"},
-		{"storage type s3", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3"}, `storage-type "s3" is not supported yet`},
+		{"storage type azureblob", nil, []string{"serve", "--asset-path", dir, "--storage-type", "azureblob"}, `storage-type "azureblob" is not supported yet`},
 		{"storage type env", map[string]string{"LOCAL_REGISTRY_STORAGE_TYPE": "gcs"}, []string{"serve", "--asset-path", dir}, `storage-type "gcs"`},
 		{"remote staging on disk", nil, []string{"serve", "--asset-path", dir, "--storage-staging", "remote"}, "storage-staging=remote needs an object storage"},
 		{"remote staging env", map[string]string{"LOCAL_REGISTRY_STORAGE_STAGING": "remote"}, []string{"serve", "--asset-path", dir}, "storage-staging=remote"},
+		{"s3 without bucket", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3"}, "storage-type s3 needs storage-bucket"},
+		{"bucket on disk", nil, []string{"serve", "--asset-path", dir, "--storage-bucket", "b"}, "need storage-type s3"},
+		{"s3 endpoint on disk", map[string]string{"LOCAL_REGISTRY_STORAGE_S3_ENDPOINT": "http://minio:9000"}, []string{"serve", "--asset-path", dir}, "need storage-type s3"},
+		{"bad s3 endpoint", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-s3-endpoint", "minio:9000"}, "must be an http or https URL"},
+		{"redirect downloads", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-downloads", "redirect"}, "storage-downloads=redirect is not supported yet"},
+		{"bad downloads", nil, []string{"serve", "--asset-path", dir, "--storage-downloads", "cdn"}, `storage-downloads must be proxy or redirect, not "cdn"`},
 		{"bad staging", nil, []string{"serve", "--asset-path", dir, "--storage-staging", "bucket"}, `storage-staging must be local or remote, not "bucket"`},
 	}
 	for _, tt := range tests {
@@ -238,6 +244,20 @@ func TestStorageStaging(t *testing.T) {
 	}
 }
 
+func TestS3Settings(t *testing.T) {
+	cleanEnv(t)
+	r := runCLI(t, "serve", "--asset-path", t.TempDir(), "--storage-type", "s3", "--storage-bucket", "registry",
+		"--storage-prefix", "lr", "--storage-s3-endpoint", "http://minio:9000", "--storage-s3-path-style", "--storage-s3-region", "eu-west-3")
+	if r.code != 0 {
+		t.Fatalf("code = %d, stderr = %s", r.code, r.stderr)
+	}
+	s := r.served.storage
+	if s.stype != "s3" || s.staging != "remote" || s.bucket != "registry" || s.prefix != "lr" || s.downloads != "proxy" ||
+		s.s3.endpoint != "http://minio:9000" || !s.s3.pathStyle || s.s3.region != "eu-west-3" {
+		t.Fatalf("storage = %+v", s)
+	}
+}
+
 func TestServeFailureExitsOne(t *testing.T) {
 	cleanEnv(t)
 	var errOut bytes.Buffer
@@ -272,6 +292,8 @@ func TestConfigCommand(t *testing.T) {
 		"staging-ttl", "24h0m0s", "default",
 		"storage-type", "disk",
 		"storage-staging", "local",
+		"storage-downloads", "proxy",
+		"storage-s3-path-style", "false",
 		"upload-token", "set (token_id " + "", // token_id value checked below
 	} {
 		if !strings.Contains(r.stdout, want) {

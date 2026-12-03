@@ -46,7 +46,7 @@ Chaque ligne a ces champs :
 | `publish` | Une version est publiée | `product`, `version`, `latest`, `files`, `token_id` |
 | `publish_refused` | Une publication est refusée après authentification | `product`, `version`, `status`, `error`, `token_id` |
 | `staging_purged` | La purge a retiré une version en staging | `product`, `version`, `files`, `bytes`, `idle` |
-| `tmp_purged` | La purge a retiré des fichiers temporaires | `files` |
+| `tmp_purged` | La purge a retiré des fichiers temporaires : les fichiers locaux, et les envois partiels d'un bucket | `files` |
 | `orphan_purged` | La purge a retiré, d'un stockage objet, les fichiers d'une publication interrompue avant son `release.json` | `product`, `version`, `files`, `bytes`, `idle` |
 
 - `files` d'un événement `publish` liste `{name, size, sha256}` pour chaque fichier publié, y compris ceux qu'écrit le serveur : le `artifacts.json` réécrit, `artifacts.goreleaser.json`, `release.json` et un `checksums.txt` généré.

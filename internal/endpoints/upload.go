@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -328,6 +329,19 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 			return nil, err
 		}
 	}
+	opts := storage.PutOptions{Sha256: sum}
+
+	// Sending the file to an object store takes as long as the upload itself: it goes to a part
+	// key before the lock, so other uploads and publications go on meanwhile. Under the lock,
+	// it is only copied into place, server-side. On disk, the move into staging is a rename.
+	part := ""
+	if !stagingStore.Caps().AtomicRename {
+		part = path.Join(l.UploadPartsKey(), rand.Text())
+		if err := putLocalFile(ctx, stagingStore, part, tmp.Name(), size, opts); err != nil {
+			return nil, err
+		}
+		defer func() { _ = stagingStore.Delete(context.WithoutCancel(ctx), part) }()
+	}
 
 	s.reg.UploadMu.Lock()
 	defer s.reg.UploadMu.Unlock()
@@ -359,7 +373,12 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 		return nil, err
 	}
 
-	if err := stagingStore.PutFile(ctx, dst, tmp.Name(), storage.PutOptions{Sha256: sum}); err != nil {
+	if part != "" {
+		err = stagingStore.Copy(ctx, part, dst)
+	} else {
+		err = stagingStore.PutFile(ctx, dst, tmp.Name(), opts)
+	}
+	if err != nil {
 		return nil, err
 	}
 
@@ -625,7 +644,14 @@ func readChecksums(ctx context.Context, b storage.AbstractBackend, path string) 
 	return sums, sc.Err()
 }
 
+// fileSha256 is the hex SHA-256 of key in b. A backend that knows it (S3, for an object written
+// with its checksum) answers it with Stat; otherwise the object is read and hashed.
 func fileSha256(ctx context.Context, b storage.AbstractBackend, path string) (string, error) {
+	if info, err := b.Stat(ctx, path); err != nil {
+		return "", err
+	} else if info.Sha256 != "" {
+		return info.Sha256, nil
+	}
 	f, err := b.Open(ctx, path)
 	if err != nil {
 		return "", err
@@ -725,7 +751,18 @@ func (s *uploader) writeRelease(ctx context.Context, b storage.AbstractBackend, 
 	return files, nil
 }
 
+// putLocalFile writes the local file at localPath, size bytes, to key of b; unlike PutFile, it
+// keeps localPath.
+func putLocalFile(ctx context.Context, b storage.AbstractBackend, key, localPath string, size int64, opts storage.PutOptions) error {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return b.Put(ctx, key, f, size, opts)
+}
+
 // putBytes replaces key of b with data, atomically.
 func putBytes(ctx context.Context, b storage.AbstractBackend, key string, data []byte) error {
-	return b.Put(ctx, key, bytes.NewReader(data), int64(len(data)), storage.PutOptions{})
+	return b.Put(ctx, key, bytes.NewReader(data), int64(len(data)), storage.PutOptions{Sha256: hexSha256(data)})
 }

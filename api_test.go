@@ -1,6 +1,7 @@
 package local_registry
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -61,7 +62,7 @@ func TestAPIReadPublishedVersion(t *testing.T) {
 		t.Fatalf("LatestVersion = %q, %v", latest, err)
 	}
 
-	rel, err := ListRelease(l, "gitlab", "latest", "https://registry.example.com")
+	rel, err := ListRelease(context.Background(), l, "gitlab", "latest", "https://registry.example.com")
 	if err != nil || rel.TagName != "v0.1.0" || len(rel.Assets) == 0 {
 		t.Fatalf("ListRelease = %+v, %v", rel, err)
 	}
@@ -71,22 +72,22 @@ func TestAPIReadPublishedVersion(t *testing.T) {
 		t.Fatalf("ReadMetadata = %v, %v", meta, err)
 	}
 
-	built, err := BuildIndex(l, "gitlab")
+	built, err := BuildIndex(context.Background(), l, "gitlab")
 	if err != nil || built.APIVersion != APIVersion || built.Latest == nil || *built.Latest != "v0.1.0" {
 		t.Fatalf("BuildIndex = %+v, %v", built, err)
 	}
-	read, err := ReadIndex(l, "gitlab")
+	read, err := ReadIndex(context.Background(), l, "gitlab")
 	if err != nil || read.Product != built.Product || !slices.Equal(read.Keywords, built.Keywords) ||
 		len(read.Versions) != 1 || read.Versions[0].Version != "v0.1.0" {
 		t.Fatalf("ReadIndex = %+v, %v; BuildIndex = %+v", read, err, built)
 	}
 
-	products, err := ListProducts(l)
+	products, err := ListProducts(context.Background(), l)
 	if err != nil || len(products) != 1 || products[0].Product != "gitlab" || products[0].Latest == nil || *products[0].Latest != "v0.1.0" {
 		t.Fatalf("ListProducts = %+v, %v", products, err)
 	}
 
-	raw, err := ReadReleaseDocument(l, "gitlab", "latest")
+	raw, err := ReadReleaseDocument(context.Background(), l, "gitlab", "latest")
 	var doc ReleaseDocument
 	if err != nil || json.Unmarshal(raw, &doc) != nil || doc.APIVersion != APIVersion || doc.Version != "v0.1.0" {
 		t.Fatalf("ReadReleaseDocument = %s, %v", raw, err)
@@ -103,18 +104,18 @@ func TestAPINotFound(t *testing.T) {
 	}
 	_, err := LatestVersion(l, "missing")
 	notFound("LatestVersion", err)
-	_, err = ListRelease(l, "gitlab", "v9.9.9", "")
+	_, err = ListRelease(context.Background(), l, "gitlab", "v9.9.9", "")
 	notFound("ListRelease", err)
 	_, err = ReadMetadata(l, "gitlab", "v9.9.9")
 	notFound("ReadMetadata", err)
-	_, err = BuildIndex(l, "missing")
+	_, err = BuildIndex(context.Background(), l, "missing")
 	notFound("BuildIndex", err)
-	_, err = ReadIndex(l, "missing")
+	_, err = ReadIndex(context.Background(), l, "missing")
 	notFound("ReadIndex", err)
-	_, err = ReadReleaseDocument(l, "gitlab", "v9.9.9")
+	_, err = ReadReleaseDocument(context.Background(), l, "gitlab", "v9.9.9")
 	notFound("ReadReleaseDocument", err)
 
-	products, err := ListProducts(NewLayout(t.TempDir()))
+	products, err := ListProducts(context.Background(), NewLayout(t.TempDir()))
 	if err != nil || len(products) != 0 {
 		t.Fatalf("ListProducts on an empty asset path = %+v, %v", products, err)
 	}

@@ -1,43 +1,66 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 )
 
+// S3Config is where an S3Backend stores its keys. Credentials are not part of it: they come
+// from the default chain of the AWS SDK (AWS_* variables, AWS_PROFILE, IAM role).
 type S3Config struct {
-	Bucket              string
-	Prefix              string
-	Region              string
-	Endpoint            string // empty: AWS; otherwise MinIO, OVHcloud, DigitalOcean Spaces...
-	PathStyle           bool   // true for MinIO and some compatible stores
-	CheckWrite          bool   // also check write access at startup
-	sharedConfigProfile string
+	Bucket     string
+	Prefix     string // prepended to every key, without its leading and trailing "/"
+	Region     string
+	Endpoint   string // empty: AWS; otherwise MinIO, OVHcloud, DigitalOcean Spaces...
+	PathStyle  bool   // true for MinIO and some compatible stores
+	CheckWrite bool   // also check write access at startup
 }
 
+// S3Backend stores keys as objects of an S3 bucket (AWS S3 or a compatible store). A
+// "directory" is a key prefix: there is no rename, and publishing copies (see Promote).
 type S3Backend struct {
-	client     *s3.Client
-	uploader   any
-	downloader any
-	cfg        S3Config
+	client *s3.Client
+	cfg    S3Config
 }
+
+// Sizes of the S3 transfers; variables so tests can use small objects.
+var (
+	// maxSinglePart is the largest object one CopyObject accepts; beyond, the copy is multipart.
+	maxSinglePart int64 = 5 << 30
+	// partSize is the part of a multipart upload: an object of known size up to it is sent
+	// with one PutObject. 10000 parts make objects up to 640 GiB.
+	partSize int64 = 64 << 20
+	// copyPartSize is the part of a multipart copy.
+	copyPartSize int64 = 512 << 20
+)
+
+// responseHeaderTimeout bounds the wait for an answer from the endpoint: an endpoint that
+// accepts connections but never answers fails instead of blocking. The body itself (a long
+// download) is not bounded.
+const responseHeaderTimeout = 2 * time.Minute
 
 func (c S3Config) clearPrefix() string {
 	if c.Prefix != "" {
@@ -46,49 +69,86 @@ func (c S3Config) clearPrefix() string {
 	return c.Prefix
 }
 
-// fullKey combine prefix+key
+// fullKey is key under the configured Prefix: the key of the object in the bucket.
 func (c S3Config) fullKey(key string) *string {
 	return aws.String(path.Join(c.clearPrefix(), key))
 }
 
-func (b *S3Backend) PutFile(ctx context.Context, key, localPath string, opts PutOptions) error {
-	panic("implement me")
+// dirKey is the S3 prefix of the objects under the directory prefix: the full key with a
+// trailing "/", so "p/v1" never matches "p/v10"; "" with no Prefix is the whole bucket.
+func (c S3Config) dirKey(prefix string) string {
+	k := aws.ToString(c.fullKey(prefix))
+	if k == "" || k == "." {
+		return ""
+	}
+	return k + "/"
 }
 
-func NewAmazonS3(cfg S3Config) (*S3Backend, error) {
-	ctx := context.Background()
-	httpClient := http.DefaultClient
-	if os.Getenv("AWS_INSECURE_SKIP_VERIFY") == "true" {
-		httpClient = &http.Client{Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		}}
-	}
+// relKey turns the full key of an object back into a key relative to the backend root.
+func (c S3Config) relKey(objectKey string) string {
+	return strings.TrimPrefix(objectKey, c.dirKey(""))
+}
 
-	var opts []func(*config.LoadOptions) error
-	opts = append(opts, config.WithRegion(cfg.Region), config.WithHTTPClient(httpClient))
-	if cfg.sharedConfigProfile != "" {
-		opts = append(opts, config.WithSharedConfigProfile(cfg.sharedConfigProfile))
-	}
-
-	sdkConfig, err := config.LoadDefaultConfig(ctx, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("couldn't load default configuration. Have you set up your AWS account %s", "?")
-	}
-
-	svc := s3.NewFromConfig(sdkConfig, func(options *s3.Options) {
-		if cfg.Endpoint != "" {
-			options.BaseEndpoint = aws.String(cfg.Endpoint)
+// listEntries turns one page of a delimited listing of dir (a dirKey) into the direct
+// children of dir: names relative to dir, with no trailing "/". The directory marker some
+// tools write (an object named dir itself) is left out.
+func listEntries(dir string, out *s3.ListObjectsV2Output) []Entry {
+	var entries []Entry
+	for _, cprefix := range out.CommonPrefixes {
+		name := strings.TrimSuffix(strings.TrimPrefix(aws.ToString(cprefix.Prefix), dir), "/")
+		if name == "" || strings.Contains(name, "/") {
+			continue
 		}
-		options.UsePathStyle = cfg.PathStyle
-	})
+		entries = append(entries, Entry{Name: name, IsDir: true})
+	}
+	for _, object := range out.Contents {
+		name := strings.TrimPrefix(aws.ToString(object.Key), dir)
+		if name == "" || strings.Contains(name, "/") {
+			continue
+		}
+		entries = append(entries, Entry{
+			Name:    name,
+			Size:    aws.ToInt64(object.Size),
+			ModTime: aws.ToTime(object.LastModified),
+		})
+	}
+	return entries
+}
 
+// PutFile uploads the local file at localPath to key, then removes localPath.
+func (b *S3Backend) PutFile(ctx context.Context, key, localPath string, opts PutOptions) error {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if err := b.Put(ctx, key, f, info.Size(), opts); err != nil {
+		return err
+	}
+	_ = f.Close()
+	return os.Remove(localPath)
+}
+
+// NewAmazonS3 returns a backend on cfg.Bucket. It checks that the bucket is reachable with
+// HeadBucket and, with cfg.CheckWrite, that a test object can be written and deleted; ctx
+// bounds these checks. Credentials come from the default chain of the AWS SDK.
+func NewAmazonS3(ctx context.Context, cfg S3Config) (*S3Backend, error) {
+	svc, err := newS3Client(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
 	backend := &S3Backend{
-		client:     svc,
-		uploader:   transfermanager.New(svc),
-		downloader: nil,
-		cfg:        cfg,
+		client: svc,
+		cfg:    cfg,
 	}
 
+	if _, err := svc.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(cfg.Bucket)}); err != nil {
+		return nil, fmt.Errorf("s3: bucket %s is not reachable: %w", cfg.Bucket, err)
+	}
 	if cfg.CheckWrite {
 		key := "bin.local/.uploads-tmp/.check-" + rand.Text()
 		if err := backend.Put(ctx, key, strings.NewReader("ok"), 2, PutOptions{}); err != nil {
@@ -101,7 +161,49 @@ func NewAmazonS3(cfg S3Config) (*S3Backend, error) {
 	return backend, nil
 }
 
-// Stat runs HeadObject with ChecksumMode enabled; Sha256 is set only for single-part objects.
+// newS3Client builds the S3 client of cfg: the SDK's HTTP client, with responseHeaderTimeout,
+// and credentials from the default chain.
+func newS3Client(ctx context.Context, cfg S3Config) (*s3.Client, error) {
+	insecure := os.Getenv("AWS_INSECURE_SKIP_VERIFY") == "true"
+	if insecure {
+		slog.Warn("AWS_INSECURE_SKIP_VERIFY=true: the TLS certificate of the S3 endpoint is not verified; prefer AWS_CA_BUNDLE for a private CA")
+	}
+	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(tr *http.Transport) {
+		tr.ResponseHeaderTimeout = responseHeaderTimeout
+		if insecure {
+			tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+		}
+	})
+
+	var opts []func(*config.LoadOptions) error
+	opts = append(opts, config.WithRegion(cfg.Region), config.WithHTTPClient(httpClient))
+
+	sdkConfig, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("s3: loading the AWS configuration: %w", err)
+	}
+
+	return s3.NewFromConfig(sdkConfig, func(options *s3.Options) {
+		if cfg.Endpoint != "" {
+			options.BaseEndpoint = aws.String(cfg.Endpoint)
+		}
+		options.UsePathStyle = cfg.PathStyle
+	}), nil
+}
+
+// notFound reports whether err is S3's answer for a missing key: NotFound (HEAD) or NoSuchKey.
+func notFound(err error) bool {
+	if apiErr, ok := errors.AsType[smithy.APIError](err); ok {
+		switch apiErr.ErrorCode() {
+		case "NotFound", "NoSuchKey":
+			return true
+		}
+	}
+	return false
+}
+
+// Stat runs HeadObject with ChecksumMode enabled. Sha256 is the hex SHA-256 of the object when
+// S3 knows it (an object sent in one part with a SHA-256 checksum), else empty.
 func (b *S3Backend) Stat(ctx context.Context, key string) (Info, error) {
 	output, err := b.client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket:       aws.String(b.cfg.Bucket),
@@ -109,23 +211,37 @@ func (b *S3Backend) Stat(ctx context.Context, key string) (Info, error) {
 		ChecksumMode: types.ChecksumModeEnabled,
 	})
 	if err != nil {
-		if apiError, ok := errors.AsType[smithy.APIError](err); ok {
-			var notFound *types.NotFound
-			switch {
-			case errors.As(apiError, &notFound):
-				return Info{}, ErrNotExist
-			default:
-				return Info{}, fmt.Errorf("either you don't have access to bucket %v or another error occurred. Here is what happened: %v", b.cfg.Bucket, err)
-			}
+		if notFound(err) {
+			return Info{}, &fs.PathError{Op: "stat", Path: key, Err: ErrNotExist}
 		}
-		return Info{}, err
+		return Info{}, fmt.Errorf("s3: stat %s in bucket %s: %w", key, b.cfg.Bucket, err)
 	}
 	return Info{
-		Sha256:  aws.ToString(output.ChecksumSHA256),
+		Sha256:  hexChecksum(aws.ToString(output.ChecksumSHA256)),
 		Size:    aws.ToInt64(output.ContentLength),
 		ModTime: aws.ToTime(output.LastModified),
 		ETag:    aws.ToString(output.ETag),
 	}, err
+}
+
+// hexChecksum turns the base64 ChecksumSHA256 of S3 into the hex form the registry uses. A
+// composite checksum ("<base64>-<parts>", a checksum of the part checksums of a multipart
+// object) is not the SHA-256 of the object: it gives "".
+func hexChecksum(b64 string) string {
+	sum, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(sum) != sha256.Size {
+		return ""
+	}
+	return hex.EncodeToString(sum)
+}
+
+// base64Checksum is hexChecksum reversed: the ChecksumSHA256 of a hex SHA-256, "" if invalid.
+func base64Checksum(sha256Hex string) string {
+	sum, err := hex.DecodeString(sha256Hex)
+	if err != nil || len(sum) != sha256.Size {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(sum)
 }
 
 // Open returns a lazy reader: Seek only records the offset, Read issues a ranged GetObject.
@@ -142,266 +258,333 @@ func (b *S3Backend) Open(ctx context.Context, key string) (Object, error) {
 	}, nil
 }
 
-// Get downloads the whole object with GetObject.
+// Get downloads the whole object with one GetObject.
 func (b *S3Backend) Get(ctx context.Context, key string) ([]byte, error) {
-	r, err := b.Open(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	defer r.Close()
-
 	res, err := b.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(b.cfg.Bucket),
 		Key:    b.cfg.fullKey(key),
 	})
 	if err != nil {
-		if noKey, ok := errors.AsType[*types.NoSuchKey](err); ok {
-			err = noKey
+		if notFound(err) {
+			return nil, &fs.PathError{Op: "get", Path: key, Err: ErrNotExist}
 		}
-		return nil, err
+		return nil, fmt.Errorf("s3: get %s in bucket %s: %w", key, b.cfg.Bucket, err)
 	}
 	defer res.Body.Close()
 	return io.ReadAll(res.Body)
 }
 
-// List runs ListObjectsV2 with the "/" delimiter: common prefixes are directories.
+// List runs ListObjectsV2 with the "/" delimiter: common prefixes are directories. A prefix
+// with no object under it is an error wrapping ErrNotExist, as on disk.
 func (b *S3Backend) List(ctx context.Context, prefix string) ([]Entry, error) {
-	// r, err := b.Open(ctx, prefix)
-	var err error
-	var output *s3.ListObjectsV2Output
-	input := &s3.ListObjectsV2Input{
+	dir := b.cfg.dirKey(prefix)
+	page := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{
 		Bucket:    aws.String(b.cfg.Bucket),
-		Prefix:    aws.String(prefix),
+		Prefix:    aws.String(dir),
 		Delimiter: aws.String("/"),
-	}
-
-	page := s3.NewListObjectsV2Paginator(b.client, input, func(options *s3.ListObjectsV2PaginatorOptions) {
+	}, func(options *s3.ListObjectsV2PaginatorOptions) {
 		options.Limit = 50
 	})
 
 	var entries []Entry
-
+	found := false
 	for page.HasMorePages() {
-		output, err = page.NextPage(ctx)
+		output, err := page.NextPage(ctx)
 		if err != nil {
-			var noBucket *types.NoSuchBucket
-			if errors.As(err, &noBucket) {
-				slog.Error("bucket does not exist", "bucket", b.cfg.Bucket, "error", err)
-				err = noBucket
-			}
-			break
-		} else {
-			for _, commonPrefix := range output.CommonPrefixes {
-				entries = append(entries, Entry{
-					Name:  aws.ToString(commonPrefix.Prefix),
-					IsDir: true,
-				})
-			}
-			for _, object := range output.Contents {
-				entries = append(entries, Entry{
-					Name:    aws.ToString(object.Key),
-					IsDir:   false,
-					Size:    aws.ToInt64(object.Size),
-					ModTime: aws.ToTime(object.LastModified),
-				})
-			}
+			return nil, b.listError(err)
 		}
+		found = found || len(output.Contents) > 0 || len(output.CommonPrefixes) > 0
+		entries = append(entries, listEntries(dir, output)...)
 	}
-	return entries, err
+	if !found {
+		return nil, &fs.PathError{Op: "list", Path: prefix, Err: ErrNotExist}
+	}
+	return entries, nil
 }
 
-// Walk runs ListObjectsV2 without delimiter, page after page.
+// Walk runs ListObjectsV2 without delimiter, page after page, and calls fn with each key
+// relative to the backend root. A prefix with no object under it is an error wrapping ErrNotExist.
 func (b *S3Backend) Walk(ctx context.Context, prefix string, fn func(key string, e Entry) error) error {
-	var err error
-	var output *s3.ListObjectsV2Output
-	input := &s3.ListObjectsV2Input{
+	page := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(b.cfg.Bucket),
-		Prefix: aws.String(prefix),
-	}
-	page := s3.NewListObjectsV2Paginator(b.client, input, func(options *s3.ListObjectsV2PaginatorOptions) {
+		Prefix: aws.String(b.cfg.dirKey(prefix)),
+	}, func(options *s3.ListObjectsV2PaginatorOptions) {
 		options.Limit = 50
 	})
 
+	found := false
 	for page.HasMorePages() {
-		output, err = page.NextPage(ctx)
+		output, err := page.NextPage(ctx)
 		if err != nil {
-			var noBucket *types.NoSuchBucket
-			if errors.As(err, &noBucket) {
-				slog.Error("bucket does not exist", "bucket", b.cfg.Bucket, "error", err)
-				err = noBucket
+			return b.listError(err)
+		}
+		for _, object := range output.Contents {
+			found = true
+			key := aws.ToString(object.Key)
+			if strings.HasSuffix(key, "/") {
+				continue // directory marker
 			}
-			break
-		} else {
-			for _, object := range output.Contents {
-				key := aws.ToString(object.Key)
-				if strings.HasSuffix(key, "/") {
-					continue
-				}
-				relativeKey := strings.TrimPrefix(key, aws.ToString(b.cfg.fullKey(key)))
-				entry := Entry{
-					Name:    path.Base(relativeKey),
-					IsDir:   false,
-					Size:    aws.ToInt64(object.Size),
-					ModTime: aws.ToTime(object.LastModified),
-				}
-				if err := fn(relativeKey, entry); err != nil {
-					return err
-				}
+			relativeKey := b.cfg.relKey(key)
+			entry := Entry{
+				Name:    path.Base(relativeKey),
+				IsDir:   false,
+				Size:    aws.ToInt64(object.Size),
+				ModTime: aws.ToTime(object.LastModified),
+			}
+			if err := fn(relativeKey, entry); err != nil {
+				return err
 			}
 		}
 	}
-	return err
-}
-
-// Put uploads through the multipart manager with a SHA-256 checksum computed by S3.
-func (b *S3Backend) Put(ctx context.Context, key string, r io.Reader, size int64, opts PutOptions) error {
-	_, err := b.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(b.cfg.Bucket),
-		Key:    aws.String(key),
-		Body:   r,
-	})
-	if err != nil {
-		var apiErr smithy.APIError
-		if errors.As(err, &apiErr) && apiErr.ErrorCode() == "EntityTooLarge" {
-			return fmt.Errorf("Error while uploading object to %s. The object is too large.\n", b.cfg.Bucket)
-		}
-		return fmt.Errorf("couldn't upload file %v to %v:%v. Here's why: %v", key, b.cfg.Bucket, key, err)
-	}
-
-	err = s3.NewObjectExistsWaiter(b.client).Wait(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String(b.cfg.Bucket),
-		Key:    aws.String(key),
-	}, time.Minute)
-	if err != nil {
-		return fmt.Errorf("failed attempt to wait for object %s to exit", key)
+	if !found {
+		return &fs.PathError{Op: "walk", Path: prefix, Err: ErrNotExist}
 	}
 	return nil
 }
 
-// PutIfAbsent runs PutObject with If-None-Match: *; a 412 answer becomes ErrExists.
-func (b *S3Backend) PutIfAbsent(ctx context.Context, key string, r io.Reader, size int64, opts PutOptions) error {
-	return b.putObject(ctx, r, key, true)
-}
-
-// Copy runs CopyObject, or UploadPartCopy beyond 5 GiB.
-func (b *S3Backend) Copy(ctx context.Context, srcKey, dstKey string) error {
-	// f, err := b.Open(ctx, srcKey)
-	info, err := b.Stat(ctx, srcKey)
-	if err != nil {
-		return err
-	}
-	sizeGiB := info.Size / (1 << 30)
-	if sizeGiB > 5 {
-		panic("Large file copy it not implemented")
-	}
-	fmt.Println("+++++++++++++++++++++++++++++++++++++++++++++++++++++")
-	fmt.Println(b.cfg.Bucket)
-	fmt.Println(srcKey)
-	fmt.Println(dstKey)
-	fmt.Println("+++++++++++++++++++++++++++++++++++++++++++++++++++++")
-	_, err = b.client.CopyObject(ctx, &s3.CopyObjectInput{
-		Bucket:     aws.String(b.cfg.Bucket),
-		CopySource: aws.String(fmt.Sprintf("%v/%v", b.cfg.Bucket, aws.ToString(b.cfg.fullKey(srcKey)))),
-		Key:        b.cfg.fullKey(dstKey),
-	})
-
-	if err != nil {
-		if _, ok := errors.AsType[*types.ObjectNotInActiveTierError](err); ok {
-			return fmt.Errorf("couldn't copy object %s from %s because the object isn't in the active tier",
-				aws.ToString(b.cfg.fullKey(dstKey)),
-				aws.ToString(b.cfg.fullKey(srcKey)),
-			)
-		}
-		return err
-	}
-
-	err = s3.NewObjectExistsWaiter(b.client).Wait(
-		ctx,
-		&s3.HeadObjectInput{
-			Bucket: aws.String(b.cfg.Bucket),
-			Key:    b.cfg.fullKey(dstKey),
-		}, time.Minute)
-	if err != nil {
-		slog.WarnContext(ctx, "failed attempt to wait for object %s to exist", "key", b.cfg.fullKey(dstKey))
+// listError logs a missing bucket, the likely misconfiguration behind a failed listing.
+func (b *S3Backend) listError(err error) error {
+	if _, ok := errors.AsType[*types.NoSuchBucket](err); ok {
+		slog.Error("bucket does not exist", "bucket", b.cfg.Bucket, "error", err)
 	}
 	return err
 }
 
-// Delete runs DeleteObject.
+// Put sends an object of known size up to partSize with one PutObject, with opts.Sha256 as its
+// checksum, and a larger or unknown-size one as a multipart upload (whose checksum is
+// composite: Stat then gives no Sha256).
+func (b *S3Backend) Put(ctx context.Context, key string, r io.Reader, size int64, opts PutOptions) error {
+	if size >= 0 && size <= partSize {
+		return b.putObject(ctx, r, key, size, opts.Sha256, false)
+	}
+	return b.putParts(ctx, key, r)
+}
+
+// PutIfAbsent runs PutObject with If-None-Match: *; a 412 or 409 answer becomes ErrExists.
+// A body of unknown size is read in memory first: PutIfAbsent writes small commit files.
+func (b *S3Backend) PutIfAbsent(ctx context.Context, key string, r io.Reader, size int64, opts PutOptions) error {
+	if size < 0 {
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return err
+		}
+		r, size = bytes.NewReader(data), int64(len(data))
+	}
+	return b.putObject(ctx, r, key, size, opts.Sha256, true)
+}
+
+// putParts reads r part after part. A body that fits in one part is sent with one PutObject;
+// otherwise each part is uploaded, and the upload is aborted on any failure.
+func (b *S3Backend) putParts(ctx context.Context, key string, r io.Reader) error {
+	buf := make([]byte, partSize)
+	n, readErr := io.ReadFull(r, buf)
+	if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return b.putObject(ctx, bytes.NewReader(buf[:n]), key, int64(n), "", false)
+	}
+	if readErr != nil {
+		return readErr
+	}
+	up, err := b.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+		Bucket: aws.String(b.cfg.Bucket),
+		Key:    b.cfg.fullKey(key),
+	})
+	if err != nil {
+		return b.putError(err, key, false)
+	}
+	var parts []types.CompletedPart
+	for {
+		num := aws.Int32(int32(len(parts) + 1))
+		out, err := b.client.UploadPart(ctx, &s3.UploadPartInput{
+			Bucket:        aws.String(b.cfg.Bucket),
+			Key:           b.cfg.fullKey(key),
+			UploadId:      up.UploadId,
+			PartNumber:    num,
+			Body:          bytes.NewReader(buf[:n]),
+			ContentLength: aws.Int64(int64(n)),
+		})
+		if err != nil {
+			b.abort(ctx, key, up.UploadId)
+			return b.putError(err, key, false)
+		}
+		parts = append(parts, types.CompletedPart{ETag: out.ETag, PartNumber: num})
+		if errors.Is(readErr, io.ErrUnexpectedEOF) {
+			break // that was the short last part
+		}
+		n, readErr = io.ReadFull(r, buf)
+		if errors.Is(readErr, io.EOF) {
+			break // nothing left
+		}
+		if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+			b.abort(ctx, key, up.UploadId)
+			return readErr
+		}
+	}
+	return b.complete(ctx, key, up.UploadId, parts)
+}
+
+// Copy runs CopyObject, or a multipart copy (UploadPartCopy) beyond maxSinglePart. CopyObject
+// asks S3 for the SHA-256 of the copy, which Stat reads back.
+func (b *S3Backend) Copy(ctx context.Context, srcKey, dstKey string) error {
+	info, err := b.Stat(ctx, srcKey)
+	if err != nil {
+		return err
+	}
+	if info.Size > maxSinglePart {
+		return b.copyParts(ctx, srcKey, dstKey, info.Size)
+	}
+	_, err = b.client.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket:            aws.String(b.cfg.Bucket),
+		CopySource:        aws.String(b.copySource(srcKey)),
+		Key:               b.cfg.fullKey(dstKey),
+		ChecksumAlgorithm: types.ChecksumAlgorithmSha256,
+	})
+	if err != nil {
+		if _, ok := errors.AsType[*types.ObjectNotInActiveTierError](err); ok {
+			return fmt.Errorf("couldn't copy object %s from %s because the object isn't in the active tier: %w",
+				aws.ToString(b.cfg.fullKey(dstKey)),
+				aws.ToString(b.cfg.fullKey(srcKey)),
+				err,
+			)
+		}
+		return fmt.Errorf("s3: copy %s to %s: %w", srcKey, dstKey, err)
+	}
+	return nil
+}
+
+// copyParts copies src, size bytes, to dst as a multipart copy of copyPartSize parts.
+func (b *S3Backend) copyParts(ctx context.Context, src, dst string, size int64) error {
+	up, err := b.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+		Bucket: aws.String(b.cfg.Bucket),
+		Key:    b.cfg.fullKey(dst),
+	})
+	if err != nil {
+		return fmt.Errorf("s3: copy %s to %s: %w", src, dst, err)
+	}
+	var parts []types.CompletedPart
+	for start := int64(0); start < size; start += copyPartSize {
+		num := aws.Int32(int32(len(parts) + 1))
+		out, err := b.client.UploadPartCopy(ctx, &s3.UploadPartCopyInput{
+			Bucket:          aws.String(b.cfg.Bucket),
+			Key:             b.cfg.fullKey(dst),
+			UploadId:        up.UploadId,
+			PartNumber:      num,
+			CopySource:      aws.String(b.copySource(src)),
+			CopySourceRange: aws.String(fmt.Sprintf("bytes=%d-%d", start, min(start+copyPartSize, size)-1)),
+		})
+		if err != nil {
+			b.abort(ctx, dst, up.UploadId)
+			return fmt.Errorf("s3: copy %s to %s: %w", src, dst, err)
+		}
+		parts = append(parts, types.CompletedPart{ETag: out.CopyPartResult.ETag, PartNumber: num})
+	}
+	return b.complete(ctx, dst, up.UploadId, parts)
+}
+
+// copySource is the CopySource of key: "<bucket>/<full key>", URL-encoded.
+func (b *S3Backend) copySource(key string) string {
+	segments := strings.Split(b.cfg.Bucket+"/"+aws.ToString(b.cfg.fullKey(key)), "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	return strings.Join(segments, "/")
+}
+
+// complete completes a multipart upload of key, or aborts it when that fails.
+func (b *S3Backend) complete(ctx context.Context, key string, uploadID *string, parts []types.CompletedPart) error {
+	_, err := b.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+		Bucket:          aws.String(b.cfg.Bucket),
+		Key:             b.cfg.fullKey(key),
+		UploadId:        uploadID,
+		MultipartUpload: &types.CompletedMultipartUpload{Parts: parts},
+	})
+	if err != nil {
+		b.abort(ctx, key, uploadID)
+		return b.putError(err, key, false)
+	}
+	return nil
+}
+
+// abort aborts a multipart upload of key, even once ctx is canceled, so its parts are not
+// kept (and billed); a failure is only logged.
+func (b *S3Backend) abort(ctx context.Context, key string, uploadID *string) {
+	_, err := b.client.AbortMultipartUpload(context.WithoutCancel(ctx), &s3.AbortMultipartUploadInput{
+		Bucket:   aws.String(b.cfg.Bucket),
+		Key:      b.cfg.fullKey(key),
+		UploadId: uploadID,
+	})
+	if err != nil {
+		slog.Warn("s3: aborting a multipart upload failed", "key", key, "error", err)
+	}
+}
+
+// Delete runs DeleteObject; a missing key is not an error.
 func (b *S3Backend) Delete(ctx context.Context, key string) error {
 	_, err := b.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(b.cfg.Bucket),
 		Key:    b.cfg.fullKey(key),
 	})
-	if err != nil {
-		var noBucket *types.NoSuchBucket
-		if errors.Is(err, noBucket) {
-			return fmt.Errorf("bucket %s doesn't not exist", b.cfg.Bucket)
-		}
-		var noKey *types.NoSuchKey
-		if errors.Is(err, noKey) {
-			return fmt.Errorf("object key %s doesn't not exist", *b.cfg.fullKey(key))
-		}
-		return err
+	if err != nil && !notFound(err) { // S3 answers 204 for a missing key; some compatible stores 404
+		return fmt.Errorf("s3: delete %s in bucket %s: %w", key, b.cfg.Bucket, err)
 	}
 	return nil
 }
 
-// DeletePrefix lists the keys under prefix and deletes them by batches of 1000.
+// DeletePrefix lists the keys under prefix and deletes them by batches of 1000 (one page each).
 func (b *S3Backend) DeletePrefix(ctx context.Context, prefix string) error {
+	if strings.Trim(prefix, "/") == "" {
+		return errors.New("s3: refusing to delete the whole bucket")
+	}
 	paginator := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(b.cfg.Bucket),
-		Prefix: b.cfg.fullKey(prefix),
+		Prefix: aws.String(b.cfg.dirKey(prefix)),
 	})
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(ctx)
 		if err != nil {
-			var noBucket *types.NoSuchBucket
-			if errors.As(err, &noBucket) {
-				slog.Error("bucket does not exist", "bucket", b.cfg.Bucket, "error", err)
-				err = noBucket
-			}
-			break
-		} else {
-			if len(page.Contents) <= 0 || len(page.CommonPrefixes) <= 0 {
-				continue
-			}
-			objects := make([]types.ObjectIdentifier, 0, len(page.Contents))
-			for _, object := range page.Contents {
-				objects = append(objects, types.ObjectIdentifier{
-					Key: object.Key,
-				})
-			}
-
-			result, err := b.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
-				Bucket: aws.String(b.cfg.Bucket),
-				Delete: &types.Delete{Objects: objects},
+			return b.listError(err)
+		}
+		if len(page.Contents) == 0 {
+			continue
+		}
+		objects := make([]types.ObjectIdentifier, 0, len(page.Contents))
+		for _, object := range page.Contents {
+			objects = append(objects, types.ObjectIdentifier{
+				Key: object.Key,
 			})
-			if err != nil {
-				return fmt.Errorf("delete S3 objects: %w", err)
-			}
-			if len(result.Errors) > 0 {
-				return fmt.Errorf("failed to delete %d S3 objects: key=%s code=%s message=%s",
-					len(result.Errors),
-					result.Errors[0].Key,
-					result.Errors[0].Code,
-					result.Errors[0].Message,
-				)
-			}
+		}
+
+		result, err := b.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+			Bucket: aws.String(b.cfg.Bucket),
+			Delete: &types.Delete{Objects: objects},
+		})
+		if err != nil {
+			return fmt.Errorf("delete S3 objects: %w", err)
+		}
+		if len(result.Errors) > 0 {
+			return fmt.Errorf("failed to delete %d S3 objects: key=%s code=%s message=%s",
+				len(result.Errors),
+				aws.ToString(result.Errors[0].Key),
+				aws.ToString(result.Errors[0].Code),
+				aws.ToString(result.Errors[0].Message),
+			)
 		}
 	}
 	return nil
 }
 
-// SignedURL presigns a GetObject with Content-Disposition: attachment; filename=….
+// errNoSignedURL is SignedURL's answer until the redirect download mode exists.
+var errNoSignedURL = errors.New("s3: signed URLs are not supported yet")
+
+// SignedURL will presign a GetObject with Content-Disposition: attachment; filename=…. Until
+// then it fails, and Caps reports no SignedURL.
 func (b *S3Backend) SignedURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error) {
-	panic("TODO")
+	return "", errNoSignedURL
 }
 
-// Caps reports no free-space notion, no atomic rename, and signed URLs.
+// Caps reports no free-space notion, no atomic rename and, for now, no signed URLs.
 func (b *S3Backend) Caps() Capabilities {
 	return Capabilities{
-		SignedURL:    true,
+		SignedURL:    false,
 		FreeSpace:    false,
 		AtomicRename: false,
 	}
@@ -487,43 +670,48 @@ func (o *lazyObject) Close() error {
 	return err
 }
 
-func (b *S3Backend) putObject(ctx context.Context, r io.Reader, key string, ifExists bool) error {
+// putObject writes the size bytes of r to key with one PutObject; with ifAbsent, only if key
+// does not exist yet, else ErrExists. A hex sha256, when given, is sent as ChecksumSHA256: S3
+// refuses a body that does not match it, and Stat reads it back, so publishing need not
+// download the object to hash it.
+func (b *S3Backend) putObject(ctx context.Context, r io.Reader, key string, size int64, sha256Hex string, ifAbsent bool) error {
 	input := &s3.PutObjectInput{
-		Bucket: aws.String(b.cfg.Bucket),
-		Key:    aws.String(key),
-		Body:   r,
+		Bucket:        aws.String(b.cfg.Bucket),
+		Key:           b.cfg.fullKey(key),
+		Body:          r,
+		ContentLength: aws.Int64(size),
+	}
+	if sum := base64Checksum(sha256Hex); sum != "" {
+		input.ChecksumSHA256 = aws.String(sum)
 	}
 
-	if ifExists {
+	if ifAbsent {
 		input.IfNoneMatch = aws.String("*")
 	}
 
-	_, err := b.client.PutObject(ctx, input)
-	if err != nil {
-		var apiErr smithy.APIError
-		if errors.As(err, &apiErr) {
-			switch apiErr.ErrorCode() {
-			case "EntityTooLarge":
-				err = fmt.Errorf("Error while uploading object to %s. The object is too large.\n", b.cfg.Bucket)
-			case "PreconditionFailed":
-			case "ConditionalRequestConflict":
-				if ifExists {
-					slog.WarnContext(ctx, "The file already exists", "warning", ErrExists)
-					return nil
-				}
-				err = ErrExists
-			}
-			return err
-		}
-		return fmt.Errorf("couldn't upload file %v to %v:%v. Here's why: %v", key, b.cfg.Bucket, key, err)
-	}
-
-	err = s3.NewObjectExistsWaiter(b.client).Wait(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String(b.cfg.Bucket),
-		Key:    aws.String(key),
-	}, time.Minute)
-	if err != nil {
-		return fmt.Errorf("failed attempt to wait for object %s to exit", key)
+	if _, err := b.client.PutObject(ctx, input); err != nil {
+		return b.putError(err, key, ifAbsent)
 	}
 	return nil
 }
+
+// putError maps a failed PutObject. With If-None-Match, 412 PreconditionFailed (key exists)
+// and 409 ConditionalRequestConflict (a concurrent write of key) are ErrExists.
+func (b *S3Backend) putError(err error, key string, ifAbsent bool) error {
+	if apiErr, ok := errors.AsType[smithy.APIError](err); ok {
+		switch apiErr.ErrorCode() {
+		case "PreconditionFailed", "ConditionalRequestConflict":
+			if ifAbsent {
+				return ErrExists
+			}
+		case "EntityTooLarge":
+			return fmt.Errorf("s3: object %s is too large for bucket %s: %w", key, b.cfg.Bucket, err)
+		}
+	}
+	return fmt.Errorf("couldn't upload file %v to %v: %w", key, b.cfg.Bucket, err)
+}
+
+var (
+	_ AbstractBackend = (*S3Backend)(nil)
+	_ Signer          = (*S3Backend)(nil)
+)

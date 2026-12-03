@@ -13,8 +13,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
-	"github.com/nivekalara237/local-registry/internal/storage"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -154,6 +154,10 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 	return server, nil
 }
 
+// storageCheckTimeout bounds the startup checks of a remote storage: an unreachable endpoint
+// stops the server instead of blocking it.
+const storageCheckTimeout = 30 * time.Second
+
 // newLayout builds the store storage-type names, then the layout storage-staging gives it.
 func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error) {
 	var store localregistry.Backend
@@ -161,7 +165,9 @@ func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error
 	case "disk":
 		store = localregistry.NewDiskBackend(absAsset)
 	case "s3":
-		b := localregistry.NewAmazonS3Backend(storage.S3Config{
+		ctx, cancel := context.WithTimeout(context.Background(), storageCheckTimeout)
+		defer cancel()
+		b, err := localregistry.NewAmazonS3Backend(ctx, localregistry.S3Config{
 			Bucket:     s.bucket,
 			Prefix:     s.prefix,
 			Region:     s.s3.region,
@@ -169,13 +175,12 @@ func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error
 			PathStyle:  s.s3.pathStyle,
 			CheckWrite: args.uploadToken != "",
 		})
-		if b == nil {
-			return localregistry.Layout{},
-				usagef("unable to initialize s3 backend storage. Check the app log for more details")
+		if err != nil {
+			return localregistry.Layout{}, fmt.Errorf("storage-type s3: %w", err)
 		}
 		store = b
 	default:
-		return localregistry.Layout{}, usagef("storage-type %q is not supported yet: use disk", s.stype)
+		return localregistry.Layout{}, usagef("storage-type %q is not supported yet: use disk or s3", s.stype)
 	}
 	return layoutFor(s, absAsset, store), nil
 }

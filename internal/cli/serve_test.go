@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -198,8 +199,21 @@ func TestNewLayout(t *testing.T) {
 	if got, err := l.Store().Get(ctx, "bin.local/.uploads/p/v/a"); err != nil || string(got) != "a" {
 		t.Fatalf("store and staging differ on disk: %q, %v", got, err)
 	}
-	if _, err := newLayout(storageArguments{stype: "s3", staging: "remote"}, root); err == nil {
-		t.Fatal("newLayout accepted s3")
+	// An s3 storage that cannot be reached stops the server (exit 1, not a usage error).
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+	s3 := storageArguments{stype: "s3", staging: "remote", bucket: "b"}
+	s3.s3.region, s3.s3.endpoint, s3.s3.pathStyle = "us-east-1", "http://127.0.0.1:1", true
+	_, err = newLayout(s3, root)
+	if err == nil || !strings.Contains(err.Error(), "storage-type s3: s3: bucket b is not reachable") {
+		t.Fatalf("newLayout on an unreachable s3 = %v", err)
+	}
+	if _, ok := errors.AsType[usageError](err); ok {
+		t.Fatal("an unreachable s3 is a usage error")
 	}
 }
 

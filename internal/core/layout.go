@@ -112,6 +112,11 @@ func (l Layout) BinariesKey() string { return "bin.local/assets/binaries" }
 // UploadsKey is the key of the staging area, outside AssetsKey.
 func (l Layout) UploadsKey() string { return "bin.local/.uploads" }
 
+// UploadPartsKey holds, in the staging backend, the uploads being sent to a staging without
+// rename (an object store): each lands there under a random name, then is copied into its
+// version. It is outside UploadsKey, so publishing, quotas and the staging purge never see it.
+func (l Layout) UploadPartsKey() string { return "bin.local/.uploads-parts" }
+
 // ProductKey is the key of <product>; an unsafe name gives an error wrapping ErrNotFound.
 func (l Layout) ProductKey(product string) (string, error) {
 	if !ValidName(product) {

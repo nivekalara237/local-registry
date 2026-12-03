@@ -2,7 +2,6 @@ package local_registry
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/nivekalara237/local-registry/internal/audit"
 	"github.com/nivekalara237/local-registry/internal/core"
@@ -48,6 +47,9 @@ type (
 
 	// Backend is where a Layout stores the versions (see storage.AbstractBackend).
 	Backend = storage.AbstractBackend
+	// S3Config configures NewAmazonS3Backend: bucket, optional key prefix, region, and the
+	// endpoint and path style of an S3-compatible store (MinIO…).
+	S3Config = storage.S3Config
 )
 
 // ErrNotFound makes an AddRouteE handler answer 404.
@@ -71,13 +73,16 @@ func NewDiskBackend(root string) Backend {
 	return storage.NewDisk(root)
 }
 
-func NewAmazonS3Backend(cfg storage.S3Config) Backend {
-	store, err := storage.NewAmazonS3(cfg)
+// NewAmazonS3Backend returns a backend on an S3 bucket (AWS S3 or a compatible store). It
+// checks that the bucket is reachable, and with cfg.CheckWrite that it is writable; ctx bounds
+// these checks. Credentials come from the default chain of the AWS SDK (AWS_* variables,
+// profile, IAM role), never from cfg.
+func NewAmazonS3Backend(ctx context.Context, cfg S3Config) (Backend, error) {
+	store, err := storage.NewAmazonS3(ctx, cfg)
 	if err != nil {
-		fmt.Println(err)
-		return nil
+		return nil, err
 	}
-	return store
+	return store, nil
 }
 
 // NewLayoutWith is NewLayout with explicit backends: store holds the published versions,

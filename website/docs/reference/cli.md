@@ -53,11 +53,19 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 | `--audit-log` | `LOCAL_REGISTRY_AUDIT_LOG` | `<asset-path>/bin.local/audit.log` | Audit log file. Refused inside `bin.local/assets/` or `assets/`, which are downloadable. |
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Address clients reach the server at, such as `https://registry.corp.example` (a path prefix is allowed). Makes the download URLs the server writes absolute. Empty: relative URLs. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false`: generate a random upload token at startup when none is configured. |
-| `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Where the published versions are stored. Only `disk` exists for now: the asset path. |
+| `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Where the published versions are stored: `disk` (the asset path) or `s3` (a bucket). |
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` for `disk` | Where uploads wait for their publication: `local` (the asset path) or `remote` (the storage of `storage-type`). `remote` needs an object storage. |
+| `--storage-bucket` | `LOCAL_REGISTRY_STORAGE_BUCKET` | — | Bucket of `storage-type: s3`; required with it. |
+| `--storage-prefix` | `LOCAL_REGISTRY_STORAGE_PREFIX` | — | Key prefix inside the bucket, such as `registry/`. |
+| `--storage-downloads` | `LOCAL_REGISTRY_STORAGE_DOWNLOADS` | `proxy` | How files are downloaded from a bucket: `proxy`, the server streams them. `redirect` is not supported yet. |
+| `--storage-s3-region` | `LOCAL_REGISTRY_STORAGE_S3_REGION` | `AWS_REGION` or the AWS profile | Region of the bucket, such as `eu-west-3`. |
+| `--storage-s3-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_ENDPOINT` | AWS | Endpoint of an S3-compatible store, such as `http://minio:9000`. |
+| `--storage-s3-path-style` | `LOCAL_REGISTRY_STORAGE_S3_PATH_STYLE` | `false` | `true`: address the bucket as `<endpoint>/<bucket>` (MinIO and some compatible stores). |
 | *(no flag)* | `LOCAL_REGISTRY_UPLOAD_TOKEN` | — | Upload token; config key `upload-token`. Empty: upload is disabled (`403`). |
 
 The quotas are explained in [Quotas and staging](../operations/quotas-and-staging.md).
+
+**S3.** No setting holds a credential: they come from the default chain of the AWS SDK (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, `AWS_PROFILE`, IAM role). For a private CA, set `AWS_CA_BUNDLE`. The credentials need `s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on its keys: without `s3:ListBucket`, S3 answers `403` instead of `404` for a missing key, and every lookup fails. At startup, the server checks that the bucket is reachable and, when upload is enabled, writable; otherwise it stops with exit code `1`. The asset path still holds the uploads being received and the audit log.
 
 **Paths.** `config`, `asset-path`, `tls-cert`, `tls-key` and `audit-log` expand `$VAR`, `${VAR}`, `~` and `~/`, whatever their source: this helps where no shell runs (configuration file, systemd unit, single quotes). An unset variable is an error, not an empty string; `~user` is refused. A relative path is resolved from the working directory, not from the configuration file's directory.
 
@@ -139,6 +147,12 @@ disable-generate-token  true                                default
 upload-token            set (token_id e2186dbdb1bb)         config file
 storage-type            disk                                default
 storage-staging         local                               default
+storage-bucket          -                                   default
+storage-prefix          -                                   default
+storage-downloads       proxy                               default
+storage-s3-region       -                                   default
+storage-s3-endpoint     -                                   default
+storage-s3-path-style   false                               default
 ```
 
 `-` means empty. `upload-token` reads `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only`, or `set (token_id …); generation skipped`. The token itself is never printed.
@@ -162,7 +176,11 @@ Any error stops the program before it starts, with exit code `2`, `Error: <messa
 | `<setting>: "<value>" is not a whole number` | Unparsable number from the environment or the file. |
 | `staging-ttl: "<value>" is not a duration such as 90m or 24h` | Unparsable duration. |
 | `disable-generate-token: "<value>" is not true or false` | Unparsable boolean. |
-| `storage-type "<value>" is not supported yet: use disk` | Only `disk` exists for now. |
+| `storage-type "<value>" is not supported yet: use disk or s3` | Only `disk` and `s3` exist for now. |
+| `storage-type s3 needs storage-bucket` | Set the bucket. |
+| `storage-bucket, storage-prefix and storage-s3-* need storage-type s3` | Without `storage-type: s3`, the versions would go to the disk. |
+| `storage-s3-endpoint "<value>" must be an http or https URL, …` | Write the scheme, such as `http://minio:9000`. |
+| `storage-downloads=redirect is not supported yet: use proxy` | Only `proxy` exists for now. |
 | `storage-staging must be local or remote, not "<value>"` | Unknown staging. |
 | `storage-staging=remote needs an object storage: with storage-type disk, use local` | A remote staging on the disk would be the asset path itself. |
 | `config file <file>: unknown setting "<key>"` | Unknown key in the file. |

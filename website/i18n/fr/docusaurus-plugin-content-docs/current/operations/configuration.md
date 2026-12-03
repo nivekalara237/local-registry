@@ -84,6 +84,12 @@ disable-generate-token  true                                default
 upload-token            set (token_id e2186dbdb1bb)         config file
 storage-type            disk                                default
 storage-staging         local                               default
+storage-bucket          -                                   default
+storage-prefix          -                                   default
+storage-downloads       proxy                               default
+storage-s3-region       -                                   default
+storage-s3-endpoint     -                                   default
+storage-s3-path-style   false                               default
 ```
 
 - `-` dans la colonne `VALUE` signifie vide.

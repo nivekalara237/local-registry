@@ -73,25 +73,10 @@ func BuildIndex(ctx context.Context, l core.Layout, product string) (*ProductInd
 	}
 	var docs []ReleaseDocument
 	for _, e := range entries {
-		isPathForRemote := func(p string) bool {
-			switch l.Store().(type) {
-			case *storage.DiskBackend:
-				return core.ValidName(p)
-			default:
-				return core.ValidPath(p)
-			}
-		}
-		if !e.IsDir || !isPathForRemote(e.Name) || strings.HasPrefix(e.Name, ".") {
+		if !e.IsDir || !core.ValidName(e.Name) || strings.HasPrefix(e.Name, ".") {
 			continue
 		}
-		var key string
-		switch l.Store().(type) {
-		case *storage.DiskBackend:
-			key = path.Join(dir, e.Name, releaseFile)
-		default:
-			key = path.Join(e.Name, releaseFile)
-		}
-		raw, err := l.Store().Get(ctx, key)
+		raw, err := l.Store().Get(ctx, path.Join(dir, e.Name, releaseFile))
 		if errors.Is(err, storage.ErrNotExist) {
 			continue // published before release.json existed
 		}

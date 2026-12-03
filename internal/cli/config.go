@@ -72,6 +72,12 @@ func printConfig(w io.Writer, v *viper.Viper, fs *pflag.FlagSet, a arguments) {
 		{tokenKey, token},
 		{"storage-type", a.storage.stype},
 		{"storage-staging", a.storage.staging},
+		{"storage-bucket", a.storage.bucket},
+		{"storage-prefix", a.storage.prefix},
+		{"storage-downloads", a.storage.downloads},
+		{"storage-s3-region", a.storage.s3.region},
+		{"storage-s3-endpoint", a.storage.s3.endpoint},
+		{"storage-s3-path-style", fmt.Sprint(a.storage.s3.pathStyle)},
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "SETTING\tVALUE\tSOURCE")

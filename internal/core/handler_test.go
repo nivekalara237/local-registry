@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +28,7 @@ func serve(t *testing.T, h http.Handler, method, target string) *httptest.Respon
 func TestAddRoutePassesPathValuesInOrder(t *testing.T) {
 	s := core.NewRegistry(t.TempDir())
 	var got []string
-	s.AddRoute("/{product}/artifacts/{version}", "get", func(pvs ...string) any {
+	s.AddRoute("/{product}/artifacts/{version}", "get", func(_ context.Context, pvs ...string) any {
 		got = pvs
 		return map[string]string{"product": pvs[0], "version": pvs[1]}
 	})
@@ -54,7 +55,7 @@ func TestAddRoutePassesPathValuesInOrder(t *testing.T) {
 
 func TestAddRouteMethodIsEnforced(t *testing.T) {
 	s := core.NewRegistry(t.TempDir())
-	s.AddRoute("/releases/{version}", "POST", func(...string) any { return nil })
+	s.AddRoute("/releases/{version}", "POST", func(context.Context, ...string) any { return nil })
 
 	if rec := serve(t, s.Mux, http.MethodGet, "/releases/v1"); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d", rec.Code)
@@ -63,7 +64,7 @@ func TestAddRouteMethodIsEnforced(t *testing.T) {
 
 func TestAddRouteEErrors(t *testing.T) {
 	s := core.NewRegistry(t.TempDir())
-	s.AddRouteE("/err/{kind}", "GET", func(pvs ...string) (any, error) {
+	s.AddRouteE("/err/{kind}", "GET", func(_ context.Context, pvs ...string) (any, error) {
 		switch pvs[0] {
 		case "notfound":
 			return nil, fmt.Errorf("x: %w", core.ErrNotFound)

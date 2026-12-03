@@ -54,8 +54,8 @@ type storageArguments struct {
 	stype     string // disk | s3
 	staging   string // local | remote: where uploads wait for their publication
 	bucket    string
-	prefix    string // bucket prefix or Microsoft container
-	downloads string // proxy | redirect
+	prefix    string // prepended to every key in the bucket
+	downloads string // proxy (redirect: not yet)
 	s3        struct {
 		region    string
 		endpoint  string
@@ -118,14 +118,14 @@ func addFlags(fs *pflag.FlagSet) {
 	fs.String("public-url", "", "address clients reach the server at, e.g. https://registry.example.com: published artifacts.json paths become absolute URLs under it (default: relative paths)")
 	fs.Bool("disable-generate-token", true, "with =false, generate a random upload token at startup and print it on stdout only, unless a token is configured")
 
-	fs.String("storage-type", "disk", "where assets are stored: disk")
+	fs.String("storage-type", "disk", "where published versions are stored: disk (the asset path) or s3 (a bucket)")
 	fs.String("storage-staging", "", "where uploads wait for their publication: local (the asset path) or remote (the storage of storage-type); default local for disk, remote for s3")
-	fs.String("storage-bucket", "", "")
-	fs.String("storage-prefix", "", "")
-	fs.String("storage-downloads", "", "")
-	fs.Bool("storage-s3-path-style", false, "")
-	fs.String("storage-s3-endpoint", "", "")
-	fs.String("storage-s3-region", "", "")
+	fs.String("storage-bucket", "", "bucket of storage-type s3 (required with it)")
+	fs.String("storage-prefix", "", "key prefix inside the bucket, such as registry/ (default: none)")
+	fs.String("storage-downloads", "proxy", "how files are downloaded from a bucket: proxy (the server streams them)")
+	fs.Bool("storage-s3-path-style", false, "address the bucket as <endpoint>/<bucket> (MinIO and some compatible stores)")
+	fs.String("storage-s3-endpoint", "", "S3-compatible endpoint, such as http://minio:9000 (default: AWS)")
+	fs.String("storage-s3-region", "", "region of the bucket, such as eu-west-3 (default: AWS_REGION or the AWS profile)")
 
 	fs.SortFlags = false
 	fs.VisitAll(func(f *pflag.Flag) {
@@ -292,13 +292,11 @@ func validate(a *arguments) error {
 	if err != nil {
 		return usagef("asset-path: %v", err)
 	}
-
-	if args.storage.stype == "disk" || args.storage.staging == "remote" {
-		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
-			return usagef("asset-path %s is not an existing directory", abs)
-		}
+	// Whatever the storage, the asset path holds the uploads being received (.uploads-tmp)
+	// and the default audit log.
+	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+		return usagef("asset-path %s is not an existing directory", abs)
 	}
-
 	a.absAsset = abs
 
 	if a.port < 0 || a.port > 65535 {
@@ -354,7 +352,32 @@ func validateStorage(s *storageArguments) error {
 		return err
 	}
 	if !slices.Contains(availableStorageType, s.stype) {
-		return usagef("storage-type %q is not supported yet: use disk", s.stype)
+		return usagef("storage-type %q is not supported yet: use disk or s3", s.stype)
+	}
+	switch s.downloads {
+	case "", "proxy":
+		s.downloads = "proxy"
+	case "redirect":
+		return usagef("storage-downloads=redirect is not supported yet: use proxy")
+	default:
+		return usagef("storage-downloads must be proxy or redirect, not %q", s.downloads)
+	}
+	if s.stype != "s3" {
+		// Without storage-type s3 these settings would be ignored: versions would land on the
+		// disk while the bucket is believed to hold them.
+		if s.bucket != "" || s.prefix != "" || s.s3.region != "" || s.s3.endpoint != "" || s.s3.pathStyle {
+			return usagef("storage-bucket, storage-prefix and storage-s3-* need storage-type s3")
+		}
+		return nil
+	}
+	if s.bucket == "" {
+		return usagef("storage-type s3 needs storage-bucket")
+	}
+	if s.s3.endpoint != "" {
+		u, err := url.Parse(s.s3.endpoint)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return usagef("storage-s3-endpoint %q must be an http or https URL, such as http://minio:9000", s.s3.endpoint)
+		}
 	}
 	return nil
 }
