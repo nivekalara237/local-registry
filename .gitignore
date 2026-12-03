@@ -16,3 +16,5 @@ deploy/kubernetes/**
 bin/
 
 out/
+
+*-ignore.txt
