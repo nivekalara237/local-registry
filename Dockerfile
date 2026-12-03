@@ -4,7 +4,10 @@ FROM alpine:3.24
 
 ARG TARGETPLATFORM
 
-RUN apk add --no-cache ca-certificates tzdata \
+# apk upgrade: the fixes Alpine publishes between two releases of its base image (busybox,
+# openssl...) are applied at each build, not only when alpine:3.24 is republished.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache ca-certificates tzdata \
  && addgroup -S -g 10001 registry \
  && adduser -S -D -H -u 10001 -G registry registry \
  && mkdir -p /data \
