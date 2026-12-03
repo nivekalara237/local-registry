@@ -111,20 +111,17 @@ func (t *Transfer) done() int64 {
 	return d
 }
 
-// line is a progress line: bar, percentage, bytes, rate, elapsed time and remaining time.
+// line is a progress line: bar, percentage, bytes, rate, elapsed time and remaining time. It is
+// written only for a known size of at least threshold (see mark), so t.total > 0.
 func (t *Transfer) line(now time.Time) string {
 	elapsed := now.Sub(t.start)
 	done := t.done()
 	rate := rateOf(t.seen.total(), elapsed)
 	var b strings.Builder
 	b.WriteString(t.bar(done))
-	if t.total > 0 {
-		fmt.Fprintf(&b, " %3d%%  %s/%s", done*100/t.total, Size(done), Size(t.total))
-	} else {
-		fmt.Fprintf(&b, "   ?%%  %s", Size(done))
-	}
+	fmt.Fprintf(&b, " %3d%%  %s/%s", done*100/t.total, Size(done), Size(t.total))
 	fmt.Fprintf(&b, "  %s/s  %s", Size(int64(rate)), Duration(elapsed))
-	if t.total > 0 && rate > 0 {
+	if rate > 0 {
 		fmt.Fprintf(&b, "  ETA %s", Duration(time.Duration(float64(t.total-done)/rate*float64(time.Second))))
 	}
 	return b.String()

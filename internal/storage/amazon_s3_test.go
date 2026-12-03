@@ -449,6 +449,45 @@ func TestS3Backend(t *testing.T) {
 	if res, _ := fetch(strings.Replace(signed, "mid", "big/known", 1), nil); res.StatusCode != http.StatusForbidden {
 		t.Fatalf("tampered signed URL: %d", res.StatusCode)
 	}
+
+	// Open reads lazily with ranged GetObjects, as the proxy downloads do.
+	o, err := b.Open(ctx, "bin.local/sha/mid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.(Described).Info().Sha256 != midSha {
+		t.Fatalf("Open: Info = %+v", o.(Described).Info())
+	}
+	if _, err := o.Seek(-6, io.SeekEnd); err != nil {
+		t.Fatal(err)
+	}
+	if tail, err := io.ReadAll(o); err != nil || string(tail) != mid[len(mid)-6:] {
+		t.Fatalf("Open: read after Seek = %q, %v", tail, err)
+	}
+	if _, err := o.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := io.ReadAll(o); err != nil || string(all) != mid {
+		t.Fatalf("Open: read all = %d bytes, %v", len(all), err)
+	}
+	if err := o.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Open(ctx, "bin.local/none"); !errors.Is(err, ErrNotExist) {
+		t.Fatalf("Open of a missing key = %v", err)
+	}
+	if _, err := b.Get(ctx, "bin.local/none"); !errors.Is(err, ErrNotExist) {
+		t.Fatalf("Get of a missing key = %v", err)
+	}
+	if err := b.Delete(ctx, "bin.local/none"); err != nil {
+		t.Fatalf("Delete of a missing key = %v", err)
+	}
+
+	// A bucket that does not exist: listings fail, they do not look empty.
+	missing := &S3Backend{client: client, cfg: S3Config{Bucket: bucket + "-missing"}}
+	if _, err := missing.List(ctx, "bin.local"); err == nil || errors.Is(err, ErrNotExist) {
+		t.Fatalf("List of a missing bucket = %v", err)
+	}
 }
 
 func TestShaMetadata(t *testing.T) {

@@ -131,3 +131,49 @@ func TestSignedDownloadsNeedASigner(t *testing.T) {
 		t.Fatalf("disk: %d %q", rec.Code, rec.Body)
 	}
 }
+
+// plainStore hides the Info of its objects and can fail Stat: ServeFile must Stat them.
+type plainStore struct {
+	storage.AbstractBackend
+	statErr error
+}
+
+func (p *plainStore) Open(ctx context.Context, key string) (storage.Object, error) {
+	o, err := p.AbstractBackend.Open(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return struct{ storage.Object }{o}, nil
+}
+
+func (p *plainStore) Stat(ctx context.Context, key string) (storage.Info, error) {
+	if p.statErr != nil {
+		return storage.Info{}, p.statErr
+	}
+	return p.AbstractBackend.Stat(ctx, key)
+}
+
+func TestServeFileStats(t *testing.T) {
+	root := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(root, "bin.local/assets/binaries/gitlab/v1/tool.bin"), "BINARY")
+	store := &plainStore{AbstractBackend: storage.NewDisk(root)}
+	s := core.NewRegistry(root)
+	s.Layout = core.NewLayoutWith(root, store, store)
+	s.AddFileRoute("/assets/binary/{filePath}", "GET", "filePath")
+	if rec := serve(t, s.Mux, http.MethodGet, toolTarget); rec.Code != http.StatusOK || rec.Body.String() != "BINARY" || rec.Header().Get("ETag") == "" {
+		t.Fatalf("object without Info: %d %q", rec.Code, rec.Body)
+	}
+	store.statErr = errors.New("stat failed")
+	if rec := serve(t, s.Mux, http.MethodGet, toolTarget); rec.Code != http.StatusNotFound {
+		t.Fatalf("Stat failing: %d", rec.Code)
+	}
+
+	// In redirect mode, a Stat that fails otherwise than "missing" is an error, not a 404.
+	r, _ := redirectRegistry(t, time.Minute)
+	failing := &plainStore{AbstractBackend: r.Layout.Store(), statErr: errors.New("store down")}
+	signing := &signingStore{AbstractBackend: failing}
+	r.Layout = core.NewLayoutWith(root, signing, signing).WithSignedDownloads(time.Minute)
+	if rec := serve(t, r.Mux, http.MethodGet, toolTarget); rec.Code != http.StatusInternalServerError || rec.Header().Get("Location") != "" {
+		t.Fatalf("redirect with Stat failing: %d", rec.Code)
+	}
+}

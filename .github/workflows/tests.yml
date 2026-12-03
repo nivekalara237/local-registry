@@ -32,7 +32,25 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: start an S3 endpoint (SeaweedFS)
+        run: |
+          mkdir -p "$RUNNER_TEMP/seaweedfs"
+          echo '{"identities":[{"name":"ci","credentials":[{"accessKey":"testkey","secretKey":"testsecret"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' > "$RUNNER_TEMP/seaweedfs/s3.json"
+          docker run -d --name seaweedfs -p 8333:8333 -v "$RUNNER_TEMP/seaweedfs:/etc/seaweedfs" \
+            chrislusf/seaweedfs@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d \
+            server -s3 -s3.config=/etc/seaweedfs/s3.json -dir=/data
+          for _ in $(seq 1 60); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/)" = 403 ] && exit 0
+            sleep 1
+          done
+          docker logs seaweedfs
+          echo "::error::SeaweedFS did not start"
+          exit 1
       - name: go test
+        env:
+          LOCAL_REGISTRY_TEST_S3_ENDPOINT: http://127.0.0.1:8333
+          AWS_ACCESS_KEY_ID: testkey # test credentials of the SeaweedFS above, not a secret
+          AWS_SECRET_ACCESS_KEY: testsecret
         run: go test -race -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
       - name: coverage summary
         run: go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"

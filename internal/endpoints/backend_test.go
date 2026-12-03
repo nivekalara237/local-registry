@@ -603,3 +603,66 @@ func TestReleaseFilesRedirect(t *testing.T) {
 		t.Fatalf("missing file: %d", rec.Code)
 	}
 }
+
+// breakingStore is an objectStore whose Put of the upload parts, Open or reads can be made to fail.
+type breakingStore struct {
+	objectStore
+	putParts, open, read *bool
+}
+
+var errBroken = errors.New("broken store")
+
+func (s breakingStore) Put(ctx context.Context, key string, r io.Reader, size int64, opts storage.PutOptions) error {
+	if *s.putParts && strings.Contains(key, ".uploads-parts") {
+		return errBroken
+	}
+	// No SHA-256 kept: publishing must read and hash the files.
+	return s.objectStore.Put(ctx, key, r, size, storage.PutOptions{})
+}
+
+func (s breakingStore) Open(ctx context.Context, key string) (storage.Object, error) {
+	if *s.open {
+		return nil, errBroken
+	}
+	o, err := s.objectStore.Open(ctx, key)
+	if err != nil || !*s.read {
+		return o, err
+	}
+	return brokenReads{o}, nil
+}
+
+// brokenReads is an object whose reads fail.
+type brokenReads struct{ storage.Object }
+
+func (brokenReads) Read([]byte) (int, error) { return 0, errBroken }
+
+func TestUploadAndPublishOnABreakingStore(t *testing.T) {
+	var putParts, open, read bool
+	root, reg := testutil.NewRegistry(t)
+	store := breakingStore{objectStore{storage.NewDisk(t.TempDir())}, &putParts, &open, &read}
+	reg.Layout = core.NewLayoutWith(root, store, store)
+	endpoints.AddUploadRoutes(reg, endpoints.UploadConfig{Token: testutil.TestToken})
+	h := reg.Mux
+	files := testutil.Release()
+
+	// Sending the upload to the bucket fails: the upload fails.
+	putParts = true
+	rec, _ := testutil.Do(t, h, testutil.Call{Method: "PUT", Target: "/gitlab/artifacts/v0.1.0/files/registry.yaml",
+		Body: files["registry.yaml"], Token: testutil.TestToken})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("upload with the bucket failing: %d", rec.Code)
+	}
+	putParts = false
+	testutil.PutAll(t, h, "v0.1.0", files)
+
+	// Publishing hashes the files: an object that cannot be opened, or read, fails it.
+	for name, broken := range map[string]*bool{"open": &open, "read": &read} {
+		*broken = true
+		rec, _ := testutil.Do(t, h, testutil.Call{Method: "POST", Target: "/gitlab/artifacts/v0.1.0/publish", Token: testutil.TestToken})
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("publish with %s failing: %d", name, rec.Code)
+		}
+		*broken = false
+	}
+	testutil.PublishOK(t, h, "/gitlab/artifacts/v0.1.0/publish")
+}

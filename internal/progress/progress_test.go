@@ -185,6 +185,17 @@ func TestReaderSeekSetsOffset(t *testing.T) {
 	}
 }
 
+func TestReaderSeekError(t *testing.T) {
+	tr, _, _ := newTransfer(10)
+	r := Reader(tr, strings.NewReader("0123456789")).(io.Seeker)
+	if _, err := r.Seek(-1, io.SeekStart); err == nil {
+		t.Fatal("Seek before the start")
+	}
+	if tr.offset != 0 {
+		t.Fatalf("a failed Seek moved the offset to %d", tr.offset)
+	}
+}
+
 func TestSpans(t *testing.T) {
 	var s spans
 	s.add(10, 20)

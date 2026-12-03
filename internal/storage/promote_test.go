@@ -242,3 +242,72 @@ func TestPromoteWithKnownInfos(t *testing.T) {
 		}
 	}
 }
+
+// failingStore fails the operations named in fail, with errFailing.
+type failingStore struct {
+	AbstractBackend
+	fail map[string]bool
+}
+
+var errFailing = errors.New("failing store")
+
+func (s failingStore) Caps() Capabilities { return Capabilities{} }
+
+func (s failingStore) Stat(ctx context.Context, key string) (Info, error) {
+	if s.fail["Stat"] {
+		return Info{}, errFailing
+	}
+	return s.AbstractBackend.Stat(ctx, key)
+}
+
+func (s failingStore) DeletePrefix(ctx context.Context, prefix string) error {
+	if s.fail["DeletePrefix"] {
+		return errFailing
+	}
+	return s.AbstractBackend.DeletePrefix(ctx, prefix)
+}
+
+func (s failingStore) PutIfAbsent(ctx context.Context, key string, r io.Reader, size int64, opts PutOptions) error {
+	if s.fail["PutIfAbsent"] {
+		return errFailing
+	}
+	return s.AbstractBackend.PutIfAbsent(ctx, key, r, size, opts)
+}
+
+// Open hides the Info of the object: transfer must Stat it.
+func (s failingStore) Open(ctx context.Context, key string) (Object, error) {
+	o, err := s.AbstractBackend.Open(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return struct{ Object }{o}, nil
+}
+
+func TestPromoteFailures(t *testing.T) {
+	ctx := context.Background()
+	for _, op := range []string{"Stat", "DeletePrefix", "PutIfAbsent"} {
+		staging, _ := newDisk(t, staged)
+		disk, _ := newDisk(t, nil)
+		store := failingStore{disk, map[string]bool{op: true}}
+		if err := Promote(ctx, staging, stagingPrefix, store, finalPrefix, stagedFiles, nil, "release.json"); !errors.Is(err, errFailing) {
+			t.Fatalf("%s failing: Promote = %v", op, err)
+		}
+		if ok, _ := DirExists(ctx, staging, stagingPrefix); !ok {
+			t.Fatalf("%s failing: the staged version is gone", op)
+		}
+	}
+	// An object without Info, and no known Info: its size comes from a Stat of the source.
+	disk, _ := newDisk(t, staged)
+	staging := failingStore{disk, nil}
+	store, _ := newDisk(t, nil)
+	if err := Promote(ctx, staging, stagingPrefix, store, finalPrefix, stagedFiles, nil, "release.json"); err != nil {
+		t.Fatal(err)
+	}
+	checkPromoted(t, store, staging)
+	disk, _ = newDisk(t, staged)
+	staging = failingStore{disk, map[string]bool{"Stat": true}}
+	store, _ = newDisk(t, nil)
+	if err := Promote(ctx, staging, stagingPrefix, store, finalPrefix, []string{"a.bin"}, nil, "release.json"); !errors.Is(err, errFailing) {
+		t.Fatalf("Stat of the source failing: Promote = %v", err)
+	}
+}

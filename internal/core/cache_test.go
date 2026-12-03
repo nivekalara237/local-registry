@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -143,3 +144,70 @@ func TestLayoutCaches(t *testing.T) {
 type noDirs struct{ storage.AbstractBackend }
 
 func (noDirs) Caps() storage.Capabilities { return storage.Capabilities{} }
+
+// hookWalk runs during before each Walk of a backend, or fails it with err.
+type hookWalk struct {
+	storage.AbstractBackend
+	during func()
+	err    error
+}
+
+func (h *hookWalk) Walk(ctx context.Context, prefix string, fn func(string, storage.Entry) error) error {
+	if h.err != nil {
+		return h.err
+	}
+	if h.during != nil {
+		h.during()
+	}
+	return h.AbstractBackend.Walk(ctx, prefix, fn)
+}
+
+func TestStagingUsageEdges(t *testing.T) {
+	ctx := context.Background()
+	disk := storage.NewDisk(t.TempDir())
+	const uploads, v1 = "bin.local/.uploads", "bin.local/.uploads/p/v1"
+	if err := disk.Put(ctx, v1+"/a", strings.NewReader("aaa"), 3, storage.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Set and Remove before the first walk only invalidate it.
+	u := &core.StagingUsage{}
+	u.Set(v1, "x", 100)
+	u.Remove(v1, "a")
+	if bytes, _, _, _, err := u.Usage(ctx, disk, uploads, v1, "a"); err != nil || bytes != 3 {
+		t.Fatalf("Usage after early Set/Remove = %d, %v", bytes, err)
+	}
+
+	// A walk that fails is not kept: the next Usage walks again.
+	failing := &hookWalk{AbstractBackend: disk, err: errors.New("walk failed")}
+	u = &core.StagingUsage{}
+	if _, _, _, _, err := u.Usage(ctx, failing, uploads, v1, "a"); err == nil {
+		t.Fatal("Usage on a failing walk")
+	}
+	failing.err = nil
+	if bytes, _, _, _, err := u.Usage(ctx, failing, uploads, v1, "a"); err != nil || bytes != 3 {
+		t.Fatalf("Usage after a failed walk = %d, %v", bytes, err)
+	}
+
+	// A change during the walk: this walk answers, but is not kept.
+	u = &core.StagingUsage{}
+	walks := 0
+	changing := &hookWalk{AbstractBackend: disk, during: func() {
+		walks++
+		if walks == 1 {
+			u.Set(v1, "b", 5)
+		}
+	}}
+	if bytes, _, _, _, err := u.Usage(ctx, changing, uploads, v1, "a"); err != nil || bytes != 3 {
+		t.Fatalf("Usage changed while walking = %d, %v", bytes, err)
+	}
+	if _, _, _, _, err := u.Usage(ctx, changing, uploads, v1, "a"); err != nil || walks != 2 {
+		t.Fatalf("a walk changed meanwhile was kept: %d walks, %v", walks, err)
+	}
+
+	// Removing the last file of a version forgets the version.
+	u.Remove(v1, "a")
+	if bytes, files, _, all, err := u.Usage(ctx, changing, uploads, v1, "a"); err != nil || bytes != 0 || files != 0 || all != 0 {
+		t.Fatalf("Usage after removing the last file = %d, %d, %d, %v", bytes, files, all, err)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // debugLog sends slog to a buffer at the debug level for the test.
@@ -130,5 +131,47 @@ func TestDebugErrorsPassThrough(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "op=DeletePrefix prefix=\"\"") || !strings.Contains(buf.String(), "error=") {
 		t.Fatalf("no error line:\n%s", buf)
+	}
+}
+
+func TestDebugWalkPutFileAndSign(t *testing.T) {
+	buf := debugLog(t)
+	ctx := context.Background()
+	d, root := newDisk(t, staged)
+	b := Debug(d, "disk")
+
+	n := 0
+	if err := b.Walk(ctx, stagingPrefix, func(string, Entry) error { n++; return nil }); err != nil || n != 3 {
+		t.Fatalf("Walk = %d, %v", n, err)
+	}
+	if !strings.Contains(buf.String(), "op=Walk prefix=bin.local/.uploads/p/v objects=3") {
+		t.Fatalf("no Walk line:\n%s", buf)
+	}
+	local := filepath.Join(root, "local")
+	if err := os.WriteFile(local, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.PutFile(ctx, "x/local", local, PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "op=PutFile key=x/local") {
+		t.Fatalf("no PutFile line:\n%s", buf)
+	}
+
+	// The disk cannot sign.
+	if _, err := b.(Signer).SignedURL(ctx, "k", "k", time.Minute); err == nil {
+		t.Fatal("the disk signed a URL")
+	}
+	// S3 signs; the URL is never written.
+	s3b := Debug(offlineS3(S3Config{Bucket: "bucket"}), "s3").(Signer)
+	u, err := s3b.SignedURL(ctx, "k", "k", time.Minute)
+	if err != nil || !strings.Contains(u, "X-Amz-Signature=") {
+		t.Fatalf("SignedURL = %q, %v", u, err)
+	}
+	if _, err := s3b.SignedURL(ctx, "k", "k", time.Second); err == nil {
+		t.Fatal("a ttl of a second accepted")
+	}
+	if !strings.Contains(buf.String(), "op=SignedURL key=k ttl=1m0s") || strings.Contains(buf.String(), "X-Amz-Signature") {
+		t.Fatalf("SignedURL lines:\n%s", buf)
 	}
 }

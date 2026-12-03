@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -321,5 +322,85 @@ func TestHealthz(t *testing.T) {
 	get(t, h, http.MethodGet, "/healthz", &body)
 	if body["status"] != "ok" {
 		t.Fatalf("body = %v", body)
+	}
+}
+
+// s3Env makes the AWS SDK use test credentials, no profile and a single attempt.
+func s3Env(t *testing.T) {
+	t.Helper()
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+}
+
+func TestNewLayoutS3(t *testing.T) {
+	s3Env(t)
+	// An endpoint that answers every request: HeadBucket succeeds.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer srv.Close()
+	defer func(a arguments) { args = a }(args)
+	args.debug = true
+	s := storageArguments{stype: "s3", staging: "remote", bucket: "b", downloads: "redirect", signedTTL: time.Minute}
+	s.s3.region, s.s3.endpoint, s.s3.pathStyle = "us-east-1", srv.URL, true
+	l, err := newLayout(s, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storage.Name(l.Store()) != "s3" || l.Store() != l.Staging() || l.SignedDownloadTTL() != time.Minute {
+		t.Fatalf("layout: store %q, ttl %s", storage.Name(l.Store()), l.SignedDownloadTTL())
+	}
+}
+
+func TestNewServer(t *testing.T) {
+	defer func(a arguments) { args = a }(args)
+	dir := t.TempDir()
+	args = arguments{absAsset: dir, addr: "localhost", port: 8077, auditLog: filepath.Join(dir, "audit.log"),
+		storage: storageArguments{stype: "disk", staging: "local", downloads: "proxy"}}
+	if _, err := newServer(); err != nil {
+		t.Fatal(err)
+	}
+	bad := args
+	bad.tlsCert, bad.tlsKey = filepath.Join(dir, "none.pem"), filepath.Join(dir, "none.key")
+	args = bad
+	if _, err := newServer(); err == nil {
+		t.Fatal("newServer with a missing certificate")
+	}
+	bad.tlsCert, bad.tlsKey = "", ""
+	bad.auditLog = filepath.Join(dir, "audit.log", "under-a-file") // its directory is a file
+	if err := os.WriteFile(filepath.Join(dir, "audit.log"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args = bad
+	if _, err := newServer(); err == nil {
+		t.Fatal("newServer with an audit log that cannot be opened")
+	}
+
+	// serveRegistry turns the debug level on before it builds the server, and stops on its error.
+	defer slog.SetLogLoggerLevel(slog.LevelInfo)
+	broken := arguments{absAsset: dir, debug: true, storage: storageArguments{stype: "nfs"}}
+	var stderr strings.Builder
+	if err := serveRegistry(broken, &stderr); err == nil {
+		t.Fatal("serveRegistry with an unknown storage-type")
+	}
+	if !slog.Default().Enabled(context.Background(), slog.LevelDebug) {
+		t.Fatal("--debug did not turn the debug level on")
+	}
+	if !strings.Contains(stderr.String(), "upload is disabled") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestLogStorage(t *testing.T) {
+	var buf strings.Builder
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+	logStorage(storageArguments{stype: "s3", staging: "remote", downloads: "redirect"}, 1024)
+	if !strings.Contains(buf.String(), "type=s3 staging=remote downloads=redirect") ||
+		!strings.Contains(buf.String(), "min-free-mb only covers bin.local/.uploads-tmp") {
+		t.Fatalf("logs:\n%s", buf.String())
 	}
 }
