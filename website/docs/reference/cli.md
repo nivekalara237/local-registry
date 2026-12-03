@@ -57,6 +57,7 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` for `disk` | Where uploads wait for their publication: `local` (the asset path) or `remote` (the storage of `storage-type`). `remote` needs an object storage. |
 | `--storage-bucket` | `LOCAL_REGISTRY_STORAGE_BUCKET` | — | Bucket of `storage-type: s3`; required with it. |
 | `--storage-prefix` | `LOCAL_REGISTRY_STORAGE_PREFIX` | — | Key prefix inside the bucket, such as `registry/`. |
+| `--storage-cache-ttl` | `LOCAL_REGISTRY_STORAGE_CACHE_TTL` | `5m` | With a bucket, how long the product list and the indexes are kept in memory. `0`: not cached. The disk is never cached. |
 | `--storage-downloads` | `LOCAL_REGISTRY_STORAGE_DOWNLOADS` | `proxy` | How files are downloaded from a bucket: `proxy`, the server streams them. `redirect` is not supported yet. |
 | `--storage-s3-region` | `LOCAL_REGISTRY_STORAGE_S3_REGION` | `AWS_REGION` or the AWS profile | Region of the bucket, such as `eu-west-3`. |
 | `--storage-s3-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_ENDPOINT` | AWS | Endpoint of an S3-compatible store, such as `http://minio:9000`. |
@@ -66,6 +67,8 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 The quotas are explained in [Quotas and staging](../operations/quotas-and-staging.md).
 
 **S3.** No setting holds a credential: they come from the default chain of the AWS SDK (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, `AWS_PROFILE`, IAM role). For a private CA, set `AWS_CA_BUNDLE`. The credentials need `s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on its keys: without `s3:ListBucket`, S3 answers `403` instead of `404` for a missing key, and every lookup fails. At startup, the server checks that the bucket is reachable and, when upload is enabled, writable; otherwise it stops with exit code `1`. The asset path still holds the uploads being received and the audit log.
+
+With a bucket, the server trusts the `index.json` files it wrote, keeps the product list and the indexes in memory for `storage-cache-ttl`, and empties that cache at each publication. It also follows the staged files in memory for the quotas, instead of listing the staging at each upload. A change made to the bucket by hand (a restore, a removed version) shows after at most `storage-cache-ttl`, or at once after a restart.
 
 **Paths.** `config`, `asset-path`, `tls-cert`, `tls-key` and `audit-log` expand `$VAR`, `${VAR}`, `~` and `~/`, whatever their source: this helps where no shell runs (configuration file, systemd unit, single quotes). An unset variable is an error, not an empty string; `~user` is refused. A relative path is resolved from the working directory, not from the configuration file's directory.
 
@@ -149,6 +152,7 @@ storage-type            disk                                default
 storage-staging         local                               default
 storage-bucket          -                                   default
 storage-prefix          -                                   default
+storage-cache-ttl       5m0s                                default
 storage-downloads       proxy                               default
 storage-s3-region       -                                   default
 storage-s3-endpoint     -                                   default

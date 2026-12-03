@@ -86,6 +86,7 @@ storage-type            disk                                default
 storage-staging         local                               default
 storage-bucket          -                                   default
 storage-prefix          -                                   default
+storage-cache-ttl       5m0s                                default
 storage-downloads       proxy                               default
 storage-s3-region       -                                   default
 storage-s3-endpoint     -                                   default

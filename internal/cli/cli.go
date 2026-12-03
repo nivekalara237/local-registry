@@ -56,6 +56,7 @@ type storageArguments struct {
 	bucket    string
 	prefix    string // prepended to every key in the bucket
 	downloads string // proxy (redirect: not yet)
+	cacheTTL  time.Duration
 	s3        struct {
 		region    string
 		endpoint  string
@@ -122,6 +123,7 @@ func addFlags(fs *pflag.FlagSet) {
 	fs.String("storage-staging", "", "where uploads wait for their publication: local (the asset path) or remote (the storage of storage-type); default local for disk, remote for s3")
 	fs.String("storage-bucket", "", "bucket of storage-type s3 (required with it)")
 	fs.String("storage-prefix", "", "key prefix inside the bucket, such as registry/ (default: none)")
+	fs.Duration("storage-cache-ttl", localregistry.DefaultCacheTTL, "how long the product list and indexes read from a bucket are kept in memory; 0: not cached (the disk is never cached)")
 	fs.String("storage-downloads", "proxy", "how files are downloaded from a bucket: proxy (the server streams them)")
 	fs.Bool("storage-s3-path-style", false, "address the bucket as <endpoint>/<bucket> (MinIO and some compatible stores)")
 	fs.String("storage-s3-endpoint", "", "S3-compatible endpoint, such as http://minio:9000 (default: AWS)")
@@ -246,6 +248,11 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 	a.storage.bucket = str("storage-bucket")
 	a.storage.prefix = str("storage-prefix")
 	a.storage.downloads = str("storage-downloads")
+	cacheTTL, err := cast.ToDurationE(v.Get("storage-cache-ttl"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("storage-cache-ttl: %q is not a duration such as 5m", v.Get("storage-cache-ttl")))
+	}
+	a.storage.cacheTTL = cacheTTL
 	a.storage.s3.pathStyle = boolean("storage-s3-path-style")
 	a.storage.s3.endpoint = str("storage-s3-endpoint")
 	a.storage.s3.region = str("storage-s3-region")
@@ -353,6 +360,9 @@ func validateStorage(s *storageArguments) error {
 	}
 	if !slices.Contains(availableStorageType, s.stype) {
 		return usagef("storage-type %q is not supported yet: use disk or s3", s.stype)
+	}
+	if s.cacheTTL < 0 {
+		return usagef("storage-cache-ttl cannot be negative")
 	}
 	switch s.downloads {
 	case "", "proxy":

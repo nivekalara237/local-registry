@@ -96,8 +96,9 @@ Le serveur lit le disque à chaque requête et ne garde aucun cache : un fichier
 | Délai | Valeur | Portée |
 | --- | --- | --- |
 | Lecture des en-têtes de la requête | 5 s | toutes les requêtes |
-| Écriture de la réponse | **20 s** | toutes les routes sauf le dépôt et la publication, téléchargements compris |
+| Écriture de la réponse | **20 s** | toutes les routes sauf le dépôt, la publication et les téléchargements de fichiers |
+| Inactivité d'un téléchargement | 20 s | téléchargements de fichiers : entre deux blocs envoyés |
 | Lecture et écriture | 30 min | `PUT …/files/{name}`, `POST …/publish` |
 | Connexion keep-alive inactive | 60 s | toutes les connexions |
 
-Un téléchargement sur un lien lent qui dépasse 20 s est coupé : reprenez-le avec `Range` (`curl -C -`).
+Un téléchargement n'a pas de durée maximale. Il n'est coupé que s'il reste bloqué 20 s : reprenez-le avec `Range` (`curl -C -`).

@@ -167,10 +167,25 @@ func writeIndex(ctx context.Context, l core.Layout, product string) error {
 // stale, it rebuilds the index with BuildIndex, without writing it: publish owns index.json.
 // A published version never changes, so the card cannot change without the versions or the
 // latest version changing too.
+//
+// On an object store, the answer is cached (see core.ReadCache) and index.json is trusted as
+// written: only this server writes the bucket, and checking it would cost a List and a Stat
+// per version at each read. The returned index is shared: callers must not modify it.
 func ReadIndex(ctx context.Context, l core.Layout, product string) (*ProductIndex, error) {
 	if product == reservedProduct {
 		return nil, core.ErrNotFound
 	}
+	v, err := l.Cache().Get("index/"+product, func() (any, error) {
+		return readIndex(ctx, l, product)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.(*ProductIndex), nil
+}
+
+// readIndex is ReadIndex without its cache.
+func readIndex(ctx context.Context, l core.Layout, product string) (*ProductIndex, error) {
 	dir, err := l.ProductKey(product)
 	if err != nil {
 		return nil, err
@@ -182,6 +197,9 @@ func ReadIndex(ctx context.Context, l core.Layout, product string) (*ProductInde
 	var idx ProductIndex
 	if json.Unmarshal(raw, &idx) != nil || idx.APIVersion != APIVersion || idx.Product != product || len(idx.Versions) == 0 {
 		return BuildIndex(ctx, l, product)
+	}
+	if !l.Store().Caps().AtomicRename {
+		return &idx, nil
 	}
 	fresh, err := indexMatchesDisk(l, dir, product, &idx)
 	if err != nil {
@@ -236,21 +254,39 @@ func indexMatchesDisk(l core.Layout, dir, product string, idx *ProductIndex) (bo
 	return idx.Latest != nil && *idx.Latest == latest, nil
 }
 
-// ListProducts summarises every product that has a version with a release.json, by name.
-func ListProducts(ctx context.Context, l core.Layout) ([]ProductSummary, error) {
-	out := []ProductSummary{}
-	entries, err := l.Store().List(ctx, l.BinariesKey())
-	if errors.Is(err, storage.ErrNotExist) {
-		return out, nil
-	}
+// productNames lists the product directories of the store, by name; cached on an object store.
+func productNames(ctx context.Context, l core.Layout) ([]string, error) {
+	v, err := l.Cache().Get("products", func() (any, error) {
+		names := []string{}
+		entries, err := l.Store().List(ctx, l.BinariesKey())
+		if errors.Is(err, storage.ErrNotExist) {
+			return names, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			if e.IsDir && core.ValidName(e.Name) && !strings.HasPrefix(e.Name, ".") {
+				names = append(names, e.Name)
+			}
+		}
+		return names, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range entries {
-		if !e.IsDir || !core.ValidName(e.Name) || strings.HasPrefix(e.Name, ".") {
-			continue
-		}
-		idx, err := ReadIndex(ctx, l, e.Name)
+	return v.([]string), nil
+}
+
+// ListProducts summarises every product that has a version with a release.json, by name.
+func ListProducts(ctx context.Context, l core.Layout) ([]ProductSummary, error) {
+	out := []ProductSummary{}
+	names, err := productNames(ctx, l)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		idx, err := ReadIndex(ctx, l, name)
 		if errors.Is(err, core.ErrNotFound) {
 			continue
 		}

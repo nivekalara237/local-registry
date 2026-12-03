@@ -36,8 +36,7 @@ These guarantees hold under two conditions:
 ### Availability and scale
 
 - **One instance per asset path.** There is no clustering or replication. High availability means a fast restart on the same volume, and backups.
-- **No cache.** Each request reads the disk. Product and index routes scan the version directories of a product at each call.
-- **Downloads must finish within 20 seconds.** A large file over a slow link is cut. Clients can resume with a `Range` request (`curl -C -`). Put a caching proxy in front for large files.
+- **No cache on disk.** With `storage-type: disk`, each request reads the disk: product and index routes scan the version directories of a product at each call. With a bucket, the product list and the indexes are kept in memory for `storage-cache-ttl` (5 minutes by default) and emptied at each publication; a change made to the bucket by hand shows only after that delay, or after a restart. Files themselves are never cached. See [Settings](reference/cli.md#settings).
 - **No metrics endpoint.** Monitor through `/healthz`, the request logs and the audit log. See [Monitoring](operations/monitoring.md).
 
 ### Content

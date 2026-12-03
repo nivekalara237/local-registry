@@ -74,6 +74,7 @@ func printConfig(w io.Writer, v *viper.Viper, fs *pflag.FlagSet, a arguments) {
 		{"storage-staging", a.storage.staging},
 		{"storage-bucket", a.storage.bucket},
 		{"storage-prefix", a.storage.prefix},
+		{"storage-cache-ttl", a.storage.cacheTTL.String()},
 		{"storage-downloads", a.storage.downloads},
 		{"storage-s3-region", a.storage.s3.region},
 		{"storage-s3-endpoint", a.storage.s3.endpoint},

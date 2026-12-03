@@ -74,5 +74,5 @@ Cherchez votre symptôme ci-dessous : chaque ligne donne la cause et la correcti
 | `404` sur `/assets/binary/…` | Le chemin doit être relatif à l'asset path, chaque `/` encodé en `%2F`. Le staging, les fichiers cachés et les liens qui sortent de la version ne sont jamais servis. | Utilisez plutôt les URL données par `release.json`. |
 | Valeurs `path` ou `url` relatives | `public-url` n'est pas réglé. | Réglez-le. Il s'applique aux versions publiées ensuite. Consultez [Configuration](operations/configuration.md). |
 | Une version ou un produit manque dans `/products` ou `/<product>/index` | La version n'a pas de `release.json` : elle a été publiée avant le standard `local-registry/v1`. | Publiez-la de nouveau sous un nouveau numéro de version. |
-| Téléchargement coupé après 20 secondes | Le délai d'écriture des routes de lecture. | Reprenez avec `curl -C -`. Consultez [Supervision](operations/monitoring.md). |
+| Téléchargement coupé | Aucune donnée n'a pu être envoyée pendant 20 secondes (client ou stockage bloqué). | Reprenez avec `curl -C -`. Consultez [Supervision](operations/monitoring.md). |
 | `301` inattendu | `..` ou `//` dans l'URL. | Nettoyez l'URL. |

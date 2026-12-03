@@ -366,6 +366,7 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 		if err := stagingStore.Delete(ctx, path.Join(staging, originalArtifactsFile)); err != nil {
 			return nil, err
 		}
+		l.StagingUsage().Remove(staging, originalArtifactsFile)
 	}
 	dst := path.Join(staging, name)
 	replaced, err := storage.Exists(ctx, stagingStore, dst)
@@ -379,8 +380,10 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 		err = stagingStore.PutFile(ctx, dst, tmp.Name(), opts)
 	}
 	if err != nil {
+		l.StagingUsage().Reset() // the file may be half there: list it again
 		return nil, err
 	}
+	l.StagingUsage().Set(staging, name, size)
 
 	return &putResult{Name: name, Size: size, Sha256: sum, replaced: replaced}, nil
 }
@@ -434,6 +437,10 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 
 	s.reg.UploadMu.Lock()
 	defer s.reg.UploadMu.Unlock()
+	// Publishing changes the staging and, once promoted, the product: forget what is known of
+	// both, after the last write (deferred calls run last in, first out).
+	defer layout.Cache().Invalidate()
+	defer layout.StagingUsage().Reset()
 
 	if published, err := isPublished(contx, store, final); err != nil || published {
 		if err != nil {
@@ -500,7 +507,11 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 		records = append(records, fileRecord{Name: f, Size: info.Size, Sha256: sums[f]})
 	}
 
-	if err := storage.Promote(contx, stagingStore, staging, store, final, files, releaseFile); err != nil {
+	known := make(map[string]storage.Info, len(records))
+	for _, r := range records {
+		known[r.Name] = storage.Info{Size: r.Size, Sha256: r.Sha256}
+	}
+	if err := storage.Promote(contx, stagingStore, staging, store, final, files, known, releaseFile); err != nil {
 		if generated != nil { // a later publish must not take it for an uploaded one
 			_ = stagingStore.Delete(contx, path.Join(staging, checksums))
 		}

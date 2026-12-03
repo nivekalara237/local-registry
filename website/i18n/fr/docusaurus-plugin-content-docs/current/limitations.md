@@ -36,8 +36,7 @@ Ces garanties tiennent à deux conditions :
 ### Disponibilité et montée en charge
 
 - **Une instance par asset path.** Il n'y a ni cluster ni réplication. La haute disponibilité passe par un redémarrage rapide sur le même volume, et par des sauvegardes.
-- **Pas de cache.** Chaque requête lit le disque. Les routes de produit et d'index parcourent les répertoires de version d'un produit à chaque appel.
-- **Les téléchargements doivent finir en 20 secondes.** Un gros fichier sur une liaison lente est coupé. Les clients peuvent reprendre avec une requête `Range` (`curl -C -`). Placez un proxy de cache devant pour les gros fichiers.
+- **Pas de cache sur disque.** Avec `storage-type: disk`, chaque requête lit le disque : les routes de produit et d'index parcourent les répertoires de version d'un produit à chaque appel. Avec un bucket, la liste des produits et les index sont gardés en mémoire pendant `storage-cache-ttl` (5 minutes par défaut) et vidés à chaque publication ; une modification faite à la main dans le bucket n'apparaît qu'après ce délai, ou après un redémarrage. Les fichiers eux-mêmes ne sont jamais mis en cache. Consultez [Réglages](reference/cli.md#réglages).
 - **Pas de point de métriques.** Supervisez par `/healthz`, les logs de requêtes et le journal d'audit. Consultez [Supervision](operations/monitoring.md).
 
 ### Contenu

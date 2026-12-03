@@ -194,7 +194,8 @@ func layoutFor(s storageArguments, absAsset string, store localregistry.Backend)
 	if s.stype != "disk" && s.staging == "local" {
 		staging = localregistry.NewDiskBackend(absAsset)
 	}
-	return localregistry.NewLayoutWith(absAsset, store, staging)
+	return localregistry.NewLayoutWith(absAsset, store, staging).
+		WithReadCache(s.cacheTTL)
 }
 
 // logStorage says where versions and uploads go; with a remote staging, min-free-mb only

@@ -103,6 +103,7 @@ Un nouveau serveur n'a **aucune route** : enregistrez les groupes dont vous avez
 | `DefaultMaxStagingSize` | 10 Gio |
 | `DefaultMinFreeSpace` | 1 Gio |
 | `DefaultStagingTTL` | 24 h |
+| `DefaultCacheTTL` | 5 min |
 | `APIVersion` | `"local-registry/v1"` |
 
 ## Lire le stockage
@@ -144,6 +145,7 @@ Un `Layout` garde deux backends : le **store** contient les versions publiées, 
 | `NewLayoutWith(assetPath string, store, staging Backend) Layout` | Un layout sur des backends explicites. `NewLayout(p)` équivaut à `NewLayoutWith(p, d, d)`, avec `d` un backend disque sur `p`. |
 | `NewAmazonS3Backend(ctx context.Context, cfg S3Config) (Backend, error)` | Un backend sur un bucket S3 : AWS S3, ou un stockage compatible via `cfg.Endpoint`. Il vérifie que le bucket est joignable et, avec `cfg.CheckWrite`, qu'un objet de test peut être écrit puis supprimé ; `ctx` borne ces vérifications. Les identifiants viennent de la chaîne par défaut du SDK AWS (variables `AWS_*`, profil, rôle IAM). |
 | `(Layout).Store() Backend`, `(Layout).Staging() Backend` | Les deux backends d'un layout. |
+| `(Layout).WithReadCache(ttl time.Duration) Layout` | Le layout avec les lectures d'un stockage objet (liste des produits, index) mises en cache pendant `ttl` ; `0` : pas de cache. `NewLayoutWith` met en cache pendant `DefaultCacheTTL` (5 min). Sans effet sur le disque, lu à chaque requête. |
 
 Champs de `S3Config` : `Bucket` ; `Prefix`, ajouté devant chaque clé ; `Region` ; `Endpoint`, vide pour AWS ; `PathStyle`, `true` pour MinIO et certains stockages compatibles ; `CheckWrite`.
 

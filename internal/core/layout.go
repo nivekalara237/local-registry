@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/nivekalara237/local-registry/internal/storage"
 )
@@ -67,6 +68,8 @@ func IsPublicFile(name string) bool {
 type Layout struct {
 	root           string
 	store, staging storage.AbstractBackend
+	cache          *ReadCache    // nil on a store with directories: the disk is read each time
+	usage          *StagingUsage // nil on a staging with directories: the disk is walked each time
 }
 
 func NewLayout(assetPath string) Layout {
@@ -80,12 +83,40 @@ func NewLayout(assetPath string) Layout {
 
 // NewLayoutWith is NewLayout with explicit backends: store holds the published versions,
 // staging the uploads not yet published. assetPath still holds the local temp files.
+// On an object store (no rename), reads are cached for DefaultCacheTTL (see WithReadCache) and
+// the staged files are tracked in memory for the quotas.
 func NewLayoutWith(assetPath string, store, staging storage.AbstractBackend) Layout {
-	return Layout{
+	l := Layout{
 		root:    assetPath,
 		store:   store,
 		staging: staging,
 	}
+	if !store.Caps().AtomicRename {
+		l.cache = NewReadCache(DefaultCacheTTL)
+	}
+	if !staging.Caps().AtomicRename {
+		l.usage = &StagingUsage{}
+	}
+	return l
+}
+
+// WithReadCache returns l with its reads of an object store cached for ttl (0: not cached).
+// It has no effect on a store with directories, which is read at each request.
+func (l Layout) WithReadCache(ttl time.Duration) Layout {
+	if !l.store.Caps().AtomicRename {
+		l.cache = NewReadCache(ttl)
+	}
+	return l
+}
+
+// Cache is the read cache of an object store, nil on the disk.
+func (l Layout) Cache() *ReadCache {
+	return l.cache
+}
+
+// StagingUsage tracks the files staged in an object store for the quotas, nil on the disk.
+func (l Layout) StagingUsage() *StagingUsage {
+	return l.usage
 }
 
 // Store is getter of backend of the published versions

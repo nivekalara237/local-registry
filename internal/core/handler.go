@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -14,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nivekalara237/local-registry/internal/audit"
 	"github.com/nivekalara237/local-registry/internal/storage"
@@ -147,24 +149,56 @@ func (s *Registry) AddFileRoute(uri, method, filename string) {
 }
 
 // ServeFile sends key of backend as an attachment. A missing key, a directory or any other
-// non-regular file answers 404. Range and conditional requests are handled by http.ServeContent.
+// non-regular file answers 404. Range and conditional requests (If-Modified-Since,
+// If-None-Match, If-Range) are handled by http.ServeContent, with the ETag of the object, or
+// one made of its size and modification time: a published file never changes.
 func ServeFile(w http.ResponseWriter, req *http.Request, backend storage.AbstractBackend, key string) {
 	ctx := req.Context()
-	info, err := backend.Stat(ctx, key)
-	if err != nil {
-		http.NotFound(w, req)
-		return
-	}
-
 	object, err := backend.Open(ctx, key)
 	if err != nil {
 		http.NotFound(w, req)
 		return
+	}
+	defer object.Close()
+
+	var info storage.Info
+	if d, ok := object.(storage.Described); ok {
+		info = d.Info()
+	} else if info, err = backend.Stat(ctx, key); err != nil {
+		http.NotFound(w, req)
+		return
+	}
+	etag := info.ETag
+	if etag == "" {
+		etag = fmt.Sprintf(`"%x-%x"`, info.Size, info.ModTime.UnixNano())
 	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition",
 		mime.FormatMediaType("attachment",
 			map[string]string{"filename": path.Base(key)}))
-	http.ServeContent(w, req, path.Base(key), info.ModTime, object)
+	w.Header().Set("ETag", etag)
+	content := &progressReader{ReadSeeker: object, rc: http.NewResponseController(w)}
+	http.ServeContent(w, req, path.Base(key), info.ModTime, content)
+}
+
+// downloadIdleTimeout replaces, while a file is sent, the fixed write deadline of the server:
+// a download may last as long as it needs, as long as it never stalls longer than this.
+var downloadIdleTimeout = 20 * time.Second
+
+// progressReader pushes the write deadline of the response further at each read, so the
+// deadline bounds the time between two chunks instead of the whole download.
+type progressReader struct {
+	io.ReadSeeker
+	rc       *http.ResponseController
+	extended time.Time
+}
+
+// Read extends the write deadline, at most 20 times per downloadIdleTimeout, then reads the next chunk.
+func (p *progressReader) Read(b []byte) (int, error) {
+	if now := time.Now(); now.Sub(p.extended) >= downloadIdleTimeout/20 {
+		_ = p.rc.SetWriteDeadline(now.Add(downloadIdleTimeout))
+		p.extended = now
+	}
+	return p.ReadSeeker.Read(b)
 }

@@ -68,7 +68,8 @@ func (b *DiskBackend) Stat(_ context.Context, key string) (Info, error) {
 	return Info{Size: fi.Size(), ModTime: fi.ModTime()}, nil
 }
 
-// Open opens the regular file key; the file stays readable once the root is closed.
+// Open opens the regular file key; the file stays readable once the root is closed. The
+// object is Described: it carries the size and modification time read at opening.
 func (b *DiskBackend) Open(_ context.Context, key string) (Object, error) {
 	r, n, err := b.open(key)
 	if err != nil {
@@ -88,8 +89,17 @@ func (b *DiskBackend) Open(_ context.Context, key string) (Object, error) {
 		f.Close()
 		return nil, &fs.PathError{Op: "open", Path: key, Err: ErrNotExist}
 	}
-	return f, nil
+	return &diskObject{File: f, info: Info{Size: fi.Size(), ModTime: fi.ModTime()}}, nil
 }
+
+// diskObject is an open file and the Info it had when opened.
+type diskObject struct {
+	*os.File
+	info Info
+}
+
+// Info is the size and modification time of the file when it was opened.
+func (o *diskObject) Info() Info { return o.info }
 
 // Get reads the whole regular file key.
 func (b *DiskBackend) Get(ctx context.Context, key string) ([]byte, error) {
@@ -315,4 +325,5 @@ func writeTemp(r *os.Root, n string, reader io.Reader, size int64) (string, erro
 var (
 	_ AbstractBackend = (*DiskBackend)(nil)
 	_ Renamer         = (*DiskBackend)(nil)
+	_ Described       = (*diskObject)(nil)
 )

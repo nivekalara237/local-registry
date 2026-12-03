@@ -221,7 +221,7 @@ func TestLayoutForObjectStorage(t *testing.T) {
 	root := t.TempDir()
 	bucket := localregistry.NewDiskBackend(t.TempDir()) // stands for an s3 bucket
 
-	l := layoutFor(storageArguments{stype: "s3", staging: "remote"}, root, bucket)
+	l := layoutFor(storageArguments{stype: "s3", staging: "remote", cacheTTL: time.Minute}, root, bucket)
 	if l.Store() != bucket || l.Staging() != bucket {
 		t.Fatal("remote staging: store and staging must be the same bucket")
 	}

@@ -80,6 +80,18 @@ type AbstractBackend interface {
 	Caps() Capabilities
 }
 
+// Described is an Object that carries the Info of its key, read when it was opened: serving it
+// needs no extra Stat. Both backends' objects are Described.
+type Described interface {
+	Info() Info
+}
+
+// SizedCopier copies an object whose size the caller already knows, saving the Stat that Copy
+// needs to choose between a single and a multipart copy.
+type SizedCopier interface {
+	CopySized(ctx context.Context, src, dst string, size int64) error
+}
+
 type Renamer interface {
 	// Rename moves src to dst in one atomic step (a whole directory on disk).
 	Rename(ctx context.Context, src, dst string) error

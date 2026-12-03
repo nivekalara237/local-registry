@@ -96,8 +96,9 @@ The server reads the disk at each request and keeps no cache: a file copied by h
 | Timeout | Value | Scope |
 | --- | --- | --- |
 | Reading request headers | 5 s | all requests |
-| Writing the response | **20 s** | every route except upload and publish, downloads included |
+| Writing the response | **20 s** | every route except upload, publish and file downloads |
+| Download inactivity | 20 s | file downloads: between two chunks sent |
 | Read and write | 30 min | `PUT …/files/{name}`, `POST …/publish` |
 | Idle keep-alive connection | 60 s | all connections |
 
-A download over a slow link that exceeds 20 s is cut: resume it with `Range` (`curl -C -`).
+A download has no total time limit. It is cut only when it stalls for 20 s: resume it with `Range` (`curl -C -`).

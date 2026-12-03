@@ -57,6 +57,7 @@ Les options s'écrivent `--port 8077` ou `--port=8077` ; un seul tiret (`-port`)
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` pour `disk` | Où les fichiers déposés attendent leur publication : `local` (l'asset path) ou `remote` (le stockage de `storage-type`). `remote` exige un stockage objet. |
 | `--storage-bucket` | `LOCAL_REGISTRY_STORAGE_BUCKET` | — | Bucket de `storage-type: s3` ; obligatoire avec lui. |
 | `--storage-prefix` | `LOCAL_REGISTRY_STORAGE_PREFIX` | — | Préfixe des clés dans le bucket, par exemple `registry/`. |
+| `--storage-cache-ttl` | `LOCAL_REGISTRY_STORAGE_CACHE_TTL` | `5m` | Avec un bucket, durée pendant laquelle la liste des produits et les index sont gardés en mémoire. `0` : pas de cache. Le disque n'est jamais mis en cache. |
 | `--storage-downloads` | `LOCAL_REGISTRY_STORAGE_DOWNLOADS` | `proxy` | Comment les fichiers d'un bucket sont téléchargés : `proxy`, le serveur les transmet. `redirect` n'est pas encore pris en charge. |
 | `--storage-s3-region` | `LOCAL_REGISTRY_STORAGE_S3_REGION` | `AWS_REGION` ou le profil AWS | Région du bucket, par exemple `eu-west-3`. |
 | `--storage-s3-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_ENDPOINT` | AWS | Endpoint d'un stockage compatible S3, par exemple `http://minio:9000`. |
@@ -66,6 +67,8 @@ Les options s'écrivent `--port 8077` ou `--port=8077` ; un seul tiret (`-port`)
 Les quotas sont expliqués dans [Quotas et staging](../operations/quotas-and-staging.md).
 
 **S3.** Aucun réglage ne contient d'identifiant : ils viennent de la chaîne par défaut du SDK AWS (`AWS_ACCESS_KEY_ID` et `AWS_SECRET_ACCESS_KEY`, `AWS_PROFILE`, rôle IAM). Pour une autorité de certification privée, définissez `AWS_CA_BUNDLE`. Les identifiants ont besoin de `s3:ListBucket` sur le bucket, et de `s3:GetObject`, `s3:PutObject` et `s3:DeleteObject` sur ses clés : sans `s3:ListBucket`, S3 répond `403` au lieu de `404` pour une clé absente, et toute recherche échoue. Au démarrage, le serveur vérifie que le bucket est joignable et, quand le dépôt est activé, qu'il accepte les écritures ; sinon il s'arrête avec le code `1`. L'asset path contient toujours les fichiers en cours de réception et le journal d'audit.
+
+Avec un bucket, le serveur fait confiance aux `index.json` qu'il a écrits, garde la liste des produits et les index en mémoire pendant `storage-cache-ttl`, et vide ce cache à chaque publication. Il suit aussi les fichiers en staging en mémoire pour les quotas, au lieu de lister le staging à chaque dépôt. Une modification faite à la main dans le bucket (une restauration, une version retirée) apparaît au plus tard après `storage-cache-ttl`, ou tout de suite après un redémarrage.
 
 **Chemins.** `config`, `asset-path`, `tls-cert`, `tls-key` et `audit-log` développent `$VAR`, `${VAR}`, `~` et `~/`, quelle que soit leur source : utile là où aucun shell ne tourne (fichier de configuration, unité systemd, apostrophes). Une variable non définie est une erreur, pas une chaîne vide ; `~user` est refusé. Un chemin relatif est résolu depuis le répertoire courant, pas depuis le répertoire du fichier de configuration.
 
@@ -149,6 +152,7 @@ storage-type            disk                                default
 storage-staging         local                               default
 storage-bucket          -                                   default
 storage-prefix          -                                   default
+storage-cache-ttl       5m0s                                default
 storage-downloads       proxy                               default
 storage-s3-region       -                                   default
 storage-s3-endpoint     -                                   default

@@ -66,6 +66,8 @@ const (
 	DefaultMaxStagingSize  = regfs.DefaultMaxStagingSize
 	DefaultMinFreeSpace    = regfs.DefaultMinFreeSpace
 	DefaultStagingTTL      = regfs.DefaultStagingTTL
+	// DefaultCacheTTL is how long reads of an object store are cached (see Layout.WithReadCache).
+	DefaultCacheTTL = core.DefaultCacheTTL
 )
 
 // NewDiskBackend returns the backend that stores everything under root.

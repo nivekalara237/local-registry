@@ -40,6 +40,9 @@ func PurgeStaleUploads(reg *core.Registry, ttl time.Duration, now time.Time) {
 	ctx := context.Background()
 	l := reg.Layout
 	staging := l.Staging()
+	// Removed versions change the staging, and orphans the products listed: forget both.
+	defer l.Cache().Invalidate()
+	defer l.StagingUsage().Reset()
 	productDirs, _ := staging.List(ctx, l.UploadsKey())
 	for _, product := range productDirs {
 		if !product.IsDir {

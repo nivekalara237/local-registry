@@ -90,13 +90,14 @@ With systemd, `Restart=on-failure` restarts on `1` and also on `2`. A configurat
 | Timeout | Value | Scope |
 | --- | --- | --- |
 | Reading the request headers | 5 s | All requests. |
-| Writing the response | **20 s** | All routes but upload and publish, downloads included. |
+| Writing the response | **20 s** | All routes but upload, publish and file downloads. |
+| Download inactivity | 20 s | File downloads: the delay between two chunks sent, not the whole download. |
 | Reading and writing | 30 min | `PUT …/files/{name}` and `POST …/publish`. |
 | Idle keep-alive connection | 60 s | All connections. |
 | Graceful shutdown | 10 s | Running requests after `SIGINT` or `SIGTERM`. |
 
-> [!WARNING]
-> A download must finish within 20 seconds. A large file over a slow link is cut. Clients can resume with a `Range` request, for example `curl -C -`. Put large downloads behind a caching proxy if this matters to you.
+> [!NOTE]
+> A download may last as long as it needs. It is cut only when no data could be sent for 20 seconds (a stalled client or storage). Clients can then resume with a `Range` request, for example `curl -C -`.
 
 Give your supervisor more than 10 seconds to stop the process: `TimeoutStopSec=15` for systemd, `terminationGracePeriodSeconds: 30` for Kubernetes.
 

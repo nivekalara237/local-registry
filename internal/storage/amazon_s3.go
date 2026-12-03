@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -255,6 +256,7 @@ func (b *S3Backend) Open(ctx context.Context, key string) (Object, error) {
 		ctx:  ctx,
 		key:  key,
 		size: info.Size,
+		info: info,
 	}, nil
 }
 
@@ -282,9 +284,7 @@ func (b *S3Backend) List(ctx context.Context, prefix string) ([]Entry, error) {
 		Bucket:    aws.String(b.cfg.Bucket),
 		Prefix:    aws.String(dir),
 		Delimiter: aws.String("/"),
-	}, func(options *s3.ListObjectsV2PaginatorOptions) {
-		options.Limit = 50
-	})
+	}) // pages of 1000, the most S3 returns
 
 	var entries []Entry
 	found := false
@@ -308,9 +308,7 @@ func (b *S3Backend) Walk(ctx context.Context, prefix string, fn func(key string,
 	page := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(b.cfg.Bucket),
 		Prefix: aws.String(b.cfg.dirKey(prefix)),
-	}, func(options *s3.ListObjectsV2PaginatorOptions) {
-		options.Limit = 50
-	})
+	}) // pages of 1000, the most S3 returns
 
 	found := false
 	for page.HasMorePages() {
@@ -357,7 +355,89 @@ func (b *S3Backend) Put(ctx context.Context, key string, r io.Reader, size int64
 	if size >= 0 && size <= partSize {
 		return b.putObject(ctx, r, key, size, opts.Sha256, false)
 	}
+	if ra, ok := r.(io.ReaderAt); ok && size > 0 {
+		return b.putPartsAt(ctx, key, ra, size)
+	}
 	return b.putParts(ctx, key, r)
+}
+
+// putPartsAt uploads the size bytes of r, a file, as a multipart upload of partSize parts sent
+// partConcurrency at a time; each part is read from r where it lies, with no buffer.
+func (b *S3Backend) putPartsAt(ctx context.Context, key string, r io.ReaderAt, size int64) error {
+	up, err := b.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+		Bucket: aws.String(b.cfg.Bucket),
+		Key:    b.cfg.fullKey(key),
+	})
+	if err != nil {
+		return b.putError(err, key, false)
+	}
+	count := int((size + partSize - 1) / partSize)
+	parts, err := runParts(ctx, count, func(ctx context.Context, i int) (*string, error) {
+		start := int64(i) * partSize
+		n := min(partSize, size-start)
+		out, err := b.client.UploadPart(ctx, &s3.UploadPartInput{
+			Bucket:        aws.String(b.cfg.Bucket),
+			Key:           b.cfg.fullKey(key),
+			UploadId:      up.UploadId,
+			PartNumber:    aws.Int32(int32(i + 1)),
+			Body:          io.NewSectionReader(r, start, n),
+			ContentLength: aws.Int64(n),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return out.ETag, nil
+	})
+	if err != nil {
+		b.abort(ctx, key, up.UploadId)
+		return b.putError(err, key, false)
+	}
+	return b.complete(ctx, key, up.UploadId, parts)
+}
+
+// partConcurrency is how many parts of one multipart upload or copy are sent at once.
+const partConcurrency = 4
+
+// runParts runs send for parts 0 to count-1, partConcurrency at a time, and returns them in
+// order as completed parts (numbered from 1). On the first error the others are canceled.
+func runParts(ctx context.Context, count int, send func(ctx context.Context, i int) (*string, error)) ([]types.CompletedPart, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	parts := make([]types.CompletedPart, count)
+	var (
+		wg       sync.WaitGroup
+		once     sync.Once
+		firstErr error
+		slots    = make(chan struct{}, partConcurrency)
+	)
+	for i := range count {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			etag, err := send(ctx, i)
+			if err != nil {
+				once.Do(func() { firstErr = err; cancel() })
+				return
+			}
+			parts[i] = types.CompletedPart{ETag: etag, PartNumber: aws.Int32(int32(i + 1))}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return parts, nil
 }
 
 // PutIfAbsent runs PutObject with If-None-Match: *; a 412 or 409 answer becomes ErrExists.
@@ -429,10 +509,15 @@ func (b *S3Backend) Copy(ctx context.Context, srcKey, dstKey string) error {
 	if err != nil {
 		return err
 	}
-	if info.Size > maxSinglePart {
-		return b.copyParts(ctx, srcKey, dstKey, info.Size)
+	return b.CopySized(ctx, srcKey, dstKey, info.Size)
+}
+
+// CopySized is Copy of an object of size bytes, without its Stat.
+func (b *S3Backend) CopySized(ctx context.Context, srcKey, dstKey string, size int64) error {
+	if size > maxSinglePart {
+		return b.copyParts(ctx, srcKey, dstKey, size)
 	}
-	_, err = b.client.CopyObject(ctx, &s3.CopyObjectInput{
+	_, err := b.client.CopyObject(ctx, &s3.CopyObjectInput{
 		Bucket:            aws.String(b.cfg.Bucket),
 		CopySource:        aws.String(b.copySource(srcKey)),
 		Key:               b.cfg.fullKey(dstKey),
@@ -451,7 +536,8 @@ func (b *S3Backend) Copy(ctx context.Context, srcKey, dstKey string) error {
 	return nil
 }
 
-// copyParts copies src, size bytes, to dst as a multipart copy of copyPartSize parts.
+// copyParts copies src, size bytes, to dst as a multipart copy of copyPartSize parts, sent
+// partConcurrency at a time.
 func (b *S3Backend) copyParts(ctx context.Context, src, dst string, size int64) error {
 	up, err := b.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
 		Bucket: aws.String(b.cfg.Bucket),
@@ -460,22 +546,25 @@ func (b *S3Backend) copyParts(ctx context.Context, src, dst string, size int64) 
 	if err != nil {
 		return fmt.Errorf("s3: copy %s to %s: %w", src, dst, err)
 	}
-	var parts []types.CompletedPart
-	for start := int64(0); start < size; start += copyPartSize {
-		num := aws.Int32(int32(len(parts) + 1))
+	count := int((size + copyPartSize - 1) / copyPartSize)
+	parts, err := runParts(ctx, count, func(ctx context.Context, i int) (*string, error) {
+		start := int64(i) * copyPartSize
 		out, err := b.client.UploadPartCopy(ctx, &s3.UploadPartCopyInput{
 			Bucket:          aws.String(b.cfg.Bucket),
 			Key:             b.cfg.fullKey(dst),
 			UploadId:        up.UploadId,
-			PartNumber:      num,
+			PartNumber:      aws.Int32(int32(i + 1)),
 			CopySource:      aws.String(b.copySource(src)),
 			CopySourceRange: aws.String(fmt.Sprintf("bytes=%d-%d", start, min(start+copyPartSize, size)-1)),
 		})
 		if err != nil {
-			b.abort(ctx, dst, up.UploadId)
-			return fmt.Errorf("s3: copy %s to %s: %w", src, dst, err)
+			return nil, err
 		}
-		parts = append(parts, types.CompletedPart{ETag: out.CopyPartResult.ETag, PartNumber: num})
+		return out.CopyPartResult.ETag, nil
+	})
+	if err != nil {
+		b.abort(ctx, dst, up.UploadId)
+		return fmt.Errorf("s3: copy %s to %s: %w", src, dst, err)
 	}
 	return b.complete(ctx, dst, up.UploadId, parts)
 }
@@ -595,9 +684,13 @@ type lazyObject struct {
 	ctx  context.Context
 	key  string
 	size int64
+	info Info
 	pos  int64
 	body io.ReadCloser
 }
+
+// Info is what the HeadObject of Open returned: size, modification time, ETag, SHA-256.
+func (o *lazyObject) Info() Info { return o.info }
 
 func (o *lazyObject) Seek(offset int64, whence int) (int64, error) {
 	var next int64
@@ -714,4 +807,6 @@ func (b *S3Backend) putError(err error, key string, ifAbsent bool) error {
 var (
 	_ AbstractBackend = (*S3Backend)(nil)
 	_ Signer          = (*S3Backend)(nil)
+	_ Described       = (*lazyObject)(nil)
+	_ SizedCopier     = (*S3Backend)(nil)
 )

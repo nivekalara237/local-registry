@@ -6,10 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,6 +81,43 @@ func TestS3NoSignedURLYet(t *testing.T) {
 	}
 	if _, err := b.SignedURL(context.Background(), "k", "f", time.Minute); err == nil {
 		t.Fatal("SignedURL succeeded")
+	}
+}
+
+func TestRunParts(t *testing.T) {
+	var running, most int32
+	var mu sync.Mutex
+	parts, err := runParts(context.Background(), 10, func(ctx context.Context, i int) (*string, error) {
+		mu.Lock()
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return aws.String(fmt.Sprint("etag-", i)), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if most > partConcurrency || most < 2 {
+		t.Fatalf("%d parts at once, want 2 to %d", most, partConcurrency)
+	}
+	for i, p := range parts {
+		if aws.ToInt32(p.PartNumber) != int32(i+1) || aws.ToString(p.ETag) != fmt.Sprint("etag-", i) {
+			t.Fatalf("part %d = %d %s", i, aws.ToInt32(p.PartNumber), aws.ToString(p.ETag))
+		}
+	}
+
+	_, err = runParts(context.Background(), 10, func(ctx context.Context, i int) (*string, error) {
+		if i == 2 {
+			return nil, errors.New("part failed")
+		}
+		return aws.String("e"), nil
+	})
+	if err == nil || err.Error() != "part failed" {
+		t.Fatalf("runParts err = %v", err)
 	}
 }
 

@@ -187,6 +187,8 @@ func TestUsageErrors(t *testing.T) {
 		{"s3 endpoint on disk", map[string]string{"LOCAL_REGISTRY_STORAGE_S3_ENDPOINT": "http://minio:9000"}, []string{"serve", "--asset-path", dir}, "need storage-type s3"},
 		{"bad s3 endpoint", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-s3-endpoint", "minio:9000"}, "must be an http or https URL"},
 		{"redirect downloads", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-downloads", "redirect"}, "storage-downloads=redirect is not supported yet"},
+		{"negative cache ttl", nil, []string{"serve", "--asset-path", dir, "--storage-cache-ttl", "-1m"}, "storage-cache-ttl cannot be negative"},
+		{"bad cache ttl", map[string]string{"LOCAL_REGISTRY_STORAGE_CACHE_TTL": "soon"}, []string{"serve", "--asset-path", dir}, "storage-cache-ttl"},
 		{"bad downloads", nil, []string{"serve", "--asset-path", dir, "--storage-downloads", "cdn"}, `storage-downloads must be proxy or redirect, not "cdn"`},
 		{"bad staging", nil, []string{"serve", "--asset-path", dir, "--storage-staging", "bucket"}, `storage-staging must be local or remote, not "bucket"`},
 	}
@@ -253,7 +255,7 @@ func TestS3Settings(t *testing.T) {
 	}
 	s := r.served.storage
 	if s.stype != "s3" || s.staging != "remote" || s.bucket != "registry" || s.prefix != "lr" || s.downloads != "proxy" ||
-		s.s3.endpoint != "http://minio:9000" || !s.s3.pathStyle || s.s3.region != "eu-west-3" {
+		s.s3.endpoint != "http://minio:9000" || !s.s3.pathStyle || s.s3.region != "eu-west-3" || s.cacheTTL != 5*time.Minute {
 		t.Fatalf("storage = %+v", s)
 	}
 }
@@ -292,6 +294,7 @@ func TestConfigCommand(t *testing.T) {
 		"staging-ttl", "24h0m0s", "default",
 		"storage-type", "disk",
 		"storage-staging", "local",
+		"storage-cache-ttl", "5m0s",
 		"storage-downloads", "proxy",
 		"storage-s3-path-style", "false",
 		"upload-token", "set (token_id " + "", // token_id value checked below

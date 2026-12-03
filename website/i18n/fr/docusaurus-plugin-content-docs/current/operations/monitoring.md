@@ -90,13 +90,14 @@ Avec systemd, `Restart=on-failure` redémarre sur `1` et aussi sur `2`. Une erre
 | Délai | Valeur | Portée |
 | --- | --- | --- |
 | Lecture des en-têtes de requête | 5 s | Toutes les requêtes. |
-| Écriture de la réponse | **20 s** | Toutes les routes sauf upload et publication, téléchargements compris. |
+| Écriture de la réponse | **20 s** | Toutes les routes sauf upload, publication et téléchargements de fichiers. |
+| Inactivité d'un téléchargement | 20 s | Téléchargements de fichiers : le délai entre deux blocs envoyés, pas le téléchargement entier. |
 | Lecture et écriture | 30 min | `PUT …/files/{name}` et `POST …/publish`. |
 | Connexion keep-alive inactive | 60 s | Toutes les connexions. |
 | Arrêt propre | 10 s | Requêtes en cours après `SIGINT` ou `SIGTERM`. |
 
-> [!WARNING]
-> Un téléchargement doit finir en 20 secondes. Un gros fichier sur une liaison lente est coupé. Les clients peuvent reprendre avec une requête `Range`, par exemple `curl -C -`. Placez les gros téléchargements derrière un proxy de cache si cela compte pour vous.
+> [!NOTE]
+> Un téléchargement peut durer le temps nécessaire. Il n'est coupé que si aucune donnée n'a pu être envoyée pendant 20 secondes (client ou stockage bloqué). Les clients peuvent alors reprendre avec une requête `Range`, par exemple `curl -C -`.
 
 Laissez à votre superviseur plus de 10 secondes pour arrêter le processus : `TimeoutStopSec=15` pour systemd, `terminationGracePeriodSeconds: 30` pour Kubernetes.
 
