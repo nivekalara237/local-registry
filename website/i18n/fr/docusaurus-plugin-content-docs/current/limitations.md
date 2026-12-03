@@ -28,6 +28,7 @@ Ces garanties tiennent à deux conditions :
 
 ### Contrôle d'accès
 
+- **Les téléchargements signés (`storage-downloads: redirect`) exigent des clients qui suivent les redirections (`curl -L`) et joignent le bucket.** Une URL signée peut apparaître dans les logs d'un proxy jusqu'à son expiration.
 - **Les lectures sont publiques.** Tout ce qui est sous `bin.local/assets/` et `assets/` se télécharge sans authentification. Restreignez l'accès au niveau réseau, ou par un proxy qui authentifie, si les releases sont confidentielles.
 - **Un token par serveur.** Tous les éditeurs partagent le même token d'upload. Il n'y a ni token par utilisateur, ni portée, ni permission par produit. Le journal d'audit distingue les publications par adresse et par date, pas par éditeur.
 - **Sans TLS, le token circule en clair.** Activez HTTPS dans le serveur ou dans un proxy. Consultez [Sécurité](operations/security.md).

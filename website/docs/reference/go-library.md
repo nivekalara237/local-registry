@@ -146,9 +146,10 @@ A `Layout` keeps two backends: the **store** holds the published versions, the *
 | `NewAmazonS3Backend(ctx context.Context, cfg S3Config) (Backend, error)` | A backend on an S3 bucket: AWS S3, or a compatible store through `cfg.Endpoint`. It checks that the bucket is reachable, and with `cfg.CheckWrite` that a test object can be written and deleted; `ctx` bounds these checks. Credentials come from the default chain of the AWS SDK (`AWS_*` variables, profile, IAM role). |
 | `NewDebugBackend(b Backend, name string) Backend` | `b` with each of its operations written at the debug level of `slog`, under `name` (`disk`, `s3`): the operation, its keys, the size, the duration and the error. `Rename` is kept when `b` has it. Pass the same wrapped backend as store and staging when they are one. |
 | `(Layout).Store() Backend`, `(Layout).Staging() Backend` | The two backends of a layout. |
+| `(Layout).WithSignedDownloads(ttl time.Duration) Layout` | The layout with its downloads redirected (`302`) to URLs of the store signed for `ttl`, between `MinSignedURLTTL` (1 min) and `MaxSignedURLTTL` (7 days), instead of streamed. No effect on a store that cannot sign (the disk). `S3Config.PublicEndpoint` sets the endpoint written in the URLs. |
 | `(Layout).WithReadCache(ttl time.Duration) Layout` | The layout with the reads of an object store (product list, indexes) cached for `ttl`; `0`: not cached. `NewLayoutWith` caches for `DefaultCacheTTL` (5 min). No effect on the disk, read at each request. |
 
-`S3Config` fields: `Bucket`; `Prefix`, prepended to every key; `Region`; `Endpoint`, empty for AWS; `PathStyle`, `true` for MinIO and some compatible stores; `CheckWrite`.
+`S3Config` fields: `Bucket`; `Prefix`, prepended to every key; `Region`; `Endpoint`, empty for AWS; `PathStyle`, `true` for MinIO and some compatible stores; `CheckWrite`; `PublicEndpoint`, the endpoint written in signed URLs, empty for `Endpoint`.
 
 A version is published by renaming its staging directory when store and staging are the same disk backend. Otherwise its files are copied (server-side within one bucket), and `release.json` is written last, so a version without it is never visible.
 

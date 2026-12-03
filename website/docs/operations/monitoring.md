@@ -82,7 +82,9 @@ Other lines you may see:
 Mostly useful with a bucket, the debug output shows:
 
 - **Each storage operation**: its backend (`disk`, `s3`), keys, size, duration, and its error. A missing key reads `missing=true`, not an error. A copy inside a bucket writes a line when it starts and another when it ends.
-- **The S3 details**: one `PutObject` or a multipart upload and its parts (`part=3/5`, size, duration), the aborted multipart uploads, and the messages of the AWS SDK.
+- **The S3 details**: one `PutObject` or a multipart upload and its parts (`part=3/5`, size, duration), the multipart copies beyond 512 MiB, the aborted multipart uploads, and the messages of the AWS SDK.
+- **Signed downloads**: `download redirected` with the key, size and ttl; never the signed URL. The request log shows the `302`, with `bytes=0`.
+- **A file hashed again** at publication, when the storage does not know its SHA-256 (the disk, or an object without its `x-amz-meta-sha256`): its progress, then `sha256 computed` with its size and duration.
 - **The upload and publish steps**: the wait for the upload lock, the staged file, the checks, the promotion and its duration, the purge.
 - **The progress of each transfer**: the request body (`client` to `disk`), its sending to the bucket (`disk` to `s3`), the publication from a local staging, and the downloads (`s3` or `disk` to `client`). A file of 8 MiB or more gets a line every 5 seconds; every file gets a last line with its size, duration and rate, or where it stopped.
 

@@ -70,6 +70,7 @@ type Layout struct {
 	store, staging storage.AbstractBackend
 	cache          *ReadCache    // nil on a store with directories: the disk is read each time
 	usage          *StagingUsage // nil on a staging with directories: the disk is walked each time
+	signTTL        time.Duration // > 0: downloads redirect to URLs signed for that long
 }
 
 func NewLayout(assetPath string) Layout {
@@ -107,6 +108,22 @@ func (l Layout) WithReadCache(ttl time.Duration) Layout {
 		l.cache = NewReadCache(ttl)
 	}
 	return l
+}
+
+// WithSignedDownloads returns l with its downloads redirected (302) to URLs of the store signed
+// for ttl, instead of streamed by the server. It has no effect on a store that cannot sign
+// (the disk), whose files are still streamed.
+func (l Layout) WithSignedDownloads(ttl time.Duration) Layout {
+	if _, ok := l.store.(storage.Signer); ok && l.store.Caps().SignedURL {
+		l.signTTL = ttl
+	}
+	return l
+}
+
+// SignedDownloadTTL is how long the URLs downloads redirect to are valid; 0: the server streams
+// the files.
+func (l Layout) SignedDownloadTTL() time.Duration {
+	return l.signTTL
 }
 
 // Cache is the read cache of an object store, nil on the disk.

@@ -186,7 +186,12 @@ func TestUsageErrors(t *testing.T) {
 		{"bucket on disk", nil, []string{"serve", "--asset-path", dir, "--storage-bucket", "b"}, "need storage-type s3"},
 		{"s3 endpoint on disk", map[string]string{"LOCAL_REGISTRY_STORAGE_S3_ENDPOINT": "http://minio:9000"}, []string{"serve", "--asset-path", dir}, "need storage-type s3"},
 		{"bad s3 endpoint", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-s3-endpoint", "minio:9000"}, "must be an http or https URL"},
-		{"redirect downloads", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-downloads", "redirect"}, "storage-downloads=redirect is not supported yet"},
+		{"redirect downloads on disk", nil, []string{"serve", "--asset-path", dir, "--storage-downloads", "redirect"}, "storage-downloads=redirect needs storage-type s3"},
+		{"short signed url ttl", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-downloads", "redirect", "--storage-signed-url-ttl", "30s"}, "storage-signed-url-ttl must be between 1m and 168h"},
+		{"long signed url ttl", map[string]string{"LOCAL_REGISTRY_STORAGE_SIGNED_URL_TTL": "200h"}, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-downloads", "redirect"}, "storage-signed-url-ttl must be between 1m and 168h"},
+		{"bad signed url ttl", map[string]string{"LOCAL_REGISTRY_STORAGE_SIGNED_URL_TTL": "soon"}, []string{"serve", "--asset-path", dir}, "storage-signed-url-ttl"},
+		{"public endpoint on disk", nil, []string{"serve", "--asset-path", dir, "--storage-s3-public-endpoint", "https://files.example.com"}, "need storage-type s3"},
+		{"bad public endpoint", nil, []string{"serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b", "--storage-s3-public-endpoint", "files.example.com"}, "storage-s3-public-endpoint \"files.example.com\" must be an http or https URL"},
 		{"negative cache ttl", nil, []string{"serve", "--asset-path", dir, "--storage-cache-ttl", "-1m"}, "storage-cache-ttl cannot be negative"},
 		{"bad cache ttl", map[string]string{"LOCAL_REGISTRY_STORAGE_CACHE_TTL": "soon"}, []string{"serve", "--asset-path", dir}, "storage-cache-ttl"},
 		{"bad downloads", nil, []string{"serve", "--asset-path", dir, "--storage-downloads", "cdn"}, `storage-downloads must be proxy or redirect, not "cdn"`},
@@ -308,6 +313,26 @@ func TestConfigCommand(t *testing.T) {
 	}
 	if r := runCLI(t, "config"); r.code != 2 { // validated like serve
 		t.Fatalf("config without asset-path: %+v", r)
+	}
+}
+
+func TestRedirectDownloadsSetting(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	r := runCLI(t, "serve", "--asset-path", dir, "--storage-type", "s3", "--storage-bucket", "b",
+		"--storage-downloads", "redirect", "--storage-signed-url-ttl", "15m", "--storage-s3-public-endpoint", "https://files.example.com")
+	if r.code != 0 || r.served == nil {
+		t.Fatalf("code = %d, stderr = %s", r.code, r.stderr)
+	}
+	s := r.served.storage
+	if s.downloads != "redirect" || s.signedTTL != 15*time.Minute || s.s3.publicEndpoint != "https://files.example.com" {
+		t.Fatalf("storage = %+v", s)
+	}
+	r = runCLI(t, "config", "--asset-path", dir)
+	for _, want := range []string{"storage-signed-url-ttl", "5m0s", "storage-s3-public-endpoint"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("config output lacks %q:\n%s", want, r.stdout)
+		}
 	}
 }
 

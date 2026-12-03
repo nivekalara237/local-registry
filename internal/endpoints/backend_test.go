@@ -568,3 +568,38 @@ func TestDownloads(t *testing.T) {
 		})
 	}
 }
+
+// signingStore is an objectStore that signs URLs.
+type signingStore struct{ objectStore }
+
+func (signingStore) Caps() storage.Capabilities { return storage.Capabilities{SignedURL: true} }
+
+func (signingStore) SignedURL(_ context.Context, key, _ string, ttl time.Duration) (string, error) {
+	return "https://bucket.example/" + key + "?X-Amz-Expires=" + fmt.Sprint(int(ttl.Seconds())), nil
+}
+
+func TestReleaseFilesRedirect(t *testing.T) {
+	root, reg := testutil.NewRegistry(t)
+	store := signingStore{objectStore{storage.NewDisk(t.TempDir())}}
+	reg.Layout = core.NewLayoutWith(root, store, store).WithSignedDownloads(5 * time.Minute)
+	endpoints.AddUploadRoutes(reg, endpoints.UploadConfig{Token: testutil.TestToken})
+	endpoints.AddReleaseRoutes(reg, "")
+	h := reg.Mux
+	files := testutil.Release()
+	testutil.PutAll(t, h, "v0.1.0", files)
+	const target = "/gitlab/artifacts/v0.1.0/files/tool_0.1.0_linux_amd64.tar.gz"
+
+	// Staged, not published: nothing is signed.
+	if rec, _ := testutil.Do(t, h, testutil.Call{Method: "GET", Target: target}); rec.Code != http.StatusNotFound {
+		t.Fatalf("unpublished: %d", rec.Code)
+	}
+	testutil.PublishOK(t, h, "/gitlab/artifacts/v0.1.0/publish")
+	rec, _ := testutil.Do(t, h, testutil.Call{Method: "GET", Target: target})
+	want := "https://bucket.example/bin.local/assets/binaries/gitlab/v0.1.0/tool_0.1.0_linux_amd64.tar.gz?X-Amz-Expires=300"
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != want {
+		t.Fatalf("published: %d, Location %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec, _ := testutil.Do(t, h, testutil.Call{Method: "GET", Target: "/gitlab/artifacts/v0.1.0/files/missing"}); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing file: %d", rec.Code)
+	}
+}

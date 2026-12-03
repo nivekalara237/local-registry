@@ -68,6 +68,9 @@ const (
 	DefaultStagingTTL      = regfs.DefaultStagingTTL
 	// DefaultCacheTTL is how long reads of an object store are cached (see Layout.WithReadCache).
 	DefaultCacheTTL = core.DefaultCacheTTL
+	// MinSignedURLTTL and MaxSignedURLTTL bound the ttl of Layout.WithSignedDownloads.
+	MinSignedURLTTL = storage.MinSignedURLTTL
+	MaxSignedURLTTL = storage.MaxSignedURLTTL
 )
 
 // NewDiskBackend returns the backend that stores everything under root.

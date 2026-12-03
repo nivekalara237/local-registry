@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -40,19 +41,24 @@ type S3Config struct {
 	Endpoint   string // empty: AWS; otherwise MinIO, OVHcloud, DigitalOcean Spaces...
 	PathStyle  bool   // true for MinIO and some compatible stores
 	CheckWrite bool   // also check write access at startup
+	// PublicEndpoint is the endpoint written in signed URLs, when clients reach the bucket at
+	// another address than the server (http://minio:9000 inside Docker); empty: Endpoint.
+	PublicEndpoint string
 }
 
 // S3Backend stores keys as objects of an S3 bucket (AWS S3 or a compatible store). A
 // "directory" is a key prefix: there is no rename, and publishing copies (see Promote).
 type S3Backend struct {
-	client *s3.Client
-	cfg    S3Config
+	client  *s3.Client
+	presign *s3.PresignClient
+	cfg     S3Config
 }
 
 // Sizes of the S3 transfers; variables so tests can use small objects.
 var (
-	// maxSinglePart is the largest object one CopyObject accepts; beyond, the copy is multipart.
-	maxSinglePart int64 = 5 << 30
+	// multipartCopyThreshold is the largest object copied with one CopyObject (which accepts up
+	// to 5 GiB); beyond, the copy is multipart, its parts sent partConcurrency at a time.
+	multipartCopyThreshold int64 = 512 << 20
 	// partSize is the part of a multipart upload: an object of known size up to it is sent
 	// with one PutObject. 10000 parts make objects up to 640 GiB.
 	partSize int64 = 64 << 20
@@ -145,8 +151,9 @@ func NewAmazonS3(ctx context.Context, cfg S3Config) (*S3Backend, error) {
 		return nil, err
 	}
 	backend := &S3Backend{
-		client: svc,
-		cfg:    cfg,
+		client:  svc,
+		presign: newPresignClient(svc, cfg),
+		cfg:     cfg,
 	}
 
 	if _, err := svc.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(cfg.Bucket)}); err != nil {
@@ -215,8 +222,9 @@ func notFound(err error) bool {
 	return false
 }
 
-// Stat runs HeadObject with ChecksumMode enabled. Sha256 is the hex SHA-256 of the object when
-// S3 knows it (an object sent in one part with a SHA-256 checksum), else empty.
+// Stat runs HeadObject with ChecksumMode enabled. Sha256 is the hex SHA-256 of the object: its
+// full ChecksumSHA256 (an object sent in one part, or copied in one CopyObject), else the one
+// the server wrote in its metadata (a multipart object, see shaMetadata), else empty.
 func (b *S3Backend) Stat(ctx context.Context, key string) (Info, error) {
 	output, err := b.client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket:       aws.String(b.cfg.Bucket),
@@ -229,8 +237,12 @@ func (b *S3Backend) Stat(ctx context.Context, key string) (Info, error) {
 		}
 		return Info{}, fmt.Errorf("s3: stat %s in bucket %s: %w", key, b.cfg.Bucket, err)
 	}
+	sum := hexChecksum(aws.ToString(output.ChecksumSHA256))
+	if sum == "" {
+		sum = metadataSha256(output.Metadata)
+	}
 	return Info{
-		Sha256:  hexChecksum(aws.ToString(output.ChecksumSHA256)),
+		Sha256:  sum,
 		Size:    aws.ToInt64(output.ContentLength),
 		ModTime: aws.ToTime(output.LastModified),
 		ETag:    aws.ToString(output.ETag),
@@ -246,6 +258,30 @@ func hexChecksum(b64 string) string {
 		return ""
 	}
 	return hex.EncodeToString(sum)
+}
+
+// metaSha256 is the user metadata (x-amz-meta-sha256) holding the hex SHA-256 of an object:
+// a multipart object has no full SHA-256 checksum, only a composite one.
+const metaSha256 = "sha256"
+
+// shaMetadata is the metadata that records sha256Hex on an object; nil when sha256Hex is not a
+// SHA-256, so an unknown checksum writes nothing.
+func shaMetadata(sha256Hex string) map[string]string {
+	if base64Checksum(sha256Hex) == "" {
+		return nil
+	}
+	return map[string]string{metaSha256: strings.ToLower(sha256Hex)}
+}
+
+// metadataSha256 is the SHA-256 recorded by shaMetadata in meta, "" when absent or invalid. Keys
+// are compared without case: compatible stores do not all lower them.
+func metadataSha256(meta map[string]string) string {
+	for k, v := range meta {
+		if strings.EqualFold(k, metaSha256) && base64Checksum(v) != "" {
+			return strings.ToLower(v)
+		}
+	}
+	return ""
 }
 
 // base64Checksum is hexChecksum reversed: the ChecksumSHA256 of a hex SHA-256, "" if invalid.
@@ -371,18 +407,20 @@ func (b *S3Backend) Put(ctx context.Context, key string, r io.Reader, size int64
 	if ra, ok := r.(io.ReaderAt); ok && size > 0 {
 		slog.DebugContext(ctx, "s3 put", "key", key, "size", size, "method", "multipart",
 			"parts", (size+partSize-1)/partSize, "concurrency", partConcurrency)
-		return b.putPartsAt(ctx, key, ra, size)
+		return b.putPartsAt(ctx, key, ra, size, opts.Sha256)
 	}
 	slog.DebugContext(ctx, "s3 put", "key", key, "size", size, "method", "multipart (stream)")
-	return b.putParts(ctx, key, r)
+	return b.putParts(ctx, key, r, opts.Sha256)
 }
 
 // putPartsAt uploads the size bytes of r, a file, as a multipart upload of partSize parts sent
-// partConcurrency at a time; each part is read from r where it lies, with no buffer.
-func (b *S3Backend) putPartsAt(ctx context.Context, key string, r io.ReaderAt, size int64) error {
+// partConcurrency at a time; each part is read from r where it lies, with no buffer. A hex
+// sha256, when given, is kept in the metadata of the object (see shaMetadata).
+func (b *S3Backend) putPartsAt(ctx context.Context, key string, r io.ReaderAt, size int64, sha256Hex string) error {
 	up, err := b.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
-		Bucket: aws.String(b.cfg.Bucket),
-		Key:    b.cfg.fullKey(key),
+		Bucket:   aws.String(b.cfg.Bucket),
+		Key:      b.cfg.fullKey(key),
+		Metadata: shaMetadata(sha256Hex),
 	})
 	if err != nil {
 		return b.putError(err, key, false)
@@ -472,19 +510,21 @@ func (b *S3Backend) PutIfAbsent(ctx context.Context, key string, r io.Reader, si
 }
 
 // putParts reads r part after part. A body that fits in one part is sent with one PutObject;
-// otherwise each part is uploaded, and the upload is aborted on any failure.
-func (b *S3Backend) putParts(ctx context.Context, key string, r io.Reader) error {
+// otherwise each part is uploaded, and the upload is aborted on any failure. A hex sha256, when
+// given, is kept in the metadata of the object (see shaMetadata).
+func (b *S3Backend) putParts(ctx context.Context, key string, r io.Reader, sha256Hex string) error {
 	buf := make([]byte, partSize)
 	n, readErr := io.ReadFull(r, buf)
 	if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
-		return b.putObject(ctx, bytes.NewReader(buf[:n]), key, int64(n), "", false)
+		return b.putObject(ctx, bytes.NewReader(buf[:n]), key, int64(n), sha256Hex, false)
 	}
 	if readErr != nil {
 		return readErr
 	}
 	up, err := b.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
-		Bucket: aws.String(b.cfg.Bucket),
-		Key:    b.cfg.fullKey(key),
+		Bucket:   aws.String(b.cfg.Bucket),
+		Key:      b.cfg.fullKey(key),
+		Metadata: shaMetadata(sha256Hex),
 	})
 	if err != nil {
 		return b.putError(err, key, false)
@@ -522,20 +562,22 @@ func (b *S3Backend) putParts(ctx context.Context, key string, r io.Reader) error
 	return b.complete(ctx, key, up.UploadId, parts)
 }
 
-// Copy runs CopyObject, or a multipart copy (UploadPartCopy) beyond maxSinglePart. CopyObject
-// asks S3 for the SHA-256 of the copy, which Stat reads back.
+// Copy runs CopyObject, or a multipart copy (UploadPartCopy) beyond multipartCopyThreshold.
+// Both keep the SHA-256 of src: CopyObject copies its metadata and asks S3 for the SHA-256 of
+// the copy, a multipart copy writes it in the metadata of dst.
 func (b *S3Backend) Copy(ctx context.Context, srcKey, dstKey string) error {
 	info, err := b.Stat(ctx, srcKey)
 	if err != nil {
 		return err
 	}
-	return b.CopySized(ctx, srcKey, dstKey, info.Size)
+	return b.CopySized(ctx, srcKey, dstKey, info)
 }
 
-// CopySized is Copy of an object of size bytes, without its Stat.
-func (b *S3Backend) CopySized(ctx context.Context, srcKey, dstKey string, size int64) error {
-	if size > maxSinglePart {
-		return b.copyParts(ctx, srcKey, dstKey, size)
+// CopySized is Copy of an object whose Info is known (its size; its SHA-256 when known),
+// without its Stat.
+func (b *S3Backend) CopySized(ctx context.Context, srcKey, dstKey string, known Info) error {
+	if known.Size > multipartCopyThreshold {
+		return b.copyParts(ctx, srcKey, dstKey, known)
 	}
 	_, err := b.client.CopyObject(ctx, &s3.CopyObjectInput{
 		Bucket:            aws.String(b.cfg.Bucket),
@@ -556,12 +598,22 @@ func (b *S3Backend) CopySized(ctx context.Context, srcKey, dstKey string, size i
 	return nil
 }
 
-// copyParts copies src, size bytes, to dst as a multipart copy of copyPartSize parts, sent
-// partConcurrency at a time.
-func (b *S3Backend) copyParts(ctx context.Context, src, dst string, size int64) error {
+// copyParts copies src, known.Size bytes, to dst as a multipart copy of copyPartSize parts,
+// sent partConcurrency at a time. CreateMultipartUpload does not copy the metadata of src: the
+// SHA-256 is written in the metadata of dst, read from src first when known lacks it.
+func (b *S3Backend) copyParts(ctx context.Context, src, dst string, known Info) error {
+	if known.Sha256 == "" {
+		info, err := b.Stat(ctx, src)
+		if err != nil {
+			return err
+		}
+		known.Sha256 = info.Sha256
+	}
+	size := known.Size
 	up, err := b.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
-		Bucket: aws.String(b.cfg.Bucket),
-		Key:    b.cfg.fullKey(dst),
+		Bucket:   aws.String(b.cfg.Bucket),
+		Key:      b.cfg.fullKey(dst),
+		Metadata: shaMetadata(known.Sha256),
 	})
 	if err != nil {
 		return fmt.Errorf("s3: copy %s to %s: %w", src, dst, err)
@@ -697,19 +749,41 @@ func (b *S3Backend) DeletePrefix(ctx context.Context, prefix string) error {
 	return nil
 }
 
-// errNoSignedURL is SignedURL's answer until the redirect download mode exists.
-var errNoSignedURL = errors.New("s3: signed URLs are not supported yet")
-
-// SignedURL will presign a GetObject with Content-Disposition: attachment; filename=…. Until
-// then it fails, and Caps reports no SignedURL.
-func (b *S3Backend) SignedURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error) {
-	return "", errNoSignedURL
+// newPresignClient signs the URLs of cfg's bucket: with the endpoint and path style of the
+// client, or cfg.PublicEndpoint when set.
+func newPresignClient(client *s3.Client, cfg S3Config) *s3.PresignClient {
+	return s3.NewPresignClient(client, func(o *s3.PresignOptions) {
+		if cfg.PublicEndpoint != "" {
+			o.ClientOptions = append(o.ClientOptions, func(opts *s3.Options) {
+				opts.BaseEndpoint = aws.String(cfg.PublicEndpoint)
+			})
+		}
+	})
 }
 
-// Caps reports no free-space notion, no atomic rename and, for now, no signed URLs.
+// SignedURL presigns a GetObject of key valid for ttl, between MinSignedURLTTL and
+// MaxSignedURLTTL. The object is downloaded as an attachment named filename. Signing is local:
+// it makes no request, and does not check that key exists.
+func (b *S3Backend) SignedURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error) {
+	if ttl < MinSignedURLTTL || ttl > MaxSignedURLTTL {
+		return "", fmt.Errorf("s3: signed URL ttl %s is not between %s and %s", ttl, MinSignedURLTTL, MaxSignedURLTTL)
+	}
+	req, err := b.presign.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket:                     aws.String(b.cfg.Bucket),
+		Key:                        b.cfg.fullKey(key),
+		ResponseContentDisposition: aws.String(mime.FormatMediaType("attachment", map[string]string{"filename": filename})),
+		ResponseContentType:        aws.String("application/octet-stream"),
+	}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", fmt.Errorf("s3: signing %s: %w", key, err)
+	}
+	return req.URL, nil
+}
+
+// Caps reports no free-space notion, no atomic rename, and signed URLs.
 func (b *S3Backend) Caps() Capabilities {
 	return Capabilities{
-		SignedURL:    false,
+		SignedURL:    true,
 		FreeSpace:    false,
 		AtomicRename: false,
 	}
@@ -812,6 +886,7 @@ func (b *S3Backend) putObject(ctx context.Context, r io.Reader, key string, size
 	}
 	if sum := base64Checksum(sha256Hex); sum != "" {
 		input.ChecksumSHA256 = aws.String(sum)
+		input.Metadata = shaMetadata(sha256Hex)
 	}
 
 	if ifAbsent {

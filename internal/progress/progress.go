@@ -137,21 +137,21 @@ func (t *Transfer) lineDone(now time.Time, err error) string {
 	var b strings.Builder
 	b.WriteString(t.bar(done))
 	if t.total > 0 {
-		fmt.Fprintf(&b, " %3d%%", done*100/t.total)
+		_, _ = fmt.Fprintf(&b, " %3d%%", done*100/t.total)
 		if t.offset > 0 {
-			fmt.Fprintf(&b, " (from %d%%)", t.offset*100/t.total)
+			_, _ = fmt.Fprintf(&b, " (from %d%%)", t.offset*100/t.total)
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(&b, "  aborted at %s", Size(done))
+		_, _ = fmt.Fprintf(&b, "  aborted at %s", Size(done))
 		if t.total > 0 {
-			fmt.Fprintf(&b, "/%s", Size(t.total))
+			_, _ = fmt.Fprintf(&b, "/%s", Size(t.total))
 		}
-		fmt.Fprintf(&b, " after %s", Duration(elapsed))
+		_, _ = fmt.Fprintf(&b, " after %s", Duration(elapsed))
 		return b.String()
 	}
 	sent := t.seen.total()
-	fmt.Fprintf(&b, "  %s in %s (%s/s)", Size(sent), Duration(elapsed), Size(int64(rateOf(sent, elapsed))))
+	_, _ = fmt.Fprintf(&b, "  %s in %s (%s/s)", Size(sent), Duration(elapsed), Size(int64(rateOf(sent, elapsed))))
 	return b.String()
 }
 

@@ -102,3 +102,5 @@ Le serveur lit le disque à chaque requête et ne garde aucun cache : un fichier
 | Connexion keep-alive inactive | 60 s | toutes les connexions |
 
 Un téléchargement n'a pas de durée maximale. Il n'est coupé que s'il reste bloqué 20 s : reprenez-le avec `Range` (`curl -C -`).
+
+Avec `storage-downloads: redirect` (bucket uniquement), les routes de fichiers répondent à `GET` par `302` vers une URL signée du bucket : suivez-la (`curl -L`). `HEAD`, `304` et `404` sont traités par le serveur. Consultez [Téléchargements signés](../cli.md#téléchargements-signés).

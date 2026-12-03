@@ -7,6 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,13 +77,64 @@ func TestS3HexChecksum(t *testing.T) {
 	}
 }
 
-func TestS3NoSignedURLYet(t *testing.T) {
-	b := &S3Backend{}
-	if b.Caps().SignedURL {
-		t.Fatal("Caps reports signed URLs")
+// offlineS3 is an S3Backend whose client never reaches the network: enough to sign URLs.
+func offlineS3(cfg S3Config) *S3Backend {
+	opts := s3.Options{
+		Region:       "eu-west-3",
+		UsePathStyle: cfg.PathStyle,
+		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+			return aws.Credentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "secret"}, nil
+		}),
 	}
-	if _, err := b.SignedURL(context.Background(), "k", "f", time.Minute); err == nil {
-		t.Fatal("SignedURL succeeded")
+	if cfg.Endpoint != "" {
+		opts.BaseEndpoint = aws.String(cfg.Endpoint)
+	}
+	client := s3.New(opts)
+	return &S3Backend{client: client, presign: newPresignClient(client, cfg), cfg: cfg}
+}
+
+func TestS3SignedURL(t *testing.T) {
+	ctx := context.Background()
+	b := offlineS3(S3Config{Bucket: "bucket", Prefix: "reg"})
+	if !b.Caps().SignedURL {
+		t.Fatal("Caps reports no signed URLs")
+	}
+	raw, err := b.SignedURL(ctx, "bin.local/assets/binaries/p/v/my tool.tar.gz", "my tool.tar.gz", 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	if u.Host != "bucket.s3.eu-west-3.amazonaws.com" || u.Path != "/reg/bin.local/assets/binaries/p/v/my tool.tar.gz" {
+		t.Fatalf("URL = %s", raw)
+	}
+	if q.Get("X-Amz-Expires") != "300" || q.Get("X-Amz-Signature") == "" ||
+		q.Get("response-content-disposition") != `attachment; filename="my tool.tar.gz"` ||
+		q.Get("response-content-type") != "application/octet-stream" {
+		t.Fatalf("query = %v", q)
+	}
+	if strings.Contains(raw, "secret") {
+		t.Fatal("the secret key is in the URL")
+	}
+	for _, ttl := range []time.Duration{30 * time.Second, 8 * 24 * time.Hour} {
+		if _, err := b.SignedURL(ctx, "k", "f", ttl); err == nil {
+			t.Errorf("ttl %s accepted", ttl)
+		}
+	}
+
+	// A compatible store, path style; signed URLs name the public endpoint when it is set.
+	for _, c := range []struct{ public, host string }{{"", "minio:9000"}, {"https://files.example.com", "files.example.com"}} {
+		b := offlineS3(S3Config{Bucket: "bucket", Endpoint: "http://minio:9000", PathStyle: true, PublicEndpoint: c.public})
+		raw, err := b.SignedURL(ctx, "k", "k", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u, _ := url.Parse(raw); u.Host != c.host || u.Path != "/bucket/k" {
+			t.Errorf("public endpoint %q: URL = %s", c.public, raw)
+		}
 	}
 }
 
@@ -274,9 +328,9 @@ func TestS3Backend(t *testing.T) {
 	}
 
 	// Multipart upload and copy, with small parts (S3's minimum part is 5 MiB).
-	oldPart, oldCopyPart, oldSingle := partSize, copyPartSize, maxSinglePart
-	partSize, copyPartSize, maxSinglePart = 5<<20, 5<<20, 6<<20
-	t.Cleanup(func() { partSize, copyPartSize, maxSinglePart = oldPart, oldCopyPart, oldSingle })
+	oldPart, oldCopyPart, oldThreshold := partSize, copyPartSize, multipartCopyThreshold
+	partSize, copyPartSize, multipartCopyThreshold = 5<<20, 5<<20, 6<<20
+	t.Cleanup(func() { partSize, copyPartSize, multipartCopyThreshold = oldPart, oldCopyPart, oldThreshold })
 	big := strings.Repeat("0123456789abcdef", (12<<20)/16+3) // 12 MiB and a bit: 3 parts
 	for name, size := range map[string]int64{"known": int64(len(big)), "unknown": -1} {
 		key := "bin.local/big/" + name
@@ -295,6 +349,134 @@ func TestS3Backend(t *testing.T) {
 	}
 	if got, err := b.Get(ctx, "bin.local/big/copy"); err != nil || string(got) != big {
 		t.Fatalf("multipart Copy: got %d bytes, %v", len(got), err)
+	}
+
+	// The SHA-256 of a multipart object lives in its metadata, and every copy keeps it.
+	bigSum := sha256.Sum256([]byte(big))
+	bigSha := hex.EncodeToString(bigSum[:])
+	stat := func(key string) string {
+		t.Helper()
+		info, err := b.Stat(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Sha256
+	}
+	if got := stat("bin.local/big/known"); got != "" {
+		t.Fatalf("multipart object without a sha256: Stat = %q", got)
+	}
+	for name, size := range map[string]int64{"file": int64(len(big)), "stream": -1} {
+		key := "bin.local/sha/" + name
+		var r io.Reader = strings.NewReader(big)
+		if size < 0 {
+			r = io.MultiReader(r) // no ReaderAt: putParts
+		}
+		if err := b.Put(ctx, key, r, size, PutOptions{Sha256: bigSha}); err != nil {
+			t.Fatalf("multipart Put with sha256 (%s): %v", name, err)
+		}
+		if got := stat(key); got != bigSha {
+			t.Fatalf("multipart Put with sha256 (%s): Stat = %q, want %q", name, got, bigSha)
+		}
+	}
+	if err := b.Copy(ctx, "bin.local/sha/file", "bin.local/sha/copy"); err != nil {
+		t.Fatal(err)
+	}
+	if got := stat("bin.local/sha/copy"); got != bigSha {
+		t.Fatalf("multipart Copy: Stat = %q, want %q", got, bigSha)
+	}
+	// Without the sha256 in known, the multipart copy reads it from the source.
+	if err := b.CopySized(ctx, "bin.local/sha/file", "bin.local/sha/sized", Info{Size: int64(len(big))}); err != nil {
+		t.Fatal(err)
+	}
+	if got := stat("bin.local/sha/sized"); got != bigSha {
+		t.Fatalf("CopySized without sha256: Stat = %q, want %q", got, bigSha)
+	}
+	// A multipart object small enough for one CopyObject: its metadata is copied too.
+	mid := big[:(5<<20)+(512<<10)] // 5.5 MiB: 2 parts, under the copy threshold
+	midSum := sha256.Sum256([]byte(mid))
+	midSha := hex.EncodeToString(midSum[:])
+	if err := b.Put(ctx, "bin.local/sha/mid", strings.NewReader(mid), int64(len(mid)), PutOptions{Sha256: midSha}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Copy(ctx, "bin.local/sha/mid", "bin.local/sha/mid-copy"); err != nil {
+		t.Fatal(err)
+	}
+	if got := stat("bin.local/sha/mid-copy"); got != midSha {
+		t.Fatalf("single Copy of a multipart object: Stat = %q, want %q", got, midSha)
+	}
+	// Invalid metadata, written by hand, is ignored.
+	if _, err := b.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(bucket), Key: cfg.fullKey("bin.local/sha/bad-meta"),
+		Body: strings.NewReader("x"), Metadata: map[string]string{metaSha256: "not-a-sha"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := stat("bin.local/sha/bad-meta"); got != "" {
+		t.Fatalf("invalid metadata: Stat = %q", got)
+	}
+
+	// A signed URL downloads the object, whole or a range; tampered, it is refused.
+	signed, err := b.SignedURL(ctx, "bin.local/sha/mid", "mid.bin", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(u string, header map[string]string) (*http.Response, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, string(body)
+	}
+	if res, body := fetch(signed, nil); res.StatusCode != http.StatusOK || body != mid {
+		t.Fatalf("signed URL: %d, %d bytes", res.StatusCode, len(body))
+	}
+	if res, body := fetch(signed, map[string]string{"Range": "bytes=2-5"}); res.StatusCode != http.StatusPartialContent || body != mid[2:6] {
+		t.Fatalf("signed URL with Range: %d %q", res.StatusCode, body)
+	}
+	if res, _ := fetch(strings.Replace(signed, "mid", "big/known", 1), nil); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("tampered signed URL: %d", res.StatusCode)
+	}
+}
+
+func TestShaMetadata(t *testing.T) {
+	sum := sha256.Sum256([]byte("a"))
+	sha := hex.EncodeToString(sum[:])
+	if m := shaMetadata(strings.ToUpper(sha)); m[metaSha256] != sha {
+		t.Fatalf("shaMetadata = %v", m)
+	}
+	for _, bad := range []string{"", "zz", sha[:10]} {
+		if m := shaMetadata(bad); m != nil {
+			t.Fatalf("shaMetadata(%q) = %v", bad, m)
+		}
+	}
+	for _, c := range []struct {
+		meta map[string]string
+		want string
+	}{
+		{map[string]string{"sha256": sha}, sha},
+		{map[string]string{"Sha256": sha}, sha}, // a store that keeps the case
+		{map[string]string{"sha256": "not-a-sha"}, ""},
+		{map[string]string{"other": sha}, ""},
+	} {
+		if got := metadataSha256(c.meta); got != c.want {
+			t.Errorf("metadataSha256(%v) = %q, want %q", c.meta, got, c.want)
+		}
+	}
+	if got := metadataSha256(nil); got != "" {
+		t.Fatalf("metadataSha256(nil) = %q", got)
 	}
 }
 

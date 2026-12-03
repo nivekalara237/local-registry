@@ -28,6 +28,7 @@ These guarantees hold under two conditions:
 
 ### Access control
 
+- **Signed downloads (`storage-downloads: redirect`) need clients that follow redirects (`curl -L`) and reach the bucket.** A signed URL may show in the logs of a proxy until it expires.
 - **Reads are public.** Everything under `bin.local/assets/` and `assets/` can be downloaded without authentication. Restrict access at the network level, or with an authenticating proxy, if releases are confidential.
 - **One token per server.** Every publisher shares the same upload token. There are no per-user tokens, scopes or per-product permissions. The audit log tells publications apart by address and time, not by publisher.
 - **Without TLS, the token travels in clear text.** Run HTTPS in the server or in a proxy. See [Security](operations/security.md).

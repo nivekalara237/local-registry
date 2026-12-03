@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -265,6 +266,35 @@ func TestDebugWrapsBackends(t *testing.T) {
 	l = layoutFor(storageArguments{stype: "s3", staging: "local"}, root, bucket)
 	if storage.Name(l.Store()) != "s3" || storage.Name(l.Staging()) != "disk" {
 		t.Fatalf("names = %q, %q", storage.Name(l.Store()), storage.Name(l.Staging()))
+	}
+}
+
+// signingBucket stands for an s3 bucket that signs URLs.
+type signingBucket struct{ localregistry.Backend }
+
+func (signingBucket) Caps() storage.Capabilities { return storage.Capabilities{SignedURL: true} }
+
+func (signingBucket) SignedURL(context.Context, string, string, time.Duration) (string, error) {
+	return "https://bucket.example/k", nil
+}
+
+func TestLayoutForRedirectDownloads(t *testing.T) {
+	root := t.TempDir()
+	bucket := signingBucket{localregistry.NewDiskBackend(t.TempDir())}
+	s := storageArguments{stype: "s3", staging: "remote", downloads: "redirect", signedTTL: 15 * time.Minute}
+	if got := layoutFor(s, root, bucket).SignedDownloadTTL(); got != 15*time.Minute {
+		t.Fatalf("redirect: ttl = %s", got)
+	}
+	s.downloads = "proxy"
+	if got := layoutFor(s, root, bucket).SignedDownloadTTL(); got != 0 {
+		t.Fatalf("proxy: ttl = %s", got)
+	}
+	// Under --debug the bucket is wrapped: it still signs.
+	defer func(a arguments) { args = a }(args)
+	args.debug = true
+	s.downloads = "redirect"
+	if got := layoutFor(s, root, localregistry.NewDebugBackend(bucket, "s3")).SignedDownloadTTL(); got != 15*time.Minute {
+		t.Fatalf("redirect under --debug: ttl = %s", got)
 	}
 }
 

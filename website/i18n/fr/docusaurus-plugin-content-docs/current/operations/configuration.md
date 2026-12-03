@@ -89,8 +89,10 @@ storage-bucket          -                                   default
 storage-prefix          -                                   default
 storage-cache-ttl       5m0s                                default
 storage-downloads       proxy                               default
+storage-signed-url-ttl  5m0s                                default
 storage-s3-region       -                                   default
 storage-s3-endpoint     -                                   default
+storage-s3-public-endpoint -                                default
 storage-s3-path-style   false                               default
 ```
 

@@ -102,3 +102,5 @@ The server reads the disk at each request and keeps no cache: a file copied by h
 | Idle keep-alive connection | 60 s | all connections |
 
 A download has no total time limit. It is cut only when it stalls for 20 s: resume it with `Range` (`curl -C -`).
+
+With `storage-downloads: redirect` (bucket only), the file routes answer `GET` with `302` to a signed URL of the bucket: follow it (`curl -L`). `HEAD`, `304` and `404` are answered by the server. See [Signed downloads](../cli.md#signed-downloads).

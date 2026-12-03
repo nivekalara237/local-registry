@@ -27,7 +27,7 @@ type sizedCopier struct {
 	sized atomic.Int32
 }
 
-func (s *sizedCopier) CopySized(ctx context.Context, src, dst string, size int64) error {
+func (s *sizedCopier) CopySized(ctx context.Context, src, dst string, _ Info) error {
 	s.sized.Add(1)
 	return s.Copy(ctx, src, dst)
 }
@@ -109,7 +109,7 @@ func TestDebugFallsBackToCopy(t *testing.T) {
 	debugLog(t)
 	d, _ := newDisk(t, staged)
 	b := Debug(noRename{d}, "disk").(SizedCopier)
-	if err := b.CopySized(context.Background(), stagingPrefix+"/a.bin", "x/a.bin", 3); err != nil {
+	if err := b.CopySized(context.Background(), stagingPrefix+"/a.bin", "x/a.bin", Info{Size: 3}); err != nil {
 		t.Fatal(err)
 	}
 	if got := get(t, d, "x/a.bin"); got != "aaa" {

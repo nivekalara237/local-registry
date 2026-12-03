@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"time"
@@ -135,15 +136,15 @@ func (d *debugBackend) Copy(ctx context.Context, src, dst string) error {
 }
 
 // CopySized is CopySized of the wrapped backend, or its Copy when it has none, written as Copy.
-func (d *debugBackend) CopySized(ctx context.Context, src, dst string, size int64) error {
+func (d *debugBackend) CopySized(ctx context.Context, src, dst string, known Info) error {
 	c, ok := d.b.(SizedCopier)
 	if !ok {
 		return d.Copy(ctx, src, dst)
 	}
-	slog.DebugContext(ctx, "storage copy started", "backend", d.name, "src", src, "dst", dst, "size", size)
+	slog.DebugContext(ctx, "storage copy started", "backend", d.name, "src", src, "dst", dst, "size", known.Size)
 	start := time.Now()
-	err := c.CopySized(ctx, src, dst, size)
-	d.log(ctx, "CopySized", start, err, "src", src, "dst", dst, "size", size)
+	err := c.CopySized(ctx, src, dst, known)
+	d.log(ctx, "CopySized", start, err, "src", src, "dst", dst, "size", known.Size)
 	return err
 }
 
@@ -163,6 +164,19 @@ func (d *debugBackend) DeletePrefix(ctx context.Context, prefix string) error {
 	return err
 }
 
+// SignedURL is SignedURL of the wrapped backend, written without the URL: it grants access to
+// the object until it expires. A backend that cannot sign fails; Caps tells which one can.
+func (d *debugBackend) SignedURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error) {
+	signer, ok := d.b.(Signer)
+	if !ok {
+		return "", fmt.Errorf("%s: signed URLs are not supported", d.name)
+	}
+	start := time.Now()
+	u, err := signer.SignedURL(ctx, key, filename, ttl)
+	d.log(ctx, "SignedURL", start, err, "key", key, "ttl", ttl)
+	return u, err
+}
+
 // Caps is Caps of the wrapped backend.
 func (d *debugBackend) Caps() Capabilities {
 	return d.b.Caps()
@@ -179,5 +193,6 @@ func (d *debugRenamer) Rename(ctx context.Context, src, dst string) error {
 var (
 	_ AbstractBackend = (*debugBackend)(nil)
 	_ SizedCopier     = (*debugBackend)(nil)
+	_ Signer          = (*debugBackend)(nil)
 	_ Renamer         = (*debugRenamer)(nil)
 )

@@ -120,7 +120,7 @@ const (
 func transfer(ctx context.Context, from AbstractBackend, src string, to AbstractBackend, dst string, mode putMode, known *Info) error {
 	if from == to && mode == modePut {
 		if c, ok := from.(SizedCopier); ok && known != nil {
-			return c.CopySized(ctx, src, dst, known.Size)
+			return c.CopySized(ctx, src, dst, *known)
 		}
 		return from.Copy(ctx, src, dst)
 	}

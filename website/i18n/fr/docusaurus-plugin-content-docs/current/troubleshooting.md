@@ -75,5 +75,8 @@ Cherchez votre symptôme ci-dessous : chaque ligne donne la cause et la correcti
 | Valeurs `path` ou `url` relatives | `public-url` n'est pas réglé. | Réglez-le. Il s'applique aux versions publiées ensuite. Consultez [Configuration](operations/configuration.md). |
 | Une version ou un produit manque dans `/products` ou `/<product>/index` | La version n'a pas de `release.json` : elle a été publiée avant le standard `local-registry/v1`. | Publiez-la de nouveau sous un nouveau numéro de version. |
 | Un bucket est lent, ou un upload ou un téléchargement semble bloqué | Inconnue sans détails. | Démarrez le serveur avec `--debug` : chaque opération de stockage, les parties S3 et la progression de chaque transfert sont écrites sur la sortie d'erreur. Consultez [Supervision](operations/monitoring.md#sortie-de-debug). |
+| Un téléchargement répond `302` avec un corps vide | `storage-downloads: redirect` : le fichier se télécharge depuis le bucket. | Suivez la redirection : `curl -L`. |
+| L'URL signée répond `403` (`SignatureDoesNotMatch`, `Request has expired`) | L'horloge du serveur est fausse, l'URL a expiré, ou la session d'identifiants temporaires est terminée. | Synchronisez l'horloge (NTP) ; augmentez `storage-signed-url-ttl` ; redemandez le fichier au serveur. |
+| L'URL signée est injoignable | Les clients joignent le bucket à une autre adresse que le serveur. | Définissez `storage-s3-public-endpoint`. |
 | Téléchargement coupé | Aucune donnée n'a pu être envoyée pendant 20 secondes (client ou stockage bloqué). | Reprenez avec `curl -C -`. Consultez [Supervision](operations/monitoring.md). |
 | `301` inattendu | `..` ou `//` dans l'URL. | Nettoyez l'URL. |

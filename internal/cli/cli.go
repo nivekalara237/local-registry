@@ -56,12 +56,14 @@ type storageArguments struct {
 	staging   string // local | remote: where uploads wait for their publication
 	bucket    string
 	prefix    string // prepended to every key in the bucket
-	downloads string // proxy (redirect: not yet)
+	downloads string // proxy (the server streams the files) | redirect (302 to signed URLs)
+	signedTTL time.Duration
 	cacheTTL  time.Duration
 	s3        struct {
-		region    string
-		endpoint  string
-		pathStyle bool
+		region         string
+		endpoint       string
+		publicEndpoint string // endpoint of the signed URLs, when clients reach the bucket elsewhere
+		pathStyle      bool
 	}
 	/*microsoft struct {
 		container string
@@ -126,9 +128,11 @@ func addFlags(fs *pflag.FlagSet) {
 	fs.String("storage-bucket", "", "bucket of storage-type s3 (required with it)")
 	fs.String("storage-prefix", "", "key prefix inside the bucket, such as registry/ (default: none)")
 	fs.Duration("storage-cache-ttl", localregistry.DefaultCacheTTL, "how long the product list and indexes read from a bucket are kept in memory; 0: not cached (the disk is never cached)")
-	fs.String("storage-downloads", "proxy", "how files are downloaded from a bucket: proxy (the server streams them)")
+	fs.String("storage-downloads", "proxy", "how files are downloaded from a bucket: proxy (the server streams them) or redirect (302 to a signed URL of the bucket)")
+	fs.Duration("storage-signed-url-ttl", 5*time.Minute, "with storage-downloads redirect, how long a signed URL is valid, from 1m to 168h")
 	fs.Bool("storage-s3-path-style", false, "address the bucket as <endpoint>/<bucket> (MinIO and some compatible stores)")
 	fs.String("storage-s3-endpoint", "", "S3-compatible endpoint, such as http://minio:9000 (default: AWS)")
+	fs.String("storage-s3-public-endpoint", "", "endpoint written in signed URLs, when clients reach the bucket at another address than the server (default: storage-s3-endpoint)")
 	fs.String("storage-s3-region", "", "region of the bucket, such as eu-west-3 (default: AWS_REGION or the AWS profile)")
 
 	fs.SortFlags = false
@@ -258,6 +262,12 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 	a.storage.cacheTTL = cacheTTL
 	a.storage.s3.pathStyle = boolean("storage-s3-path-style")
 	a.storage.s3.endpoint = str("storage-s3-endpoint")
+	a.storage.s3.publicEndpoint = str("storage-s3-public-endpoint")
+	signedTTL, err := cast.ToDurationE(v.Get("storage-signed-url-ttl"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("storage-signed-url-ttl: %q is not a duration such as 5m", v.Get("storage-signed-url-ttl")))
+	}
+	a.storage.signedTTL = signedTTL
 	a.storage.s3.region = str("storage-s3-region")
 
 	if len(errs) > 0 {
@@ -371,14 +381,19 @@ func validateStorage(s *storageArguments) error {
 	case "", "proxy":
 		s.downloads = "proxy"
 	case "redirect":
-		return usagef("storage-downloads=redirect is not supported yet: use proxy")
+		if s.stype == "disk" {
+			return usagef("storage-downloads=redirect needs storage-type s3: the disk cannot sign URLs")
+		}
+		if s.signedTTL < localregistry.MinSignedURLTTL || s.signedTTL > localregistry.MaxSignedURLTTL {
+			return usagef("storage-signed-url-ttl must be between 1m and 168h, not %s", s.signedTTL)
+		}
 	default:
 		return usagef("storage-downloads must be proxy or redirect, not %q", s.downloads)
 	}
 	if s.stype != "s3" {
 		// Without storage-type s3 these settings would be ignored: versions would land on the
 		// disk while the bucket is believed to hold them.
-		if s.bucket != "" || s.prefix != "" || s.s3.region != "" || s.s3.endpoint != "" || s.s3.pathStyle {
+		if s.bucket != "" || s.prefix != "" || s.s3.region != "" || s.s3.endpoint != "" || s.s3.publicEndpoint != "" || s.s3.pathStyle {
 			return usagef("storage-bucket, storage-prefix and storage-s3-* need storage-type s3")
 		}
 		return nil
@@ -386,10 +401,13 @@ func validateStorage(s *storageArguments) error {
 	if s.bucket == "" {
 		return usagef("storage-type s3 needs storage-bucket")
 	}
-	if s.s3.endpoint != "" {
-		u, err := url.Parse(s.s3.endpoint)
+	for key, endpoint := range map[string]string{"storage-s3-endpoint": s.s3.endpoint, "storage-s3-public-endpoint": s.s3.publicEndpoint} {
+		if endpoint == "" {
+			continue
+		}
+		u, err := url.Parse(endpoint)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return usagef("storage-s3-endpoint %q must be an http or https URL, such as http://minio:9000", s.s3.endpoint)
+			return usagef("%s %q must be an http or https URL, such as http://minio:9000", key, endpoint)
 		}
 	}
 	return nil

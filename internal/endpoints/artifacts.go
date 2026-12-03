@@ -190,7 +190,7 @@ func serveReleaseFile(l core.Layout) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		core.ServeFile(w, r, l.Store(), path.Join(dir, name))
+		core.ServeFile(w, r, l.Store(), path.Join(dir, name), l.SignedDownloadTTL())
 	}
 }
 

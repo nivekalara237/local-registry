@@ -77,8 +77,10 @@ func printConfig(w io.Writer, v *viper.Viper, fs *pflag.FlagSet, a arguments) {
 		{"storage-prefix", a.storage.prefix},
 		{"storage-cache-ttl", a.storage.cacheTTL.String()},
 		{"storage-downloads", a.storage.downloads},
+		{"storage-signed-url-ttl", a.storage.signedTTL.String()},
 		{"storage-s3-region", a.storage.s3.region},
 		{"storage-s3-endpoint", a.storage.s3.endpoint},
+		{"storage-s3-public-endpoint", a.storage.s3.publicEndpoint},
 		{"storage-s3-path-style", fmt.Sprint(a.storage.s3.pathStyle)},
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)

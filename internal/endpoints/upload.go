@@ -664,11 +664,14 @@ func readChecksums(ctx context.Context, b storage.AbstractBackend, path string) 
 }
 
 // fileSha256 is the hex SHA-256 of key in b. A backend that knows it (S3, for an object written
-// with its checksum) answers it with Stat; otherwise the object is read and hashed.
+// by the server) answers it with Stat; otherwise the object is read and hashed, with its
+// progress at the debug level.
 func fileSha256(ctx context.Context, b storage.AbstractBackend, path string) (string, error) {
-	if info, err := b.Stat(ctx, path); err != nil {
+	info, err := b.Stat(ctx, path)
+	if err != nil {
 		return "", err
-	} else if info.Sha256 != "" {
+	}
+	if info.Sha256 != "" {
 		return info.Sha256, nil
 	}
 	f, err := b.Open(ctx, path)
@@ -676,10 +679,15 @@ func fileSha256(ctx context.Context, b storage.AbstractBackend, path string) (st
 		return "", err
 	}
 	defer f.Close()
+	start := time.Now()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	tr := progress.Start(ctx, "sha256", storage.Name(b), "server", path, info.Size)
+	_, err = io.Copy(h, progress.Reader(tr, f))
+	tr.Done(err)
+	if err != nil {
 		return "", err
 	}
+	slog.DebugContext(ctx, "sha256 computed", "key", path, "size", info.Size, "duration", time.Since(start))
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 

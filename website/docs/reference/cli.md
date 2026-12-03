@@ -59,9 +59,11 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 | `--storage-bucket` | `LOCAL_REGISTRY_STORAGE_BUCKET` | — | Bucket of `storage-type: s3`; required with it. |
 | `--storage-prefix` | `LOCAL_REGISTRY_STORAGE_PREFIX` | — | Key prefix inside the bucket, such as `registry/`. |
 | `--storage-cache-ttl` | `LOCAL_REGISTRY_STORAGE_CACHE_TTL` | `5m` | With a bucket, how long the product list and the indexes are kept in memory. `0`: not cached. The disk is never cached. |
-| `--storage-downloads` | `LOCAL_REGISTRY_STORAGE_DOWNLOADS` | `proxy` | How files are downloaded from a bucket: `proxy`, the server streams them. `redirect` is not supported yet. |
+| `--storage-downloads` | `LOCAL_REGISTRY_STORAGE_DOWNLOADS` | `proxy` | How files are downloaded from a bucket: `proxy`, the server streams them; `redirect`, the server answers `302` to a URL of the bucket signed for `storage-signed-url-ttl`, and the client downloads from the bucket. `redirect` needs `storage-type: s3`. See [Signed downloads](#signed-downloads). |
+| `--storage-signed-url-ttl` | `LOCAL_REGISTRY_STORAGE_SIGNED_URL_TTL` | `5m` | With `redirect`, how long a signed URL is valid, from `1m` to `168h`. A download started before the end goes on after it. |
 | `--storage-s3-region` | `LOCAL_REGISTRY_STORAGE_S3_REGION` | `AWS_REGION` or the AWS profile | Region of the bucket, such as `eu-west-3`. |
 | `--storage-s3-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_ENDPOINT` | AWS | Endpoint of an S3-compatible store, such as `http://minio:9000`. |
+| `--storage-s3-public-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_PUBLIC_ENDPOINT` | `storage-s3-endpoint` | Endpoint written in signed URLs, when clients reach the bucket at another address than the server (`http://minio:9000` inside Docker, `https://files.example.com` outside). |
 | `--storage-s3-path-style` | `LOCAL_REGISTRY_STORAGE_S3_PATH_STYLE` | `false` | `true`: address the bucket as `<endpoint>/<bucket>` (MinIO and some compatible stores). |
 | *(no flag)* | `LOCAL_REGISTRY_UPLOAD_TOKEN` | — | Upload token; config key `upload-token`. Empty: upload is disabled (`403`). |
 
@@ -70,6 +72,27 @@ The quotas are explained in [Quotas and staging](../operations/quotas-and-stagin
 **S3.** No setting holds a credential: they come from the default chain of the AWS SDK (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, `AWS_PROFILE`, IAM role). For a private CA, set `AWS_CA_BUNDLE`. The credentials need `s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on its keys: without `s3:ListBucket`, S3 answers `403` instead of `404` for a missing key, and every lookup fails. At startup, the server checks that the bucket is reachable and, when upload is enabled, writable; otherwise it stops with exit code `1`. The asset path still holds the uploads being received and the audit log.
 
 With a bucket, the server trusts the `index.json` files it wrote, keeps the product list and the indexes in memory for `storage-cache-ttl`, and empties that cache at each publication. It also follows the staged files in memory for the quotas, instead of listing the staging at each upload. A change made to the bucket by hand (a restore, a removed version) shows after at most `storage-cache-ttl`, or at once after a restart.
+
+### Signed downloads
+
+With `storage-downloads: redirect`, the file routes (`/{product}/artifacts/{version}/files/{name}`, `/assets/binary/…`) check the request as in `proxy` mode (published version, public file), then:
+
+| Request | Answer |
+| --- | --- |
+| `GET` | `302 Found` to a URL of the bucket signed for `storage-signed-url-ttl`, with `Cache-Control: no-store`. The bucket sends the file, under its name (`Content-Disposition`). |
+| `GET` with `Range` | `302`: the client sends `Range` again to the bucket, which answers `206`. |
+| `GET` with `If-None-Match` or `If-Modified-Since` that matches | `304`, from the server: nothing leaves the bucket. |
+| `HEAD` | `200` with the size and headers of the file, from the server: a URL signed for `GET` does not take a `HEAD`. |
+| A missing file | `404`, from the server. |
+
+The URLs in `release.json` do not change: they name the server, which redirects. The server no longer carries the bytes, and the 20-second inactivity limit no longer applies. The data transfer out of the bucket is billed the same.
+
+- **Clients must follow redirects**: `curl -L`, `wget` and Go clients do. Go and curl drop the `Authorization` header when a redirect leaves the host: the upload token is never sent to the bucket.
+- **Clients must reach the bucket.** If they reach it at another address than the server, set `storage-s3-public-endpoint`.
+- **A signed URL grants access to the file until it expires**: the server never logs it, but it may show in the logs of a proxy. It holds the access key ID, never the secret. Keep the ttl short.
+- **Temporary credentials** (IAM role, SSO): a signed URL expires when the session that signed it does, even before its ttl.
+
+Each object the server writes carries its SHA-256 in the metadata `x-amz-meta-sha256`: a file sent in parts has no full SHA-256 checksum in S3, and publishing reads the metadata instead of downloading the file to hash it. Copies inside the bucket keep it; a copy made by hand must keep it too (`aws s3 cp` does by default), or the next publication of that file downloads it once. Files over 512 MiB are copied in parts, 4 at a time.
 
 **Paths.** `config`, `asset-path`, `tls-cert`, `tls-key` and `audit-log` expand `$VAR`, `${VAR}`, `~` and `~/`, whatever their source: this helps where no shell runs (configuration file, systemd unit, single quotes). An unset variable is an error, not an empty string; `~user` is refused. A relative path is resolved from the working directory, not from the configuration file's directory.
 
@@ -156,8 +179,10 @@ storage-bucket          -                                   default
 storage-prefix          -                                   default
 storage-cache-ttl       5m0s                                default
 storage-downloads       proxy                               default
+storage-signed-url-ttl  5m0s                                default
 storage-s3-region       -                                   default
 storage-s3-endpoint     -                                   default
+storage-s3-public-endpoint -                                default
 storage-s3-path-style   false                               default
 ```
 
@@ -186,7 +211,8 @@ Any error stops the program before it starts, with exit code `2`, `Error: <messa
 | `storage-type s3 needs storage-bucket` | Set the bucket. |
 | `storage-bucket, storage-prefix and storage-s3-* need storage-type s3` | Without `storage-type: s3`, the versions would go to the disk. |
 | `storage-s3-endpoint "<value>" must be an http or https URL, …` | Write the scheme, such as `http://minio:9000`. |
-| `storage-downloads=redirect is not supported yet: use proxy` | Only `proxy` exists for now. |
+| `storage-downloads=redirect needs storage-type s3: …` | The disk cannot sign URLs: keep `proxy`. |
+| `storage-signed-url-ttl must be between 1m and 168h, …` | S3 signs URLs for 7 days at most. |
 | `storage-staging must be local or remote, not "<value>"` | Unknown staging. |
 | `storage-staging=remote needs an object storage: with storage-type disk, use local` | A remote staging on the disk would be the asset path itself. |
 | `config file <file>: unknown setting "<key>"` | Unknown key in the file. |

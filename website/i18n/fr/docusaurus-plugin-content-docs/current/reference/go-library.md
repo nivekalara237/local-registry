@@ -146,9 +146,10 @@ Un `Layout` garde deux backends : le **store** contient les versions publiées, 
 | `NewAmazonS3Backend(ctx context.Context, cfg S3Config) (Backend, error)` | Un backend sur un bucket S3 : AWS S3, ou un stockage compatible via `cfg.Endpoint`. Il vérifie que le bucket est joignable et, avec `cfg.CheckWrite`, qu'un objet de test peut être écrit puis supprimé ; `ctx` borne ces vérifications. Les identifiants viennent de la chaîne par défaut du SDK AWS (variables `AWS_*`, profil, rôle IAM). |
 | `NewDebugBackend(b Backend, name string) Backend` | `b` avec chacune de ses opérations écrite au niveau debug de `slog`, sous `name` (`disk`, `s3`) : l'opération, ses clés, la taille, la durée et l'erreur. `Rename` est conservé quand `b` l'a. Passez le même backend enveloppé comme store et staging quand ils ne font qu'un. |
 | `(Layout).Store() Backend`, `(Layout).Staging() Backend` | Les deux backends d'un layout. |
+| `(Layout).WithSignedDownloads(ttl time.Duration) Layout` | Le layout avec ses téléchargements redirigés (`302`) vers des URLs du store signées pour `ttl`, entre `MinSignedURLTTL` (1 min) et `MaxSignedURLTTL` (7 jours), au lieu d'être transmis. Sans effet sur un store qui ne sait pas signer (le disque). `S3Config.PublicEndpoint` fixe l'endpoint écrit dans les URLs. |
 | `(Layout).WithReadCache(ttl time.Duration) Layout` | Le layout avec les lectures d'un stockage objet (liste des produits, index) mises en cache pendant `ttl` ; `0` : pas de cache. `NewLayoutWith` met en cache pendant `DefaultCacheTTL` (5 min). Sans effet sur le disque, lu à chaque requête. |
 
-Champs de `S3Config` : `Bucket` ; `Prefix`, ajouté devant chaque clé ; `Region` ; `Endpoint`, vide pour AWS ; `PathStyle`, `true` pour MinIO et certains stockages compatibles ; `CheckWrite`.
+Champs de `S3Config` : `Bucket` ; `Prefix`, ajouté devant chaque clé ; `Region` ; `Endpoint`, vide pour AWS ; `PathStyle`, `true` pour MinIO et certains stockages compatibles ; `CheckWrite` ; `PublicEndpoint`, l'endpoint écrit dans les URLs signées, vide pour `Endpoint`.
 
 Une version est publiée en renommant son répertoire de staging quand le store et le staging sont le même backend disque. Sinon ses fichiers sont copiés (côté serveur dans un même bucket), et `release.json` est écrit en dernier : une version sans lui n'est jamais visible.
 

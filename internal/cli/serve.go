@@ -171,12 +171,13 @@ func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error
 		ctx, cancel := context.WithTimeout(context.Background(), storageCheckTimeout)
 		defer cancel()
 		b, err := localregistry.NewAmazonS3Backend(ctx, localregistry.S3Config{
-			Bucket:     s.bucket,
-			Prefix:     s.prefix,
-			Region:     s.s3.region,
-			Endpoint:   s.s3.endpoint,
-			PathStyle:  s.s3.pathStyle,
-			CheckWrite: args.uploadToken != "",
+			Bucket:         s.bucket,
+			Prefix:         s.prefix,
+			Region:         s.s3.region,
+			Endpoint:       s.s3.endpoint,
+			PathStyle:      s.s3.pathStyle,
+			CheckWrite:     args.uploadToken != "",
+			PublicEndpoint: s.s3.publicEndpoint,
 		})
 		if err != nil {
 			return localregistry.Layout{}, fmt.Errorf("storage-type s3: %w", err)
@@ -197,8 +198,12 @@ func layoutFor(s storageArguments, absAsset string, store localregistry.Backend)
 	if s.stype != "disk" && s.staging == "local" {
 		staging = debugBackend(localregistry.NewDiskBackend(absAsset), "disk")
 	}
-	return localregistry.NewLayoutWith(absAsset, store, staging).
+	l := localregistry.NewLayoutWith(absAsset, store, staging).
 		WithReadCache(s.cacheTTL)
+	if s.downloads == "redirect" {
+		l = l.WithSignedDownloads(s.signedTTL)
+	}
+	return l
 }
 
 // debugBackend is b with its operations written at the debug level under --debug, else b.
@@ -212,7 +217,7 @@ func debugBackend(b localregistry.Backend, name string) localregistry.Backend {
 // logStorage says where versions and uploads go; with a remote staging, min-free-mb only
 // protects the local temp files of the uploads.
 func logStorage(s storageArguments, minFreeMB int64) {
-	slog.Info("storage", "type", s.stype, "staging", s.staging)
+	slog.Info("storage", "type", s.stype, "staging", s.staging, "downloads", s.downloads)
 	if s.staging == "remote" && minFreeMB > 0 {
 		slog.Info("min-free-mb only covers bin.local/.uploads-tmp: the staging is remote")
 	}

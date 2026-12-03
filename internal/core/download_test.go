@@ -26,7 +26,7 @@ func TestServeFileOutlivesWriteDeadline(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The fixed deadline the server sets on every response.
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
-		ServeFile(w, r, backend, "big.bin")
+		ServeFile(w, r, backend, "big.bin", 0)
 	}))
 	defer srv.Close()
 
