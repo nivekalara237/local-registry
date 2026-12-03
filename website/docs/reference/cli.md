@@ -53,6 +53,7 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 | `--audit-log` | `LOCAL_REGISTRY_AUDIT_LOG` | `<asset-path>/bin.local/audit.log` | Audit log file. Refused inside `bin.local/assets/` or `assets/`, which are downloadable. |
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Address clients reach the server at, such as `https://registry.corp.example` (a path prefix is allowed). Makes the download URLs the server writes absolute. Empty: relative URLs. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false`: generate a random upload token at startup when none is configured. |
+| `--debug` | `LOCAL_REGISTRY_DEBUG` | `false` | Write debug messages on standard error: storage operations, upload and download progress. Never in the audit log. See [Monitoring](../operations/monitoring.md#debug-output). |
 | `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Where the published versions are stored: `disk` (the asset path) or `s3` (a bucket). |
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` for `disk` | Where uploads wait for their publication: `local` (the asset path) or `remote` (the storage of `storage-type`). `remote` needs an object storage. |
 | `--storage-bucket` | `LOCAL_REGISTRY_STORAGE_BUCKET` | — | Bucket of `storage-type: s3`; required with it. |
@@ -148,6 +149,7 @@ audit-log               /srv/registry/bin.local/audit.log   default
 public-url              https://registry.corp.example        config file
 disable-generate-token  true                                default
 upload-token            set (token_id e2186dbdb1bb)         config file
+debug                   false                               default
 storage-type            disk                                default
 storage-staging         local                               default
 storage-bucket          -                                   default

@@ -70,6 +70,7 @@ func printConfig(w io.Writer, v *viper.Viper, fs *pflag.FlagSet, a arguments) {
 		{"public-url", a.publicURL},
 		{"disable-generate-token", fmt.Sprint(!a.generateToken)},
 		{tokenKey, token},
+		{"debug", fmt.Sprint(a.debug)},
 		{"storage-type", a.storage.stype},
 		{"storage-staging", a.storage.staging},
 		{"storage-bucket", a.storage.bucket},

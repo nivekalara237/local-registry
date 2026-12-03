@@ -239,6 +239,35 @@ func TestLayoutForObjectStorage(t *testing.T) {
 	}
 }
 
+func TestDebugWrapsBackends(t *testing.T) {
+	root := t.TempDir()
+	defer func(a arguments) { args = a }(args)
+	args.debug = false
+	l, err := newLayout(storageArguments{stype: "disk", staging: "local"}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storage.Name(l.Store()) != "storage" {
+		t.Fatal("backend wrapped without --debug")
+	}
+
+	args.debug = true
+	if l, err = newLayout(storageArguments{stype: "disk", staging: "local"}, root); err != nil {
+		t.Fatal(err)
+	}
+	if storage.Name(l.Store()) != "disk" || l.Store() != l.Staging() {
+		t.Fatal("disk: store and staging must be one wrapped backend")
+	}
+	if _, ok := l.Store().(storage.Renamer); !ok {
+		t.Fatal("disk: Rename lost")
+	}
+	bucket := localregistry.NewDebugBackend(localregistry.NewDiskBackend(t.TempDir()), "s3")
+	l = layoutFor(storageArguments{stype: "s3", staging: "local"}, root, bucket)
+	if storage.Name(l.Store()) != "s3" || storage.Name(l.Staging()) != "disk" {
+		t.Fatalf("names = %q, %q", storage.Name(l.Store()), storage.Name(l.Staging()))
+	}
+}
+
 func TestIsLoopback(t *testing.T) {
 	for addr, want := range map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true, "0.0.0.0": false, "192.168.1.10": false, "": false} {
 		if got := isLoopback(addr); got != want {

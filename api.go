@@ -87,6 +87,12 @@ func NewAmazonS3Backend(ctx context.Context, cfg S3Config) (Backend, error) {
 	return store, nil
 }
 
+// NewDebugBackend returns b with each of its operations written at the debug level of slog, under
+// name (disk, s3): the operation, its keys, the size, how long it took and its error.
+func NewDebugBackend(b Backend, name string) Backend {
+	return storage.Debug(b, name)
+}
+
 // NewLayoutWith is NewLayout with explicit backends: store holds the published versions,
 // staging the uploads waiting for their publication. Local temp files stay under assetPath.
 func NewLayoutWith(assetPath string, store, staging Backend) Layout {

@@ -311,6 +311,26 @@ func TestConfigCommand(t *testing.T) {
 	}
 }
 
+func TestDebugSetting(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	if r := runCLI(t, "serve", "--asset-path", dir); r.code != 0 || r.served.debug {
+		t.Fatalf("debug by default: %+v", r)
+	}
+	if r := runCLI(t, "serve", "--asset-path", dir, "--debug"); r.code != 0 || !r.served.debug {
+		t.Fatalf("--debug: %+v", r)
+	}
+	t.Setenv("LOCAL_REGISTRY_DEBUG", "true")
+	r := runCLI(t, "config", "--asset-path", dir)
+	if r.code != 0 || !strings.Contains(r.stdout, "debug") || !strings.Contains(r.stdout, "env LOCAL_REGISTRY_DEBUG") {
+		t.Fatalf("config: %+v", r)
+	}
+	t.Setenv("LOCAL_REGISTRY_DEBUG", "maybe")
+	if r := runCLI(t, "serve", "--asset-path", dir); r.code != 2 || !strings.Contains(r.stderr, "debug") {
+		t.Fatalf("bad debug: %+v", r)
+	}
+}
+
 func TestHelpAndVersion(t *testing.T) {
 	cleanEnv(t)
 	for _, argv := range [][]string{{}, {"--help"}, {"help"}} {

@@ -40,6 +40,9 @@ func PurgeStaleUploads(reg *core.Registry, ttl time.Duration, now time.Time) {
 	ctx := context.Background()
 	l := reg.Layout
 	staging := l.Staging()
+	started := time.Now()
+	slog.DebugContext(ctx, "purge started", "ttl", ttl)
+	defer func() { slog.DebugContext(ctx, "purge done", "duration", time.Since(started)) }()
 	// Removed versions change the staging, and orphans the products listed: forget both.
 	defer l.Cache().Invalidate()
 	defer l.StagingUsage().Reset()

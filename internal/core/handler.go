@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nivekalara237/local-registry/internal/audit"
+	"github.com/nivekalara237/local-registry/internal/progress"
 	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
@@ -178,24 +179,27 @@ func ServeFile(w http.ResponseWriter, req *http.Request, backend storage.Abstrac
 		mime.FormatMediaType("attachment",
 			map[string]string{"filename": path.Base(key)}))
 	w.Header().Set("ETag", etag)
-	content := &progressReader{ReadSeeker: object, rc: http.NewResponseController(w)}
+	tr := progress.Start(ctx, "download", storage.Name(backend), "client",
+		strings.TrimPrefix(key, "bin.local/assets/binaries/"), info.Size)
+	content := &deadlineReader{ReadSeeker: progress.Reader(tr, object).(io.ReadSeeker), rc: http.NewResponseController(w)}
 	http.ServeContent(w, req, path.Base(key), info.ModTime, content)
+	tr.Done(ctx.Err())
 }
 
 // downloadIdleTimeout replaces, while a file is sent, the fixed write deadline of the server:
 // a download may last as long as it needs, as long as it never stalls longer than this.
 var downloadIdleTimeout = 20 * time.Second
 
-// progressReader pushes the write deadline of the response further at each read, so the
+// deadlineReader pushes the write deadline of the response further at each read, so the
 // deadline bounds the time between two chunks instead of the whole download.
-type progressReader struct {
+type deadlineReader struct {
 	io.ReadSeeker
 	rc       *http.ResponseController
 	extended time.Time
 }
 
 // Read extends the write deadline, at most 20 times per downloadIdleTimeout, then reads the next chunk.
-func (p *progressReader) Read(b []byte) (int, error) {
+func (p *deadlineReader) Read(b []byte) (int, error) {
 	if now := time.Now(); now.Sub(p.extended) >= downloadIdleTimeout/20 {
 		_ = p.rc.SetWriteDeadline(now.Add(downloadIdleTimeout))
 		p.extended = now

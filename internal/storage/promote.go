@@ -3,9 +3,13 @@ package storage
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path"
 	"slices"
 	"sync"
+	"time"
+
+	"github.com/nivekalara237/local-registry/internal/progress"
 )
 
 // promoteConcurrency is how many files Promote copies at once.
@@ -19,10 +23,23 @@ const promoteConcurrency = 8
 // interrupted Promote under toPrefix are removed first: they are not part of this version.
 // The files but commit are copied promoteConcurrency at a time; commit is written only once
 // they all are. known, when it has a file's Info (size, SHA-256), saves its Stat; nil is fine.
-func Promote(ctx context.Context, from AbstractBackend, fromPrefix string, to AbstractBackend, toPrefix string, files []string, known map[string]Info, commit string) error {
+func Promote(ctx context.Context, from AbstractBackend, fromPrefix string, to AbstractBackend, toPrefix string, files []string, known map[string]Info, commit string) (err error) {
 	if r, ok := from.(Renamer); ok && from == to {
 		return r.Rename(ctx, fromPrefix, toPrefix)
 	}
+	mode := "stream"
+	if from == to {
+		mode = "copy"
+	}
+	start := time.Now()
+	slog.DebugContext(ctx, "promote started", "mode", mode, "from", Name(from), "to", Name(to), "files", len(files), "dst", toPrefix)
+	defer func() {
+		attrs := []any{"mode", mode, "files", len(files), "dst", toPrefix, "duration", time.Since(start)}
+		if err != nil {
+			attrs = append(attrs, "error", err)
+		}
+		slog.DebugContext(ctx, "promote done", attrs...)
+	}()
 	hasCommit := slices.Contains(files, commit)
 	if hasCommit {
 		if ok, err := Exists(ctx, to, path.Join(toPrefix, commit)); err != nil {
@@ -124,8 +141,13 @@ func transfer(ctx context.Context, from AbstractBackend, src string, to Abstract
 		}
 	}
 	opts := PutOptions{Sha256: info.Sha256}
+	tr := progress.Start(ctx, "promote", Name(from), Name(to), dst, info.Size)
+	r := progress.Reader(tr, o)
 	if mode == modeIfAbsent {
-		return to.PutIfAbsent(ctx, dst, o, info.Size, opts)
+		err = to.PutIfAbsent(ctx, dst, r, info.Size, opts)
+	} else {
+		err = to.Put(ctx, dst, r, info.Size, opts)
 	}
-	return to.Put(ctx, dst, o, info.Size, opts)
+	tr.Done(err)
+	return err
 }

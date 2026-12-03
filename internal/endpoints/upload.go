@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -23,6 +24,7 @@ import (
 	"github.com/nivekalara237/local-registry/internal/audit"
 	"github.com/nivekalara237/local-registry/internal/core"
 	regfs "github.com/nivekalara237/local-registry/internal/fs"
+	"github.com/nivekalara237/local-registry/internal/progress"
 	"github.com/nivekalara237/local-registry/internal/storage"
 )
 
@@ -302,7 +304,10 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 	defer tmp.Close()
 
 	h := sha256.New()
-	size, err := io.Copy(io.MultiWriter(tmp, h), http.MaxBytesReader(w, r.Body, b.Limit))
+	file := path.Join(product, version, name)
+	tr := progress.Start(ctx, "upload", "client", "disk", file, r.ContentLength)
+	size, err := io.Copy(io.MultiWriter(tmp, h, tr), http.MaxBytesReader(w, r.Body, b.Limit))
+	tr.Done(err)
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return nil, b.TooLarge
@@ -337,13 +342,13 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 	part := ""
 	if !stagingStore.Caps().AtomicRename {
 		part = path.Join(l.UploadPartsKey(), rand.Text())
-		if err := putLocalFile(ctx, stagingStore, part, tmp.Name(), size, opts); err != nil {
+		if err := putLocalFile(ctx, stagingStore, part, file, tmp.Name(), size, opts); err != nil {
 			return nil, err
 		}
 		defer func() { _ = stagingStore.Delete(context.WithoutCancel(ctx), part) }()
 	}
 
-	s.reg.UploadMu.Lock()
+	lockUpload(ctx, s.reg, "upload", file)
 	defer s.reg.UploadMu.Unlock()
 	if published, err := isPublished(ctx, store, final); err != nil || published {
 		if err != nil {
@@ -384,6 +389,7 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 		return nil, err
 	}
 	l.StagingUsage().Set(staging, name, size)
+	slog.DebugContext(ctx, "upload staged", "file", file, "size", size, "replaced", replaced)
 
 	return &putResult{Name: name, Size: size, Sha256: sum, replaced: replaced}, nil
 }
@@ -435,7 +441,7 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 	}
 	extendDeadlines(w) // hashing every staged file can take a while
 
-	s.reg.UploadMu.Lock()
+	lockUpload(contx, s.reg, "publish", path.Join(product, version))
 	defer s.reg.UploadMu.Unlock()
 	// Publishing changes the staging and, once promoted, the product: forget what is known of
 	// both, after the last write (deferred calls run last in, first out).
@@ -507,6 +513,7 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 		records = append(records, fileRecord{Name: f, Size: info.Size, Sha256: sums[f]})
 	}
 
+	slog.DebugContext(contx, "publish checked", "product", product, "version", version, "files", len(files))
 	known := make(map[string]storage.Info, len(records))
 	for _, r := range records {
 		known[r.Name] = storage.Info{Size: r.Size, Sha256: r.Sha256}
@@ -527,6 +534,7 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 	if err := writeIndex(contx, layout, product); err != nil {
 		return nil, fmt.Errorf("version published but %s not updated: %w", indexFile, err)
 	}
+	slog.DebugContext(contx, "publish done", "product", product, "version", version, "files", len(files), "latest", latest)
 	return &publishResult{Product: product, Version: version, Files: files, Latest: latest, records: records}, nil
 }
 
@@ -763,14 +771,24 @@ func (s *uploader) writeRelease(ctx context.Context, b storage.AbstractBackend, 
 }
 
 // putLocalFile writes the local file at localPath, size bytes, to key of b; unlike PutFile, it
-// keeps localPath.
-func putLocalFile(ctx context.Context, b storage.AbstractBackend, key, localPath string, size int64, opts storage.PutOptions) error {
+// keeps localPath. file names the upload in the progress written at the debug level.
+func putLocalFile(ctx context.Context, b storage.AbstractBackend, key, file, localPath string, size int64, opts storage.PutOptions) error {
 	f, err := os.Open(localPath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	return b.Put(ctx, key, f, size, opts)
+	tr := progress.Start(ctx, "upload", "disk", storage.Name(b), file, size)
+	err = b.Put(ctx, key, progress.Reader(tr, f), size, opts)
+	tr.Done(err)
+	return err
+}
+
+// lockUpload takes reg.UploadMu for op on what, and writes at the debug level how long it waited.
+func lockUpload(ctx context.Context, reg *core.Registry, op, what string) {
+	start := time.Now()
+	reg.UploadMu.Lock()
+	slog.DebugContext(ctx, "upload lock acquired", "op", op, "target", what, "waited", time.Since(start))
 }
 
 // putBytes replaces key of b with data, atomically.

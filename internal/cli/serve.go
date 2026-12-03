@@ -87,6 +87,9 @@ func generateToken(a *arguments, stdout, stderr io.Writer) error {
 // serveRegistry runs the server until SIGINT or SIGTERM.
 func serveRegistry(a arguments, stderr io.Writer) error {
 	args = a
+	if args.debug {
+		slog.SetLogLoggerLevel(slog.LevelDebug)
+	}
 	if args.uploadToken == "" {
 		fmt.Fprintf(stderr, "%s is not set: upload is disabled\n", envName(tokenKey))
 	}
@@ -163,7 +166,7 @@ func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error
 	var store localregistry.Backend
 	switch s.stype {
 	case "disk":
-		store = localregistry.NewDiskBackend(absAsset)
+		store = debugBackend(localregistry.NewDiskBackend(absAsset), "disk")
 	case "s3":
 		ctx, cancel := context.WithTimeout(context.Background(), storageCheckTimeout)
 		defer cancel()
@@ -178,7 +181,7 @@ func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error
 		if err != nil {
 			return localregistry.Layout{}, fmt.Errorf("storage-type s3: %w", err)
 		}
-		store = b
+		store = debugBackend(b, "s3")
 	default:
 		return localregistry.Layout{}, usagef("storage-type %q is not supported yet: use disk or s3", s.stype)
 	}
@@ -192,10 +195,18 @@ func newLayout(s storageArguments, absAsset string) (localregistry.Layout, error
 func layoutFor(s storageArguments, absAsset string, store localregistry.Backend) localregistry.Layout {
 	staging := store
 	if s.stype != "disk" && s.staging == "local" {
-		staging = localregistry.NewDiskBackend(absAsset)
+		staging = debugBackend(localregistry.NewDiskBackend(absAsset), "disk")
 	}
 	return localregistry.NewLayoutWith(absAsset, store, staging).
 		WithReadCache(s.cacheTTL)
+}
+
+// debugBackend is b with its operations written at the debug level under --debug, else b.
+func debugBackend(b localregistry.Backend, name string) localregistry.Backend {
+	if !args.debug {
+		return b
+	}
+	return localregistry.NewDebugBackend(b, name)
 }
 
 // logStorage says where versions and uploads go; with a remote staging, min-free-mb only

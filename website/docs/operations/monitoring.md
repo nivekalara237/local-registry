@@ -75,6 +75,34 @@ Other lines you may see:
 | `ERROR audit log write failed` | The audit log could not be written. The request succeeded anyway. |
 | `ERROR staging purge failed` | A staged version could not be removed. |
 
+## Debug output
+
+`--debug` (or `LOCAL_REGISTRY_DEBUG=true`, or `debug: true` in the configuration file) adds `DEBUG` lines to standard error, between the request logs. They never reach the audit log, and the upload token, the `Authorization` header and the AWS credentials are never written. Without `--debug`, the output does not change.
+
+Mostly useful with a bucket, the debug output shows:
+
+- **Each storage operation**: its backend (`disk`, `s3`), keys, size, duration, and its error. A missing key reads `missing=true`, not an error. A copy inside a bucket writes a line when it starts and another when it ends.
+- **The S3 details**: one `PutObject` or a multipart upload and its parts (`part=3/5`, size, duration), the aborted multipart uploads, and the messages of the AWS SDK.
+- **The upload and publish steps**: the wait for the upload lock, the staged file, the checks, the promotion and its duration, the purge.
+- **The progress of each transfer**: the request body (`client` to `disk`), its sending to the bucket (`disk` to `s3`), the publication from a local staging, and the downloads (`s3` or `disk` to `client`). A file of 8 MiB or more gets a line every 5 seconds; every file gets a last line with its size, duration and rate, or where it stopped.
+
+```
+DEBUG [client:===================>          :disk]  66%  200.0MiB/300.0MiB  40.0MiB/s  5s  ETA 2s op=upload file=big/1.0.0/big.bin
+DEBUG [client:==============================:disk] 100%  300.0MiB in 7s (40.0MiB/s) op=upload file=big/1.0.0/big.bin
+DEBUG s3 put key=bin.local/.uploads-parts/WDDV43O37O675HD65P2O2HWEVW size=314572800 method=multipart parts=5 concurrency=4
+DEBUG s3 part op=upload key=bin.local/.uploads-parts/WDDV43O37O675HD65P2O2HWEVW part=1/5 size=67108864 duration=592ms
+DEBUG [disk:==============================:s3] 100%  300.0MiB in 820ms (365.7MiB/s) op=upload file=big/1.0.0/big.bin
+DEBUG upload lock acquired op=upload target=big/1.0.0/big.bin waited=208ns
+DEBUG storage backend=s3 op=Copy src=bin.local/.uploads-parts/WDDV43O37O675HD65P2O2HWEVW dst=bin.local/.uploads/big/1.0.0/big.bin duration=219ms
+DEBUG [s3:==============>               :client]  50%  152.5MiB/300.0MiB  30.4MiB/s  5s  ETA 5s op=download file=big/1.0.0/big.bin
+DEBUG [s3:==============================:client] 100% (from 50%)  150.0MiB in 5s (30.5MiB/s) op=download file=big/1.0.0/big.bin
+```
+
+A download resumed with `Range` starts at its offset: `(from 50%)`. A progress line reads the bytes taken from the source: on a plain-HTTP endpoint, the SDK reads a part once to sign it, then once to send it, so the bar can run ahead of the network by one part.
+
+> [!WARNING]
+> The debug output writes several lines per request. Turn it on to diagnose, not for good in production.
+
 ## Exit codes
 
 | Code | When |

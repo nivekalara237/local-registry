@@ -46,6 +46,7 @@ type arguments struct {
 
 	generateToken bool   // --disable-generate-token=false
 	tokenSource   string // where a configured token comes from, for the warning
+	debug         bool   // debug messages on stderr: storage operations, transfer progress
 
 	storage storageArguments
 }
@@ -118,6 +119,7 @@ func addFlags(fs *pflag.FlagSet) {
 	fs.String("audit-log", "", "audit log file (default <asset-path>/bin.local/audit.log)")
 	fs.String("public-url", "", "address clients reach the server at, e.g. https://registry.example.com: published artifacts.json paths become absolute URLs under it (default: relative paths)")
 	fs.Bool("disable-generate-token", true, "with =false, generate a random upload token at startup and print it on stdout only, unless a token is configured")
+	fs.Bool("debug", false, "write debug messages on stderr: storage operations, upload and download progress (never in the audit log)")
 
 	fs.String("storage-type", "disk", "where published versions are stored: disk (the asset path) or s3 (a bucket)")
 	fs.String("storage-staging", "", "where uploads wait for their publication: local (the asset path) or remote (the storage of storage-type); default local for disk, remote for s3")
@@ -238,6 +240,7 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 		errs = append(errs, fmt.Errorf("disable-generate-token: %q is not true or false", v.Get("disable-generate-token")))
 	}
 	a.generateToken = !disableGen
+	a.debug = boolean("debug")
 	ttl, err := cast.ToDurationE(v.Get("staging-ttl"))
 	if err != nil {
 		errs = append(errs, fmt.Errorf("staging-ttl: %q is not a duration such as 90m or 24h", v.Get("staging-ttl")))

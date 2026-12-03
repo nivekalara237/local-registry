@@ -82,6 +82,7 @@ audit-log               /var/log/local-registry/audit.log   config file
 public-url              https://registry.corp.example:8443   config file
 disable-generate-token  true                                default
 upload-token            set (token_id e2186dbdb1bb)         config file
+debug                   false                               default
 storage-type            disk                                default
 storage-staging         local                               default
 storage-bucket          -                                   default

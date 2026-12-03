@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+	"github.com/aws/smithy-go/logging"
 )
 
 // S3Config is where an S3Backend stores its keys. Credentials are not part of it: they come
@@ -162,6 +164,16 @@ func NewAmazonS3(ctx context.Context, cfg S3Config) (*S3Backend, error) {
 	return backend, nil
 }
 
+// sdkLogger sends the messages of the SDK to slog: its warnings as warnings, the rest (such as
+// "Response has no supported checksum", at each download) at the debug level only.
+var sdkLogger = logging.LoggerFunc(func(classification logging.Classification, format string, v ...any) {
+	level := slog.LevelDebug
+	if classification == logging.Warn {
+		level = slog.LevelWarn
+	}
+	slog.Log(context.Background(), level, "s3 sdk: "+fmt.Sprintf(format, v...))
+})
+
 // newS3Client builds the S3 client of cfg: the SDK's HTTP client, with responseHeaderTimeout,
 // and credentials from the default chain.
 func newS3Client(ctx context.Context, cfg S3Config) (*s3.Client, error) {
@@ -177,7 +189,7 @@ func newS3Client(ctx context.Context, cfg S3Config) (*s3.Client, error) {
 	})
 
 	var opts []func(*config.LoadOptions) error
-	opts = append(opts, config.WithRegion(cfg.Region), config.WithHTTPClient(httpClient))
+	opts = append(opts, config.WithRegion(cfg.Region), config.WithHTTPClient(httpClient), config.WithLogger(sdkLogger))
 
 	sdkConfig, err := config.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
@@ -353,11 +365,15 @@ func (b *S3Backend) listError(err error) error {
 // composite: Stat then gives no Sha256).
 func (b *S3Backend) Put(ctx context.Context, key string, r io.Reader, size int64, opts PutOptions) error {
 	if size >= 0 && size <= partSize {
+		slog.DebugContext(ctx, "s3 put", "key", key, "size", size, "method", "PutObject")
 		return b.putObject(ctx, r, key, size, opts.Sha256, false)
 	}
 	if ra, ok := r.(io.ReaderAt); ok && size > 0 {
+		slog.DebugContext(ctx, "s3 put", "key", key, "size", size, "method", "multipart",
+			"parts", (size+partSize-1)/partSize, "concurrency", partConcurrency)
 		return b.putPartsAt(ctx, key, ra, size)
 	}
+	slog.DebugContext(ctx, "s3 put", "key", key, "size", size, "method", "multipart (stream)")
 	return b.putParts(ctx, key, r)
 }
 
@@ -375,6 +391,8 @@ func (b *S3Backend) putPartsAt(ctx context.Context, key string, r io.ReaderAt, s
 	parts, err := runParts(ctx, count, func(ctx context.Context, i int) (*string, error) {
 		start := int64(i) * partSize
 		n := min(partSize, size-start)
+		began := time.Now()
+		defer func() { debugPart(ctx, "upload", key, i+1, count, n, began) }()
 		out, err := b.client.UploadPart(ctx, &s3.UploadPartInput{
 			Bucket:        aws.String(b.cfg.Bucket),
 			Key:           b.cfg.fullKey(key),
@@ -474,6 +492,7 @@ func (b *S3Backend) putParts(ctx context.Context, key string, r io.Reader) error
 	var parts []types.CompletedPart
 	for {
 		num := aws.Int32(int32(len(parts) + 1))
+		began := time.Now()
 		out, err := b.client.UploadPart(ctx, &s3.UploadPartInput{
 			Bucket:        aws.String(b.cfg.Bucket),
 			Key:           b.cfg.fullKey(key),
@@ -486,6 +505,7 @@ func (b *S3Backend) putParts(ctx context.Context, key string, r io.Reader) error
 			b.abort(ctx, key, up.UploadId)
 			return b.putError(err, key, false)
 		}
+		debugPart(ctx, "upload", key, int(*num), 0, int64(n), began)
 		parts = append(parts, types.CompletedPart{ETag: out.ETag, PartNumber: num})
 		if errors.Is(readErr, io.ErrUnexpectedEOF) {
 			break // that was the short last part
@@ -547,8 +567,12 @@ func (b *S3Backend) copyParts(ctx context.Context, src, dst string, size int64) 
 		return fmt.Errorf("s3: copy %s to %s: %w", src, dst, err)
 	}
 	count := int((size + copyPartSize - 1) / copyPartSize)
+	slog.DebugContext(ctx, "s3 copy", "src", src, "dst", dst, "size", size, "method", "multipart",
+		"parts", count, "concurrency", partConcurrency)
 	parts, err := runParts(ctx, count, func(ctx context.Context, i int) (*string, error) {
 		start := int64(i) * copyPartSize
+		began := time.Now()
+		defer func() { debugPart(ctx, "copy", dst, i+1, count, min(copyPartSize, size-start), began) }()
 		out, err := b.client.UploadPartCopy(ctx, &s3.UploadPartCopyInput{
 			Bucket:          aws.String(b.cfg.Bucket),
 			Key:             b.cfg.fullKey(dst),
@@ -603,7 +627,19 @@ func (b *S3Backend) abort(ctx context.Context, key string, uploadID *string) {
 	})
 	if err != nil {
 		slog.Warn("s3: aborting a multipart upload failed", "key", key, "error", err)
+		return
 	}
+	slog.DebugContext(ctx, "s3 multipart aborted", "key", key)
+}
+
+// debugPart writes, at the debug level, that part number of count (0: unknown) of key, size
+// bytes, ended; began is when it was sent.
+func debugPart(ctx context.Context, op, key string, number, count int, size int64, began time.Time) {
+	part := strconv.Itoa(number)
+	if count > 0 {
+		part += "/" + strconv.Itoa(count)
+	}
+	slog.DebugContext(ctx, "s3 part", "op", op, "key", key, "part", part, "size", size, "duration", time.Since(began))
 }
 
 // Delete runs DeleteObject; a missing key is not an error.
