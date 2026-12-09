@@ -34,7 +34,7 @@ func TestPurgeStaleUploads(t *testing.T) {
 	testutil.WriteFile(t, published, "x")
 	testutil.Age(t, published, 48*time.Hour)
 
-	regfs.PurgeStaleUploads(s, 24*time.Hour, time.Now())
+	regfs.PurgeStaleUploads(s, 24*time.Hour, 24*time.Hour, time.Now())
 
 	for path, wantExists := range map[string]bool{
 		stale:                                   false,
@@ -81,7 +81,7 @@ func TestPurgeOrphanVersions(t *testing.T) {
 		testutil.Age(t, p, 48*time.Hour)
 	}
 
-	regfs.PurgeStaleUploads(s, 24*time.Hour, time.Now())
+	regfs.PurgeStaleUploads(s, 24*time.Hour, 24*time.Hour, time.Now())
 
 	for path, wantExists := range map[string]bool{
 		filepath.Dir(orphan):              false,
@@ -114,7 +114,7 @@ func TestPurgeUploadParts(t *testing.T) {
 	testutil.WriteFile(t, recent, "x")
 	testutil.Age(t, old, 48*time.Hour)
 
-	regfs.PurgeStaleUploads(s, 24*time.Hour, time.Now())
+	regfs.PurgeStaleUploads(s, 24*time.Hour, 24*time.Hour, time.Now())
 
 	if _, err := os.Stat(old); err == nil {
 		t.Error("stale upload part not purged")
@@ -125,5 +125,34 @@ func TestPurgeUploadParts(t *testing.T) {
 	events := testutil.ReadAudit(t, auditPath)
 	if len(events) != 1 || events[0]["event"] != "tmp_purged" || events[0]["files"] != float64(1) {
 		t.Fatalf("audit events = %v", events)
+	}
+}
+
+func TestPurgeUploadSessions(t *testing.T) {
+	root := t.TempDir()
+	s := core.NewRegistry(root)
+	a, auditPath := testutil.TempAudit(t)
+	s.Audit = a
+	sessions := s.Layout.UploadSessionsDir()
+	old, active := filepath.Join(sessions, "OLD"), filepath.Join(sessions, "ACTIVE")
+	testutil.WriteFile(t, filepath.Join(old, "data"), "x")
+	testutil.WriteFile(t, filepath.Join(active, "data"), "x")
+	testutil.Age(t, old, 48*time.Hour)
+
+	// No session ttl: nothing is removed.
+	regfs.PurgeStaleUploads(s, 24*time.Hour, 0, time.Now())
+	if _, err := os.Stat(old); err != nil {
+		t.Fatal("session purged without a session ttl")
+	}
+	regfs.PurgeStaleUploads(s, 24*time.Hour, 24*time.Hour, time.Now())
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Error("expired session not purged")
+	}
+	if _, err := os.Stat(active); err != nil {
+		t.Error("active session purged")
+	}
+	events := testutil.ReadAudit(t, auditPath)
+	if len(events) != 1 || events[0]["event"] != "upload_session_purged" || events[0]["sessions"] != float64(1) {
+		t.Fatalf("audit = %v", events)
 	}
 }

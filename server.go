@@ -246,7 +246,7 @@ func (s *LocalRegistryServer) ServeContext(ctx context.Context) error {
 	if s.uploadCfg != nil && s.uploadCfg.StagingTTL > 0 {
 		purgeCtx, stopPurge := context.WithCancel(ctx)
 		defer stopPurge()
-		go regfs.RunPurger(purgeCtx, s.reg, s.uploadCfg.StagingTTL)
+		go regfs.RunPurger(purgeCtx, s.reg, s.uploadCfg.StagingTTL, s.uploadCfg.SessionTTL)
 	}
 
 	errc := make(chan error, 1)

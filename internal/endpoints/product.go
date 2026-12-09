@@ -29,8 +29,6 @@ const (
 	releaseFile = "release.json"
 	// indexFile describes a product and its versions; publishing rewrites it.
 	indexFile = "index.json"
-	// reservedProduct is the product name GET /products would make ambiguous.
-	reservedProduct = "products"
 
 	maxProductFileSize = 64 << 10
 	maxChangelogSize   = 1 << 20
@@ -50,6 +48,12 @@ type ProductFile struct {
 	Install     string            `yaml:"install" json:"install"`
 	// Deprecated is false, true or a message such as "replaced by sonarbridge2".
 	Deprecated any `yaml:"deprecated" json:"deprecated"`
+}
+
+// reservedProduct reports a product name a route of the server would make ambiguous:
+// GET /products and GET /capabilities.
+func reservedProduct(name string) bool {
+	return name == "products" || name == "capabilities"
 }
 
 // reservedFile reports a name the server writes: no upload, nor artifacts.json entry, may use it.

@@ -99,7 +99,7 @@ func TestRoutesOnEveryBackend(t *testing.T) {
 
 			// Stale uploads are purged from the staging backend.
 			testutil.PutAll(t, h, "v0.2.0", map[string]string{"registry.yaml": files["registry.yaml"]})
-			regfs.PurgeStaleUploads(reg, time.Hour, time.Now().Add(2*time.Hour))
+			regfs.PurgeStaleUploads(reg, time.Hour, time.Hour, time.Now().Add(2*time.Hour))
 			staging2, _ := l.StagingKey("gitlab", "v0.2.0")
 			if ok, _ := storage.DirExists(ctx, l.Staging(), staging2); ok {
 				t.Fatal("stale staged version not purged")
@@ -145,7 +145,7 @@ func TestOrphanVersion(t *testing.T) {
 		if err := remote.Put(ctx, fresh, strings.NewReader("y"), 1, storage.PutOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		regfs.PurgeStaleUploads(reg, time.Hour, time.Now())
+		regfs.PurgeStaleUploads(reg, time.Hour, time.Hour, time.Now())
 		if ok, _ := storage.Exists(ctx, remote, orphan); ok {
 			t.Fatal("stale orphan not purged")
 		}
@@ -175,7 +175,7 @@ func TestOrphanVersion(t *testing.T) {
 		}
 		old := time.Now().Add(-3 * time.Hour)
 		_ = os.Chtimes(filepath.Join(root, filepath.FromSlash(orphan)), old, old)
-		regfs.PurgeStaleUploads(reg, time.Hour, time.Now())
+		regfs.PurgeStaleUploads(reg, time.Hour, time.Hour, time.Now())
 		if ok, _ := storage.Exists(ctx, reg.Layout.Store(), orphan); !ok {
 			t.Fatal("the purge removed a version directory from the disk")
 		}
@@ -491,7 +491,7 @@ func TestQuotasOfObjectStoreAreTracked(t *testing.T) {
 	}
 
 	// A purge (as a publication) changes the staging: the next upload lists it again.
-	regfs.PurgeStaleUploads(reg, time.Hour, time.Now().Add(2*time.Hour))
+	regfs.PurgeStaleUploads(reg, time.Hour, time.Hour, time.Now().Add(2*time.Hour))
 	if c := put("v0.1.0", "c.bin", "c"); c >= 300 {
 		t.Fatalf("PUT after the purge emptied the version: %d", c)
 	}

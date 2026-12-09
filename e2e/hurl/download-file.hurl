@@ -21,6 +21,26 @@ HTTP 206
 header "Content-Range" == "bytes 7-25/26"
 body == "linux amd64 v0.1.0\n"
 
+# HEAD gives the size and that ranges are accepted, without the body.
+HEAD {{url}}/gitlab/artifacts/v0.1.0/files/gitlab_0.1.0_linux_amd64.tar.gz
+HTTP 200
+[Asserts]
+header "Content-Length" == "26"
+header "Accept-Ranges" == "bytes"
+
+# A range outside the file.
+GET {{url}}/gitlab/artifacts/v0.1.0/files/gitlab_0.1.0_linux_amd64.tar.gz
+Range: bytes=100-200
+HTTP 416
+
+# Never compressed, even when the client accepts gzip: ranges stay byte offsets of the file.
+GET {{url}}/gitlab/artifacts/v0.1.0/files/gitlab_0.1.0_linux_amd64.tar.gz
+Accept-Encoding: gzip
+HTTP 200
+[Asserts]
+header "Content-Encoding" not exists
+header "Content-Length" == "26"
+
 # Conditional download.
 GET {{url}}/gitlab/artifacts/v0.1.0/files/gitlab_0.1.0_linux_amd64.tar.gz
 If-Modified-Since: {{last_modified}}

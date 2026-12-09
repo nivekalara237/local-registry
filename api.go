@@ -66,6 +66,10 @@ const (
 	DefaultMaxStagingSize  = regfs.DefaultMaxStagingSize
 	DefaultMinFreeSpace    = regfs.DefaultMinFreeSpace
 	DefaultStagingTTL      = regfs.DefaultStagingTTL
+	// Defaults of the upload sessions, which send a large file in parts.
+	DefaultPartSize           = endpoints.DefaultPartSize
+	DefaultMaxChunkedFileSize = endpoints.DefaultMaxChunkedFileSize
+	DefaultMaxOpenSessions    = endpoints.DefaultMaxOpenSessions
 	// DefaultCacheTTL is how long reads of an object store are cached (see Layout.WithReadCache).
 	DefaultCacheTTL = core.DefaultCacheTTL
 	// MinSignedURLTTL and MaxSignedURLTTL bound the ttl of Layout.WithSignedDownloads.

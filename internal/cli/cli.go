@@ -42,7 +42,13 @@ type arguments struct {
 	minFreeMB       int64
 	stagingTTL      time.Duration
 	auditLog        string
-	publicURL       string
+
+	// upload sessions: a large file sent in parts
+	uploadPartMB       int64
+	maxChunkedUploadMB int64
+	maxUploadSessions  int
+	uploadSessionTTL   time.Duration // 0: staging-ttl
+	publicURL          string
 
 	generateToken bool   // --disable-generate-token=false
 	tokenSource   string // where a configured token comes from, for the warning
@@ -118,6 +124,10 @@ func addFlags(fs *pflag.FlagSet) {
 	fs.Int64("max-staging-mb", localregistry.DefaultMaxStagingSize>>20, "bytes staged for all versions, in MiB (0: no limit)")
 	fs.Int64("min-free-mb", localregistry.DefaultMinFreeSpace>>20, "disk space an upload must leave free, in MiB (0: no check)")
 	fs.Duration("staging-ttl", localregistry.DefaultStagingTTL, "purge staged versions untouched for this long, at least 1h (0: never)")
+	fs.Int64("upload-part-mb", localregistry.DefaultPartSize>>20, "part size of an upload session (a large file sent in parts), in MiB")
+	fs.Int64("max-chunked-upload-mb", localregistry.DefaultMaxChunkedFileSize>>20, "largest file accepted by an upload session, in MiB (max-upload-mb stays the limit of a simple upload)")
+	fs.Int("max-upload-sessions", localregistry.DefaultMaxOpenSessions, "upload sessions open at once (429 beyond)")
+	fs.Duration("upload-session-ttl", 0, "purge upload sessions inactive for this long, at least 1h (0: as staging-ttl)")
 	fs.String("audit-log", "", "audit log file (default <asset-path>/bin.local/audit.log)")
 	fs.String("public-url", "", "address clients reach the server at, e.g. https://registry.example.com: published artifacts.json paths become absolute URLs under it (default: relative paths)")
 	fs.Bool("disable-generate-token", true, "with =false, generate a random upload token at startup and print it on stdout only, unless a token is configured")
@@ -250,6 +260,14 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 		errs = append(errs, fmt.Errorf("staging-ttl: %q is not a duration such as 90m or 24h", v.Get("staging-ttl")))
 	}
 	a.stagingTTL = ttl
+	a.uploadPartMB = i64("upload-part-mb")
+	a.maxChunkedUploadMB = i64("max-chunked-upload-mb")
+	a.maxUploadSessions = int(i64("max-upload-sessions"))
+	sessionTTL, err := cast.ToDurationE(v.Get("upload-session-ttl"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("upload-session-ttl: %q is not a duration such as 24h", v.Get("upload-session-ttl")))
+	}
+	a.uploadSessionTTL = sessionTTL
 	a.storage.stype = str("storage-type")
 	a.storage.staging = str("storage-staging")
 	a.storage.bucket = str("storage-bucket")
@@ -335,6 +353,17 @@ func validate(a *arguments) error {
 	}
 	if a.stagingTTL != 0 && a.stagingTTL < minStagingTTL {
 		return usagef("staging-ttl must be 0 or at least %s", minStagingTTL)
+	}
+	for _, l := range []struct {
+		name string
+		v    int64
+	}{{"upload-part-mb", a.uploadPartMB}, {"max-chunked-upload-mb", a.maxChunkedUploadMB}, {"max-upload-sessions", int64(a.maxUploadSessions)}} {
+		if l.v < 1 {
+			return usagef("%s must be at least 1", l.name)
+		}
+	}
+	if a.uploadSessionTTL != 0 && a.uploadSessionTTL < minStagingTTL {
+		return usagef("upload-session-ttl must be 0 or at least %s: a part may take 30 min", minStagingTTL)
 	}
 
 	if a.publicURL != "" {

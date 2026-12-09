@@ -393,6 +393,30 @@ func TestNewServer(t *testing.T) {
 	}
 }
 
+func TestNewServerUploadSessions(t *testing.T) {
+	defer func(a arguments) { args = a }(args)
+	dir := t.TempDir()
+	args = arguments{absAsset: dir, addr: "localhost", port: 8077, uploadToken: "secret", maxUploadMB: 5,
+		uploadPartMB: 8, maxChunkedUploadMB: 1000, maxUploadSessions: 3,
+		storage: storageArguments{stype: "disk", staging: "local", downloads: "proxy"}}
+	server, err := newServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/capabilities", nil))
+	var res struct {
+		Uploads map[string]any `json:"uploads"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Uploads["sessions"] != true || res.Uploads["part_size"] != float64(8<<20) ||
+		res.Uploads["max_file_size"] != float64(1000<<20) || res.Uploads["max_simple_file_size"] != float64(5<<20) {
+		t.Fatalf("capabilities = %s", rec.Body)
+	}
+}
+
 func TestLogStorage(t *testing.T) {
 	var buf strings.Builder
 	prev := slog.Default()

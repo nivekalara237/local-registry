@@ -60,7 +60,7 @@ type ProductSummary struct {
 // and the card (registry.yaml) of the latest version, else of the last one published.
 // It answers ErrNotFound for a product with no such version.
 func BuildIndex(ctx context.Context, l core.Layout, product string) (*ProductIndex, error) {
-	if product == reservedProduct {
+	if reservedProduct(product) {
 		return nil, core.ErrNotFound
 	}
 	dir, err := l.ProductKey(product)
@@ -172,7 +172,7 @@ func writeIndex(ctx context.Context, l core.Layout, product string) error {
 // written: only this server writes the bucket, and checking it would cost a List and a Stat
 // per version at each read. The returned index is shared: callers must not modify it.
 func ReadIndex(ctx context.Context, l core.Layout, product string) (*ProductIndex, error) {
-	if product == reservedProduct {
+	if reservedProduct(product) {
 		return nil, core.ErrNotFound
 	}
 	v, err := l.Cache().Get("index/"+product, func() (any, error) {

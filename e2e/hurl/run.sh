@@ -20,13 +20,16 @@ repo=$(cd "$here/../.." && pwd)
 port=${PORT:-18090}
 work=$(mktemp -d)
 pid=
+# generated holds the file of upload-sessions.hurl and its parts, made for the run: --file-root
+# only lets hurl read under $here.
+generated="$here/fixtures/.generated"
 
 cleanup() {
   if [ -n "$pid" ]; then
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   fi
-  rm -rf "$work"
+  rm -rf "$work" "$generated"
 }
 trap cleanup EXIT
 
@@ -53,6 +56,7 @@ checkFixtures() {
     want=
     while IFS= read -r line; do
       case $line in
+        "X-Checksum-Sha256: {{"*) want= ;; # a variable: the file is generated for the run
         "X-Checksum-Sha256: "*) want=$(printf '%s' "${line#X-Checksum-Sha256: }" | tr 'A-F' 'a-f') ;;
         file,*\;)
           file=${line#file,}
@@ -100,7 +104,7 @@ else
   mkdir -p "$work/data"
   LOCAL_REGISTRY_UPLOAD_TOKEN=$token "$work/local-registry" serve \
     --asset-path "$work/data" --address 127.0.0.1 --port "$port" \
-    --public-url "$url" >"$work/server.log" 2>&1 &
+    --public-url "$url" --upload-part-mb 1 >"$work/server.log" 2>&1 &
   pid=$!
   unset token
   for _ in $(seq 50); do
@@ -112,8 +116,25 @@ else
   hurl --test --jobs 1 --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${HURL_OPTS:-} seed/*.hurl
 fi
 
+# upload-sessions.hurl sends a file of two parts and a half, in the part size the server
+# announces. The file is generated, cut in parts, and their sha256 handed to hurl as variables.
+sessionVars=()
+partSize=$(curl -fsS "$url/capabilities" 2>/dev/null | sed -n 's/.*"part_size":\([0-9]*\).*/\1/p' || true)
+if [ -n "$partSize" ]; then
+  rm -rf "$generated" && mkdir -p "$generated"
+  modelSize=$((partSize * 2 + partSize / 2))
+  yes 'local-registry upload session' | head -c "$modelSize" >"$generated/model.bin" || true
+  for n in 1 2 3; do
+    dd if="$generated/model.bin" of="$generated/part-$n" bs="$partSize" skip=$((n - 1)) count=1 2>/dev/null
+    sessionVars+=(--variable "part${n}_sha=$(shasum -a 256 "$generated/part-$n" | cut -d' ' -f1)")
+  done
+  sessionVars+=(--variable "part_size=$partSize" --variable "model_size=$modelSize"
+    --variable "last_part_size=$((modelSize - 2 * partSize))"
+    --variable "model_sha=$(shasum -a 256 "$generated/model.bin" | cut -d' ' -f1)")
+fi
+
 status=0
-hurl --test --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${report[@]+"${report[@]}"} ${HURL_OPTS:-} "${scenarios[@]}" || status=$?
+hurl --test --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${sessionVars[@]+"${sessionVars[@]}"} ${report[@]+"${report[@]}"} ${HURL_OPTS:-} "${scenarios[@]}" || status=$?
 if [ "$status" -ne 0 ] && [ -n "$pid" ]; then
   echo "--- server log" >&2
   cat "$work/server.log" >&2

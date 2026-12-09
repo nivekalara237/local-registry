@@ -18,3 +18,5 @@ bin/
 out/
 
 *-ignore.txt
+
+e2e/hurl/fixtures/.generated/
