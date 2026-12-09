@@ -519,3 +519,136 @@ func TestSessionPartSizeGrowsForHugeFiles(t *testing.T) {
 		t.Fatalf("part size %d, %d parts", info.PartSize, info.PartsCount)
 	}
 }
+
+func TestSessionRouteRefusals(t *testing.T) {
+	_, reg := sessionServer(t, endpoints.UploadConfig{})
+	h := reg.Mux
+	info, _ := openSession(t, h, "model.bin", 10, http.StatusCreated)
+	routes := []struct{ method, suffix string }{
+		{"POST", ""}, // open
+		{"PUT", "/ID/parts/1"},
+		{"GET", "/ID"},
+		{"POST", "/ID/complete"},
+		{"DELETE", "/ID"},
+	}
+	for _, route := range routes {
+		suffix := strings.ReplaceAll(route.suffix, "ID", info.UploadID)
+		// Without a token.
+		if rec, _ := testutil.Do(t, h, testutil.Call{Method: route.method, Target: sessionsURL + suffix}); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s without a token: %d", route.method, suffix, rec.Code)
+		}
+		// An invalid version.
+		target := "/gitlab/artifacts/latest/uploads" + suffix
+		if rec, _ := testutil.Do(t, h, testutil.Call{Method: route.method, Target: target, Token: testutil.TestToken}); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s %s: %d", route.method, target, rec.Code)
+		}
+		if route.suffix == "" {
+			continue
+		}
+		// No such session.
+		target = sessionsURL + strings.ReplaceAll(route.suffix, "ID", "UNKNOWN")
+		if rec, _ := testutil.Do(t, h, testutil.Call{Method: route.method, Target: target, Token: testutil.TestToken, Body: "{}"}); rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s: %d", route.method, target, rec.Code)
+		}
+	}
+}
+
+// failingBody fails after its first read, as a client cut midway.
+type failingBody struct{ sent bool }
+
+func (b *failingBody) Read(p []byte) (int, error) {
+	if b.sent {
+		return 0, io.ErrUnexpectedEOF
+	}
+	b.sent = true
+	return copy(p, "abc"), nil
+}
+
+func TestSessionPartBodyErrors(t *testing.T) {
+	_, reg := sessionServer(t, endpoints.UploadConfig{})
+	h := reg.Mux
+	info, _ := openSession(t, h, "model.bin", 10, http.StatusCreated)
+	sum := testutil.Sha("0123456789")
+	for _, c := range []struct {
+		name string
+		body io.Reader
+		want int
+	}{
+		{"longer than Content-Length", strings.NewReader("0123456789 and more"), http.StatusBadRequest},
+		{"shorter than Content-Length", strings.NewReader("01234"), http.StatusBadRequest},
+		{"cut midway", &failingBody{}, http.StatusInternalServerError},
+	} {
+		req := httptest.NewRequest("PUT", sessionsURL+"/"+info.UploadID+"/parts/1", c.body)
+		req.ContentLength = 10 // what the client announced
+		req.Header.Set("Authorization", "Bearer "+testutil.TestToken)
+		req.Header.Set("X-Checksum-Sha256", sum)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("%s: %d %s, want %d", c.name, rec.Code, rec.Body, c.want)
+		}
+	}
+	if _, status := sessionStatus(t, h, info.UploadID); len(status.Parts) != 0 {
+		t.Fatalf("a failed part is listed: %+v", status.Parts)
+	}
+}
+
+func TestSessionDiskErrors(t *testing.T) {
+	_, reg := sessionServer(t, endpoints.UploadConfig{})
+	h := reg.Mux
+	part := partOf(sessionFile, testPartSize, 1)
+	partSha := testutil.Sha(string(part))
+	open := func() (sessionInfo, string) {
+		info, _ := openSession(t, h, "model.bin", int64(len(sessionFile)), http.StatusCreated)
+		return info, filepath.Join(reg.Layout.UploadSessionsDir(), info.UploadID)
+	}
+	mustDo := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The marker of the part cannot be removed: a non-empty directory stands in its place.
+	info, dir := open()
+	mustDo(os.MkdirAll(filepath.Join(dir, "parts", "1", "x"), 0o755))
+	if rec := sendPart(h, info.UploadID, 1, part, partSha); rec.Code != http.StatusInternalServerError {
+		t.Errorf("part over a directory marker: %d", rec.Code)
+	}
+
+	// The file being assembled is gone. A missing file answers 404, as everywhere (core.WriteError).
+	info, dir = open()
+	mustDo(os.Remove(filepath.Join(dir, "data")))
+	if rec := sendPart(h, info.UploadID, 1, part, partSha); rec.Code != http.StatusNotFound {
+		t.Errorf("part without its data file: %d", rec.Code)
+	}
+	if rec, _ := completeSession(t, h, info.UploadID, testutil.Sha(string(sessionFile))); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("complete with missing parts and no data file: %d", rec.Code)
+	}
+
+	// The parts directory is gone: no marker can be written nor listed.
+	info, dir = open()
+	mustDo(os.RemoveAll(filepath.Join(dir, "parts")))
+	if rec := sendPart(h, info.UploadID, 1, part, partSha); rec.Code != http.StatusNotFound {
+		t.Errorf("part without its parts directory: %d", rec.Code)
+	}
+	if code, _ := sessionStatus(t, h, info.UploadID); code != http.StatusNotFound {
+		t.Errorf("status without its parts directory: %d", code)
+	}
+	if rec, _ := completeSession(t, h, info.UploadID, testutil.Sha(string(sessionFile))); rec.Code != http.StatusNotFound {
+		t.Errorf("complete without its parts directory: %d", rec.Code)
+	}
+
+	// Every part arrived, then the data file is lost before the completion.
+	info, dir = open()
+	sendAllParts(t, h, info, sessionFile)
+	mustDo(os.Remove(filepath.Join(dir, "data")))
+	if rec, _ := completeSession(t, h, info.UploadID, testutil.Sha(string(sessionFile))); rec.Code != http.StatusNotFound {
+		t.Errorf("complete without its data file: %d", rec.Code)
+	}
+
+	// The sessions directory cannot be created: a file is in its place.
+	mustDo(os.RemoveAll(reg.Layout.UploadSessionsDir()))
+	mustDo(os.WriteFile(reg.Layout.UploadSessionsDir(), nil, 0o644))
+	openSession(t, h, "model.bin", 10, http.StatusInternalServerError)
+}

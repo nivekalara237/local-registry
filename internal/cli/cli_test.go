@@ -342,6 +342,12 @@ func TestUploadSessionSettings(t *testing.T) {
 			t.Errorf("%v: code %d, stderr %q", c.args, r.code, r.stderr)
 		}
 	}
+	// From the environment, the value is only checked once read.
+	t.Setenv("LOCAL_REGISTRY_UPLOAD_SESSION_TTL", "soon")
+	if r := runCLI(t, "serve", "--asset-path", dir); r.code != 2 || !strings.Contains(r.stderr, `upload-session-ttl: "soon" is not a duration`) {
+		t.Errorf("ttl from the environment: code %d, stderr %q", r.code, r.stderr)
+	}
+	t.Setenv("LOCAL_REGISTRY_UPLOAD_SESSION_TTL", "")
 	r = runCLI(t, "config", "--asset-path", dir)
 	for _, want := range []string{"upload-part-mb", "max-chunked-upload-mb", "1048576", "max-upload-sessions", "env LOCAL_REGISTRY_MAX_UPLOAD_SESSIONS", "upload-session-ttl"} {
 		if !strings.Contains(r.stdout, want) {

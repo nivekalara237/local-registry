@@ -1,6 +1,7 @@
 package fs_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -155,4 +156,57 @@ func TestPurgeUploadSessions(t *testing.T) {
 	if len(events) != 1 || events[0]["event"] != "upload_session_purged" || events[0]["sessions"] != float64(1) {
 		t.Fatalf("audit = %v", events)
 	}
+}
+
+func TestPurgeSessionRemovalFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes read-only directories")
+	}
+	root := t.TempDir()
+	s := core.NewRegistry(root)
+	a, auditPath := testutil.TempAudit(t)
+	s.Audit = a
+	locked := filepath.Join(s.Layout.UploadSessionsDir(), "LOCKED")
+	testutil.WriteFile(t, filepath.Join(locked, "data"), "x")
+	if err := os.Chmod(locked, 0o500); err != nil { // its files cannot be removed
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	testutil.Age(t, locked, 48*time.Hour)
+
+	regfs.PurgeStaleUploads(s, 24*time.Hour, 24*time.Hour, time.Now())
+
+	if _, err := os.Stat(filepath.Join(locked, "data")); err != nil {
+		t.Fatal("locked session removed")
+	}
+	if events := testutil.ReadAudit(t, auditPath); len(events) != 0 {
+		t.Fatalf("audit = %v", events)
+	}
+}
+
+func TestRunPurgerPurgesAgain(t *testing.T) {
+	root := t.TempDir()
+	s := core.NewRegistry(root)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		regfs.RunPurger(ctx, s, time.Hour, 20*time.Millisecond) // a pass every 10 ms
+		close(done)
+	}()
+	// A session that expires after the first pass: the ticker removes it.
+	session := filepath.Join(s.Layout.UploadSessionsDir(), "OLD")
+	testutil.WriteFile(t, filepath.Join(session, "data"), "x")
+	testutil.Age(t, session, time.Minute)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(session); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("session not purged by the ticker")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
 }
