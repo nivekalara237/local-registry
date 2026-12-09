@@ -664,10 +664,10 @@ func (s *uploader) completeSession(w http.ResponseWriter, r *http.Request) (*put
 		return nil, session, err
 	}
 	completed = true
-	/*if err := os.RemoveAll(dir); err != nil {
+	if err := os.RemoveAll(dir); err != nil {
 		slog.Warn("upload session staged but not removed: the purge will remove it", "upload_id", uploadID, "error", err)
 	}
-	s.sessions.forget(uploadID)*/
+	s.sessions.forget(uploadID)
 	return result, session, nil
 }
 
@@ -707,10 +707,10 @@ func (s *uploader) abortSession(r *http.Request) (*uploadSession, error) {
 	if s.sessions.state(uploadID).isCompleting() {
 		return session, core.Errorf(http.StatusConflict, "the upload session is being completed")
 	}
-	/*if err := os.RemoveAll(s.sessionDir(uploadID)); err != nil {
+	if err := os.RemoveAll(s.sessionDir(uploadID)); err != nil {
 		return session, err
 	}
-	s.sessions.forget(uploadID)*/
+	s.sessions.forget(uploadID)
 	return session, nil
 }
 
