@@ -50,6 +50,10 @@ Les options s'écrivent `--port 8077` ou `--port=8077` ; un seul tiret (`-port`)
 | `--max-staging-mb` | `LOCAL_REGISTRY_MAX_STAGING_MB` | `10240` | Octets en staging pour toutes les versions ensemble, en Mio. `0` : pas de limite. |
 | `--min-free-mb` | `LOCAL_REGISTRY_MIN_FREE_MB` | `1024` | Espace disque qu'un dépôt doit laisser libre, en Mio. `0` : pas de contrôle. |
 | `--staging-ttl` | `LOCAL_REGISTRY_STAGING_TTL` | `24h` | Purge les versions en staging inactives depuis cette durée. Une durée Go : `0` (jamais) ou au moins `1h`. |
+| `--max-chunked-upload-mb` | `LOCAL_REGISTRY_MAX_CHUNKED_UPLOAD_MB` | `1048576` | Plus gros fichier d'un [envoi de gros fichier](../guides/publish-large-files.md), en Mio (1 Tio). |
+| `--max-upload-sessions` | `LOCAL_REGISTRY_MAX_UPLOAD_SESSIONS` | `32` | Gros envois en cours en même temps, pour tout le registre. |
+| `--upload-session-ttl` | `LOCAL_REGISTRY_UPLOAD_SESSION_TTL` | `0` | Durée de conservation d'un gros envoi interrompu. `0` : autant que `staging-ttl`. Sinon au moins `1h`. |
+| `--upload-part-mb` | `LOCAL_REGISTRY_UPLOAD_PART_MB` | `64` | Taille des morceaux d'un gros fichier, en Mio. La valeur par défaut convient à la plupart des réseaux. |
 | `--audit-log` | `LOCAL_REGISTRY_AUDIT_LOG` | `<asset-path>/bin.local/audit.log` | Fichier du journal d'audit. Refusé dans `bin.local/assets/` ou `assets/`, qui sont téléchargeables. |
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Adresse par laquelle les clients joignent le serveur, comme `https://registry.corp.example` (un préfixe de chemin est permis). Rend absolues les URL de téléchargement écrites par le serveur. Vide : URL relatives. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false` : génère un jeton de dépôt aléatoire au démarrage quand aucun n'est configuré. |
@@ -202,6 +206,8 @@ Toute erreur arrête le programme avant son démarrage, avec le code de sortie `
 | `tls-cert and tls-key go together` | Un seul des deux est défini. |
 | `<setting> cannot be negative` | Un quota négatif. |
 | `staging-ttl must be 0 or at least 1h0m0s` | La purge pourrait supprimer un dépôt en cours : un dépôt peut durer 30 minutes. |
+| `upload-session-ttl must be 0 or at least 1h0m0s: a part may take 30 min` | Un morceau peut prendre jusqu'à 30 minutes : un délai plus court pourrait supprimer un envoi en cours. |
+| `upload-part-mb must be at least 1` (de même pour `max-chunked-upload-mb`, `max-upload-sessions`) | Utilisez une valeur de 1 ou plus. |
 | `audit-log <file> would be downloadable: put it outside bin.local/assets and assets` | Journal d'audit dans une arborescence publique. |
 | `public-url "<url>" must be an http or https URL with no user, query or fragment, such as https://registry.corp.example` | `--public-url` invalide. |
 | `<setting>: "<value>" is not a whole number` | Nombre illisible dans l'environnement ou le fichier. |

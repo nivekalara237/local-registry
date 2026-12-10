@@ -16,6 +16,7 @@ For how staging and publish work, see [Staging and publish](../concepts/staging-
 | Staged files of one version | `max-version-files` | 100 | `422 version <p>/<v> already has <n> staged files (limit <n>)` |
 | Staged bytes of all versions | `max-staging-mb` | 10240 MiB (10 GiB) | `507 upload staging area is full (limit <n> bytes): publish or abandon pending versions` |
 | Free disk space left after the upload | `min-free-mb` | 1024 MiB (1 GiB) | `507 not enough free disk space on the registry` |
+| One [large file](../guides/publish-large-files.md) | `max-chunked-upload-mb` | 1048576 MiB (1 TiB) | `413 file exceeds <n> bytes` |
 
 `0` disables a limit, except `max-upload-mb`, where `0` or less means the default of 200 MiB. Negative values are refused at startup.
 
@@ -25,6 +26,7 @@ How the quotas count:
 - **Replacing a file** counts the size difference only, not an extra file.
 - **Chunked uploads** (no `Content-Length`): the free-space check assumes the largest size the quotas allow.
 - **Parallel uploads** cannot exceed a quota together: the quotas are checked before the body is received, and again under the upload lock before the file enters staging.
+- **A large file** counts in the quotas of its version and of staging like any other. The registry checks them, and the free disk space, as soon as the upload starts: a file that would not fit is refused before anything is sent.
 - The free-space check works on Unix systems (Linux, macOS). On other systems it is skipped.
 
 ### Choosing values
@@ -43,6 +45,13 @@ max-staging-mb: 40960
 min-free-mb: 4096
 ```
 
+```yaml
+# A registry of AI models: files of 10 to 100 GiB
+max-version-mb: 204800    # 200 GiB per version
+max-staging-mb: 512000    # 500 GiB waiting to be published, all versions together
+min-free-mb: 20480        # always keep 20 GiB free
+```
+
 ## Staging purge
 
 A staged version that nobody publishes stays on disk. With `staging-ttl` greater than `0` (the default is `24h`), the server purges:
@@ -59,6 +68,8 @@ The purge runs at startup, then every `min(ttl / 2, 1h)`. It never touches a pub
 | Less than `1h` | Refused at startup: an upload may run for 30 minutes, and the purge must never remove it while it runs. |
 
 The TTL counts from the **last file uploaded** to that version. A pipeline that keeps uploading files keeps its staging alive.
+
+Interrupted large file uploads are deleted too, after `upload-session-ttl` without any piece received (by default as long as `staging-ttl`). Each deletion is recorded in the audit log as `upload_session_purged`.
 
 ## Abandon an upload by hand
 

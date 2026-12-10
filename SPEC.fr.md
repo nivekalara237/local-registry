@@ -324,7 +324,7 @@ Ces routes sont en lecture seule et ne demandent aucun token. Elles répondent �
 | `GET /{product}/releases/{version}` | le `release.json` de la version ; `{version}` **PEUT** valoir `latest` | `404` s'il n'existe pas |
 | `GET /{product}/artifacts/{version}/files/{name}` | un fichier d'une version publiée | `404` s'il n'existe pas |
 
-Les autres routes du serveur (upload, `artifacts.json`, routes historiques) ne font pas partie du standard ; la [référence de l'API HTTP](website/i18n/fr/docusaurus-plugin-content-docs/current/reference/api/index.md) les décrit.
+Les autres routes du serveur (upload, envoi de gros fichiers, `artifacts.json`, routes historiques) ne font pas partie du standard. Un fichier mis en staging par un envoi de gros fichier est identique à un fichier envoyé par `PUT …/files/{name}` : les règles de publication de la section 8 s'appliquent telles quelles ; la [référence de l'API HTTP](website/i18n/fr/docusaurus-plugin-content-docs/current/reference/api/index.md) les décrit.
 
 ### 7.1 Recherche et pagination
 

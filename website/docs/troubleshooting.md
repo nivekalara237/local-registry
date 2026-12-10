@@ -46,7 +46,10 @@ Find your symptom below: each row gives the cause and the fix. Most messages com
 | `422 several checksums files: a and b` | Two files whose names end with `checksums.txt`. | Keep one. |
 | `409 version … is already published and cannot be changed` | Published versions are immutable. | Publish a new version number. See [Products and versions](concepts/products-and-versions.md). |
 | `400 version name release.json is reserved` (or `index.json`, `artifacts.json`, `artifacts.goreleaser.json`) | These names are files of the product directory. | Choose another version name. |
-| `413 file exceeds … bytes` | One file is larger than `max-upload-mb`. | Raise `max-upload-mb`. See [Quotas and staging](operations/quotas-and-staging.md). |
+| `413 file exceeds … bytes` | One file is larger than `max-upload-mb`. | Raise `max-upload-mb`, or send the file as a [large file upload](guides/publish-large-files.md): localrectl does it on its own from 100 MiB. See [Quotas and staging](operations/quotas-and-staging.md). |
+| `404 upload session not found` | The large file upload no longer exists: it was interrupted for longer than `upload-session-ttl` (24 hours by default), finished, or cancelled. | Start the upload again. With localrectl, run the same command. |
+| `422 missing parts: …` | Some pieces of a large file did not arrive. | With localrectl, run the same command again. Otherwise send the missing pieces, then finish again. |
+| `429 too many upload sessions in progress` | Too many large files are being sent at the same time. | Wait for some to finish, or ask the administrator to raise `max-upload-sessions`. |
 | `413 … would exceed its staging quota` / `422 … staged files (limit …)` | The version is larger than `max-version-mb`, or has more files than `max-version-files`. | Raise the quota, or remove files from staging. |
 | `507 upload staging area is full …` | Too many unpublished uploads, all versions together. | Publish or abandon pending versions, or raise `max-staging-mb`. |
 | `507 not enough free disk space on the registry` | The upload would leave less than `min-free-mb` free. | Free disk space or grow the volume. |

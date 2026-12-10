@@ -28,10 +28,16 @@ The server listens on `http://localhost:8077` by default (`--address`, `--port`)
 | `GET` | `/assets/checksum/{filename}` | — | Same as `/assets/binary` | [Downloads](./downloads.md) |
 | `PUT` | `/{product}/artifacts/{version}/files/{name}` | token | Upload one file to staging | [Upload](./upload.md) |
 | `POST` | `/{product}/artifacts/{version}/publish` | token | Check and publish a version | [Upload](./upload.md) |
+| `GET` | `/capabilities` | — | What the server supports for large files | [Upload](./upload.md#large-file-upload) |
+| `POST` | `/{product}/artifacts/{version}/uploads` | token | Announce a large file | [Upload](./upload.md#large-file-upload) |
+| `PUT` | `/{product}/artifacts/{version}/uploads/{id}/parts/{n}` | token | Send a part of it | [Upload](./upload.md#large-file-upload) |
+| `GET` | `/{product}/artifacts/{version}/uploads/{id}` | token | The parts received | [Upload](./upload.md#large-file-upload) |
+| `POST` | `/{product}/artifacts/{version}/uploads/{id}/complete` | token | Check and stage the file | [Upload](./upload.md#large-file-upload) |
+| `DELETE` | `/{product}/artifacts/{version}/uploads/{id}` | token | Cancel | [Upload](./upload.md#large-file-upload) |
 | `POST` | `/releases/{product}/{version}` | — | Files of a version with their download URL | [Legacy](./legacy.md) |
 | `POST` | `/releases/{version}` | — | Deprecated: `/releases/gitlab/{version}` | [Legacy](./legacy.md) |
 
-Read routes need no authentication. Only `PUT` and `publish` need the upload token.
+Read routes need no authentication. Only the upload routes need the upload token.
 
 ## Names
 
@@ -98,7 +104,7 @@ The server reads the disk at each request and keeps no cache: a file copied by h
 | Reading request headers | 5 s | all requests |
 | Writing the response | **20 s** | every route except upload, publish and file downloads |
 | Download inactivity | 20 s | file downloads: between two chunks sent |
-| Read and write | 30 min | `PUT …/files/{name}`, `POST …/publish` |
+| Read and write | 30 min | `PUT …/files/{name}`, `POST …/publish`, `PUT …/parts/{n}`, `POST …/complete` |
 | Idle keep-alive connection | 60 s | all connections |
 
 A download has no total time limit. It is cut only when it stalls for 20 s: resume it with `Range` (`curl -C -`).

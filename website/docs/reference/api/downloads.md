@@ -36,6 +36,8 @@ Response headers:
 
 `Range` gives `206 Partial Content`; `If-Modified-Since` gives `304 Not Modified` when the file has not changed.
 
+**Large files** can be downloaded in several pieces at once, which is faster, and resumed after a cut. `localrectl download` does it on its own. With another tool, ask for a piece with `Range: bytes=0-67108863`: the answer is `206` with that piece only. Several pieces can be fetched at the same time. A piece past the end of the file answers `416`. Check the whole file against the sha256 of `release.json` once it is put back together.
+
 | Status | Cause (plain text body) |
 | --- | --- |
 | `404` | Version not published, `version` is `latest`, invalid or hidden name (`.x`), missing file, directory, or symbolic link leaving the version directory. |

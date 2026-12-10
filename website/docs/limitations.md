@@ -43,6 +43,7 @@ These guarantees hold under two conditions:
 ### Content
 
 - **No delete route**, for staging or published versions. Removing a version is a manual operation on disk. See [Storage and backup](operations/storage-and-backup.md).
+- **Files above 200 MiB** are sent as a large file upload, up to 1 TiB: localrectl does it on its own. See [Publish large files](guides/publish-large-files.md).
 - **Flat files only.** A version holds files, not directories: archive a directory before you publish it.
 - **Without `artifacts.json`, `os` and `arch` are unknown.** The server infers the kind of each file from its name only. Upload an `artifacts.json`, hand-written if needed, when consumers need the platform. See [Publish plain files](guides/publish-plain-files.md).
 - **Versions published before the `local-registry/v1` standard** have no `release.json`. They are not listed by `/products` and `/<product>/index`, and cannot be the latest.

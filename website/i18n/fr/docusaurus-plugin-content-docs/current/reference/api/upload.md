@@ -4,7 +4,7 @@ description: Déposer les fichiers d'une version en staging, puis les publier de
 sidebar_label: Dépôt
 ---
 
-Une version se publie en deux temps : déposer chaque fichier dans la zone de staging de la version, puis la publier. La publication vérifie les fichiers déposés comme un tout et rend la version visible en une seule opération ; d'ici là, rien n'est public. Le principe est expliqué dans [Staging et publication](../../concepts/staging-and-publish.md) ; le client qui le fait pour vous est [localrectl](../localrectl.md).
+Une version se publie en deux temps : déposer chaque fichier dans la zone de staging de la version, puis la publier. La publication vérifie les fichiers déposés comme un tout et rend la version visible en une seule opération ; d'ici là, rien n'est public. Le principe est expliqué dans [Staging et publication](../../concepts/staging-and-publish.md) ; le client qui le fait pour vous est [localrectl](../localrectl.md). Les fichiers de plus de 200 Mio partent en [envoi de gros fichiers](#envoi-de-gros-fichiers).
 
 ```mermaid
 sequenceDiagram
@@ -47,7 +47,7 @@ Envoie un fichier en flux dans la zone de staging de `<product>/<version>`. Rien
 
 | Paramètre | Où | Description |
 | --- | --- | --- |
-| `product` | chemin | Nom du produit. `products` est réservé. |
+| `product` | chemin | Nom du produit. `products` et `capabilities` sont réservés. |
 | `version` | chemin | Nom de version. `latest`, `artifacts.json`, `artifacts.goreleaser.json`, `release.json` et `index.json` sont refusés. |
 | `name` | chemin | Nom du fichier publié. `artifacts.goreleaser.json`, `release.json` et `index.json` sont réservés : le serveur les écrit. |
 | `Authorization` | en-tête | `Bearer <token>`. |
@@ -103,6 +103,145 @@ Erreurs, dans l'ordre où elles sont vérifiées :
 | `500` | `internal error` (erreur disque, client déconnecté) |
 
 Les quotas sont décrits dans [Quotas et staging](../../operations/quotas-and-staging.md) ; chaque message, avec sa cause et sa correction, est dans [Erreurs](../errors.md).
+
+## Envoi de gros fichiers
+
+Un gros fichier est envoyé en morceaux (*parts*), plusieurs à la fois, et reprend après une coupure. Son intérêt est expliqué dans [Publier de gros fichiers](../../guides/publish-large-files.md). [localrectl](../localrectl.md) fait tout cela de lui-même ; cette section sert à écrire un autre client. Chaque route demande le token d'upload, sauf `/capabilities`.
+
+| Étape | Méthode et route |
+| --- | --- |
+| 0. Le serveur sait-il faire ? | `GET /capabilities` |
+| 1. Annoncer le fichier | `POST /{product}/artifacts/{version}/uploads` |
+| 2. Envoyer chaque morceau | `PUT /{product}/artifacts/{version}/uploads/{id}/parts/{n}` |
+| (après une coupure) Voir les morceaux reçus | `GET /{product}/artifacts/{version}/uploads/{id}` |
+| 3. Terminer : vérifier le fichier et le mettre en staging | `POST /{product}/artifacts/{version}/uploads/{id}/complete` |
+| (ou) Annuler | `DELETE /{product}/artifacts/{version}/uploads/{id}` |
+
+Déposez ensuite `registry.yaml` et publiez, comme d'habitude.
+
+### 0. Le serveur sait-il faire ?
+
+`GET /capabilities` → `200`
+
+```json
+{
+  "uploads": {"sessions": true, "part_size": 67108864, "max_parts": 10000,
+              "max_file_size": 1099511627776, "max_simple_file_size": 209715200},
+  "downloads": {"ranges": true, "mode": "proxy"}
+}
+```
+
+| Champ | Signification |
+| --- | --- |
+| `uploads.sessions` | `true` quand l'envoi de gros fichiers est possible (le serveur a un token d'upload). |
+| `uploads.part_size` | Taille habituelle d'un morceau, en octets. |
+| `uploads.max_parts` | Nombre maximal de morceaux pour un fichier : 10 000. |
+| `uploads.max_file_size` | Plus gros fichier envoyé en morceaux, en octets. |
+| `uploads.max_simple_file_size` | Plus gros fichier envoyé par `PUT …/files/{name}`, en octets. |
+| `downloads.ranges` | Toujours `true` : les fichiers se téléchargent par morceaux. |
+| `downloads.mode` | `proxy`, ou `redirect` quand les téléchargements vont directement au bucket. |
+
+Un serveur plus ancien répond `404` : envoyez chaque fichier par `PUT …/files/{name}`.
+
+### 1. Annoncer le fichier
+
+`POST …/uploads` avec `{"name": "model.bin", "size": 53687091200}` → `201`
+
+```json
+{
+  "upload_id": "QX7ZJ2N4WKLT6Y3R5BVHM8DPFA",
+  "name": "model.bin",
+  "size": 53687091200,
+  "part_size": 67108864,
+  "parts_count": 800,
+  "expires_at": "2026-12-11T09:00:00Z"
+}
+```
+
+Gardez `upload_id` : toutes les étapes suivantes l'utilisent. Toutes les vérifications qui pourraient refuser le fichier (nom, quotas, espace libre) ont lieu ici, avant l'envoi du moindre octet. `expires_at` est la date à laquelle l'envoi est supprimé si plus rien n'arrive ; chaque morceau reçu la repousse.
+
+### 2. Envoyer chaque morceau
+
+`PUT …/uploads/{id}/parts/{n}`, `n` de 1 à `parts_count`, les octets du morceau comme corps. Chaque morceau fait `part_size` octets, le dernier le reste du fichier.
+
+| En-tête | |
+| --- | --- |
+| `Content-Length` | Obligatoire (curl `-T` l'envoie). |
+| `X-Checksum-Sha256` | Obligatoire : le sha256 du morceau, en hexadécimal. |
+
+→ `200 {"number": 3, "size": 67108864, "sha256": "…"}`. Les morceaux peuvent partir dans n'importe quel ordre et en même temps. Un morceau renvoyé remplace le précédent.
+
+### Après une coupure : voir les morceaux reçus
+
+`GET …/uploads/{id}` → `200` : les mêmes champs qu'à l'étape 1, et `parts`, les morceaux reçus (`number`, `size`, `sha256`), absent tant qu'aucun n'est arrivé. Envoyez les autres.
+
+### 3. Terminer
+
+`POST …/uploads/{id}/complete` avec `{"sha256": "<sha256 du fichier entier>"}` → `201`, la même réponse que `PUT …/files/{name}` :
+
+```json
+{"name": "model.bin", "size": 53687091200, "sha256": "…"}
+```
+
+Le fichier est maintenant en staging. Si cette étape échoue, rien n'est perdu : envoyez les morceaux manquants, terminez à nouveau, ou annulez.
+
+### Annuler
+
+`DELETE …/uploads/{id}` → `204`. Les morceaux reçus sont supprimés.
+
+### Exemple avec curl
+
+Un morceau après l'autre, pour montrer les étapes :
+
+```sh
+reg=https://registry.corp.example/ai-models/artifacts/v1.0.0
+file=model.bin
+
+# 1. Annoncer le fichier.
+size=$(wc -c < "$file" | tr -d ' ')
+answer=$(auth | curl -fsS -H @- -d "{\"name\":\"$file\",\"size\":$size}" "$reg/uploads")
+id=$(echo "$answer" | jq -r .upload_id)
+part_size=$(echo "$answer" | jq -r .part_size)
+parts=$(echo "$answer" | jq -r .parts_count)
+
+# 2. Envoyer chaque morceau avec son sha256.
+for n in $(seq 1 "$parts"); do
+  dd if="$file" of=part.bin bs="$part_size" skip=$((n - 1)) count=1 2>/dev/null
+  auth | curl -fsS -H @- -H "X-Checksum-Sha256: $(shasum -a 256 part.bin | cut -d' ' -f1)" \
+    -T part.bin "$reg/uploads/$id/parts/$n"
+done
+rm part.bin
+
+# 3. Terminer avec le sha256 du fichier entier.
+auth | curl -fsS -H @- -d "{\"sha256\":\"$(shasum -a 256 "$file" | cut -d' ' -f1)\"}" \
+  "$reg/uploads/$id/complete"
+```
+
+`auth` est la fonction de la section [Authentification](#authentification).
+
+### Erreurs
+
+Les vérifications de `PUT …/files/{name}` s'appliquent aussi : noms, version publiée, quotas, espace libre.
+
+| Statut | Message | Signification |
+| --- | --- | --- |
+| `403`, `401` | Consultez [Authentification](#authentification). | |
+| `400` | `invalid JSON body: …` | Le corps de l'étape 1 ou 3 n'est pas du JSON valide. |
+| `400` | `size must be positive` | Étape 1 : la taille manque ou vaut zéro. |
+| `413` | `file exceeds <bytes> bytes` | Étape 1 : le fichier dépasse `max-chunked-upload-mb`. |
+| `422` | `<name> is sent with PUT …/files/<name>` | `registry.yaml`, `CHANGELOG.md`, `artifacts.json` et `metadata.json` partent toujours de la façon habituelle. |
+| `429` | `too many upload sessions in progress` | Trop de gros envois en même temps sur le registre : terminez-en ou annulez-en. |
+| `404` | `upload session not found` | `upload_id` inconnu : expiré, terminé, annulé ou d'une autre version. Recommencez à l'étape 1. |
+| `400` | `part number must be between 1 and <n>` | Étape 2 : ce morceau n'existe pas. |
+| `411` | `Content-Length is required: part <n> is <bytes> bytes` | Étape 2 : envoyez la taille du morceau. |
+| `400` | `part <n> must be <bytes> bytes, not <bytes>` | Étape 2 : le morceau n'a pas la bonne taille. |
+| `400` | `X-Checksum-Sha256 is required: the hex sha256 of the part` | Étape 2 : le sha256 du morceau manque. |
+| `422` | `sha256 mismatch for part <n>: got <actual>, X-Checksum-Sha256 says <expected>` | Étape 2 : le morceau a été abîmé en route. Renvoyez-le. |
+| `409` | `part <n> is being uploaded` | Ce morceau est déjà en train d'arriver, ou l'étape 3 a été appelée pendant qu'un morceau arrive. Attendez et réessayez. |
+| `409` | `the upload session is being completed` | L'étape 3 est en cours : ni morceau ni annulation pendant ce temps. |
+| `400` | `sha256 is required: the hex sha256 of the whole file` | Étape 3 : le sha256 manque. |
+| `422` | `missing parts: 1, 4, 7` | Étape 3 : ces morceaux ne sont pas arrivés (les 50 premiers, puis `and <n> more`). Envoyez-les et terminez à nouveau. |
+| `422` | `sha256 mismatch: got <actual>, the client says <expected>` | Étape 3 : le fichier rassemblé n'est pas l'original, un morceau vient d'un autre fichier. |
 
 ## Publier une version
 

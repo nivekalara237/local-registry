@@ -46,7 +46,10 @@ Cherchez votre symptôme ci-dessous : chaque ligne donne la cause et la correcti
 | `422 several checksums files: a and b` | Deux fichiers dont le nom finit par `checksums.txt`. | N'en gardez qu'un. |
 | `409 version … is already published and cannot be changed` | Les versions publiées sont immuables. | Publiez un nouveau numéro de version. Consultez [Produits et versions](concepts/products-and-versions.md). |
 | `400 version name release.json is reserved` (ou `index.json`, `artifacts.json`, `artifacts.goreleaser.json`) | Ces noms sont des fichiers du répertoire du produit. | Choisissez un autre nom de version. |
-| `413 file exceeds … bytes` | Un fichier dépasse `max-upload-mb`. | Relevez `max-upload-mb`. Consultez [Quotas et staging](operations/quotas-and-staging.md). |
+| `413 file exceeds … bytes` | Un fichier dépasse `max-upload-mb`. | Relevez `max-upload-mb`, ou envoyez le fichier en [envoi de gros fichier](guides/publish-large-files.md) : localrectl le fait de lui-même à partir de 100 Mio. Consultez [Quotas et staging](operations/quotas-and-staging.md). |
+| `404 upload session not found` | Le gros envoi n'existe plus : il a été interrompu plus longtemps que `upload-session-ttl` (24 heures par défaut), terminé ou annulé. | Recommencez l'envoi. Avec localrectl, relancez la même commande. |
+| `422 missing parts: …` | Des morceaux d'un gros fichier ne sont pas arrivés. | Avec localrectl, relancez la même commande. Sinon envoyez les morceaux manquants, puis terminez à nouveau. |
+| `429 too many upload sessions in progress` | Trop de gros fichiers sont envoyés en même temps. | Attendez que certains se terminent, ou demandez à l'administrateur de relever `max-upload-sessions`. |
 | `413 … would exceed its staging quota` / `422 … staged files (limit …)` | La version dépasse `max-version-mb`, ou a plus de fichiers que `max-version-files`. | Relevez le quota, ou retirez des fichiers du staging. |
 | `507 upload staging area is full …` | Trop d'uploads non publiés, toutes versions confondues. | Publiez ou abandonnez les versions en attente, ou relevez `max-staging-mb`. |
 | `507 not enough free disk space on the registry` | L'upload laisserait moins de `min-free-mb` libre. | Libérez de l'espace ou agrandissez le volume. |

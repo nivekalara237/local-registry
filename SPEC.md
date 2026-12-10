@@ -324,7 +324,7 @@ These routes are read-only and need no token. They answer `GET` and `HEAD`. An e
 | `GET /{product}/releases/{version}` | the `release.json` of the version; `{version}` **MAY** be `latest` | `404` when there is none |
 | `GET /{product}/artifacts/{version}/files/{name}` | a file of a published version | `404` when there is none |
 
-The other routes of the server (upload, `artifacts.json`, legacy routes) are not part of the standard; the [HTTP API reference](website/docs/reference/api/index.md) describes them.
+The other routes of the server (upload, large file upload, `artifacts.json`, legacy routes) are not part of the standard. A file staged by a large file upload is the same as one sent with `PUT …/files/{name}`: the publication rules of section 8 apply unchanged; the [HTTP API reference](website/docs/reference/api/index.md) describes them.
 
 ### 7.1 Search and pagination
 
