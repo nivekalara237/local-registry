@@ -6,15 +6,18 @@ description: Les changements de local-registry qui concernent les exploitants, l
 
 Cette page liste les changements de local-registry qui comptent pour ceux qui l'exploitent, y publient ou y lisent. Les versions suivent le [versionnage sémantique](https://semver.org). Avant `1.0.0`, les pré-releases peuvent encore changer de comportement.
 
-## Non publié
+## 1.4.1
 
 ### Ajouté
 
 - **`GET /products/search`** : recherche des produits par texte, mot-clé, label, owner, licence, dépréciation, pré-version et date de mise à jour, triés par nom, nom affiché ou date de mise à jour, avec une pagination par curseur (`limit`, `next`, et un en-tête `Link`). Voir [Rechercher des produits](reference/api/products.md#rechercher-des-produits).
 - **`ReadIndex`** dans la bibliothèque Go : l'index tel que `GET /{product}/index` le sert.
+- **Envoi de gros fichiers** : fichiers jusqu'à 1 Tio, envoyés en morceaux, plusieurs à la fois, avec reprise après une coupure réseau. localrectl l'utilise de lui-même. `GET /capabilities` indique aux clients ce que le serveur sait faire. Nouveaux réglages `max-chunked-upload-mb`, `max-upload-sessions`, `upload-session-ttl`, `upload-part-mb`. Voir [Publier de gros fichiers](guides/publish-large-files.md).
+- `capabilities` est un nom de produit réservé.
 
 ### Modifié
 
+- **`/healthz` est silencieux** : une sonde réussie n'est loguée qu'au niveau debug, les sondes Kubernetes n'inondent plus les logs.
 - **Les routes de lecture servent `index.json`.** `GET /products`, `GET /products/search` et `GET /{product}/index` lisent `<product>/index.json` au lieu de chaque `release.json`, environ cinq fois plus vite pour un produit de 50 versions. Elles reconstruisent toujours l'index quand le fichier manque ou ne correspond plus au disque : une version retirée ou un latest changé à la main apparaît immédiatement.
 
 ## 1.0.0-rc.3

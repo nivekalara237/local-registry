@@ -28,10 +28,16 @@ Par défaut, le serveur écoute sur `http://localhost:8077` (`--address`, `--por
 | `GET` | `/assets/checksum/{filename}` | — | Identique à `/assets/binary` | [Téléchargements](./downloads.md) |
 | `PUT` | `/{product}/artifacts/{version}/files/{name}` | jeton | Déposer un fichier en staging | [Dépôt](./upload.md) |
 | `POST` | `/{product}/artifacts/{version}/publish` | jeton | Vérifier et publier une version | [Dépôt](./upload.md) |
+| `GET` | `/capabilities` | — | Ce que le serveur sait faire pour les gros fichiers | [Dépôt](./upload.md#envoi-de-gros-fichiers) |
+| `POST` | `/{product}/artifacts/{version}/uploads` | jeton | Annoncer un gros fichier | [Dépôt](./upload.md#envoi-de-gros-fichiers) |
+| `PUT` | `/{product}/artifacts/{version}/uploads/{id}/parts/{n}` | jeton | En envoyer un morceau | [Dépôt](./upload.md#envoi-de-gros-fichiers) |
+| `GET` | `/{product}/artifacts/{version}/uploads/{id}` | jeton | Les morceaux reçus | [Dépôt](./upload.md#envoi-de-gros-fichiers) |
+| `POST` | `/{product}/artifacts/{version}/uploads/{id}/complete` | jeton | Vérifier le fichier et le mettre en staging | [Dépôt](./upload.md#envoi-de-gros-fichiers) |
+| `DELETE` | `/{product}/artifacts/{version}/uploads/{id}` | jeton | Annuler | [Dépôt](./upload.md#envoi-de-gros-fichiers) |
 | `POST` | `/releases/{product}/{version}` | — | Fichiers d'une version avec leur URL de téléchargement | [Historique](./legacy.md) |
 | `POST` | `/releases/{version}` | — | Dépréciée : `/releases/gitlab/{version}` | [Historique](./legacy.md) |
 
-Les routes de lecture ne demandent aucune authentification. Seuls `PUT` et `publish` exigent le jeton de dépôt.
+Les routes de lecture ne demandent aucune authentification. Seules les routes de dépôt exigent le jeton de dépôt.
 
 ## Noms
 
@@ -98,7 +104,7 @@ Le serveur lit le disque à chaque requête et ne garde aucun cache : un fichier
 | Lecture des en-têtes de la requête | 5 s | toutes les requêtes |
 | Écriture de la réponse | **20 s** | toutes les routes sauf le dépôt, la publication et les téléchargements de fichiers |
 | Inactivité d'un téléchargement | 20 s | téléchargements de fichiers : entre deux blocs envoyés |
-| Lecture et écriture | 30 min | `PUT …/files/{name}`, `POST …/publish` |
+| Lecture et écriture | 30 min | `PUT …/files/{name}`, `POST …/publish`, `PUT …/parts/{n}`, `POST …/complete` |
 | Connexion keep-alive inactive | 60 s | toutes les connexions |
 
 Un téléchargement n'a pas de durée maximale. Il n'est coupé que s'il reste bloqué 20 s : reprenez-le avec `Range` (`curl -C -`).

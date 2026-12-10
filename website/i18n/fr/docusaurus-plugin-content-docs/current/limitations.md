@@ -43,6 +43,7 @@ Ces garanties tiennent à deux conditions :
 ### Contenu
 
 - **Pas de route de suppression**, ni pour le staging ni pour les versions publiées. Retirer une version est une opération manuelle sur le disque. Consultez [Stockage et sauvegarde](operations/storage-and-backup.md).
+- **Les fichiers de plus de 200 Mio** partent en envoi de gros fichier, jusqu'à 1 Tio : localrectl le fait de lui-même. Consultez [Publier de gros fichiers](guides/publish-large-files.md).
 - **Fichiers à plat uniquement.** Une version contient des fichiers, pas des répertoires : archivez un répertoire avant de le publier.
 - **Sans `artifacts.json`, `os` et `arch` sont inconnus.** Le serveur déduit le type de chaque fichier de son nom seulement. Envoyez un `artifacts.json`, écrit à la main si besoin, quand les consommateurs ont besoin de la plateforme. Consultez [Publier des fichiers simples](guides/publish-plain-files.md).
 - **Les versions publiées avant le standard `local-registry/v1`** n'ont pas de `release.json`. Elles ne sont pas listées par `/products` et `/<product>/index`, et ne peuvent pas être la latest.

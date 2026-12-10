@@ -83,6 +83,8 @@ localrectl publish billing-agent --goreleaser-dir dist --product-file registry.y
 
 A published version never changes: publishing it again fails with `already published`, unless `--if-exists skip`.
 
+Files of 100 MiB or more are sent as a [large file upload](../guides/publish-large-files.md): in pieces, several at a time. When the command is interrupted, run it again: only the missing pieces are sent. With a registry that does not support it, every file is sent the usual way.
+
 ## download
 
 Which files, read from the `release.json` of the version:
@@ -110,6 +112,8 @@ localrectl download billing-agent --extract -d /opt/billing-agent
 localrectl download billing-agent v1.2.0 --os linux --arch arm64 -o json
 localrectl download billing-agent --verify-signature --key cosign.pub
 ```
+
+Large files are downloaded in several pieces at once, and resumed after a cut. Each file is still checked against the sha256 of the release.
 
 ## Exit codes
 

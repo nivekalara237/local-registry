@@ -175,6 +175,11 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
 }
 
+// healthPath is the liveness probe: orchestrators call it every few seconds.
+const healthPath = "/healthz"
+
+// logMiddleware logs every request at the info level, except a successful liveness probe,
+// logged at the debug level only: a probe every second would flood the logs.
 func logMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -199,7 +204,11 @@ func logMiddleware(next http.Handler) http.Handler {
 		if fwd, ok := client["forwarded_for"]; ok {
 			attrs = append(attrs, "forwarded_for", fwd)
 		}
-		slog.Info("request", attrs...)
+		level := slog.LevelInfo
+		if r.URL.Path == healthPath && rec.status < http.StatusBadRequest {
+			level = slog.LevelDebug
+		}
+		slog.Log(r.Context(), level, "request", attrs...)
 	})
 }
 

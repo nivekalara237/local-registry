@@ -8,7 +8,7 @@ Toute erreur d'une route JSON est un code de statut et un corps `{"error": "<mes
 
 ## Authentification
 
-Routes de dépôt uniquement (`PUT …/files/{name}`, `POST …/publish`).
+Routes de dépôt uniquement (`PUT …/files/{name}`, `POST …/publish`, et les routes d'un envoi de gros fichier).
 
 | Statut | Message | Cause | Correction |
 | --- | --- | --- | --- |
@@ -90,6 +90,29 @@ Levées par `POST …/publish`, dans cet ordre. Rien n'est publié ; le staging 
 | `422` | `<name> is uploaded but artifacts.json does not list it` | Avec `artifacts.json`, un fichier en staging qu'il ne publie pas. | Listez le fichier (`release.extra_files`) ou ne le déposez pas. |
 | `422` | `no artifact to publish: upload at least one file besides registry.yaml` | Seuls la fiche, les notes, les métadonnées, les checksums ou des pièces jointes sont en staging. | Déposez les fichiers de la version. |
 | `500` | `internal error` | Erreur de disque ou de droits. Quand le journal du serveur indique `version published but latest not updated` ou `version published but index.json not updated`, la version **est** publiée. | Lisez le journal du serveur ; voir [Règles de dépôt](./upload-rules.md). |
+
+## Envoi de gros fichiers
+
+Levées par les routes d'un [envoi de gros fichier](../guides/publish-large-files.md) (`…/uploads`). Les contrôles des noms, de la version publiée et des quotas ci-dessus s'appliquent aussi. Quand la fin de l'envoi échoue, rien n'est perdu : les morceaux reçus sont gardés.
+
+| Statut | Message | Cause | Correction |
+| --- | --- | --- | --- |
+| `400` | `invalid JSON body: …` | Le corps de l'annonce ou de la fin n'est pas du JSON valide. | Envoyez `{"name": …, "size": …}` ou `{"sha256": …}`. |
+| `400` | `size must be positive` | La taille annoncée manque ou vaut zéro. | Envoyez la taille du fichier, en octets. |
+| `413` | `file exceeds <bytes> bytes` | Le fichier dépasse `max-chunked-upload-mb`. | Relevez `max-chunked-upload-mb`. |
+| `422` | `<name> is sent with PUT …/files/<name>` | `registry.yaml`, `CHANGELOG.md`, `artifacts.json` et `metadata.json` ne s'envoient pas en morceaux. | Envoyez-les par `PUT …/files/{name}`. |
+| `429` | `too many upload sessions in progress` | `max-upload-sessions` gros envois sont en cours. | Terminez-en ou annulez-en, ou relevez `max-upload-sessions`. |
+| `404` | `upload session not found` | L'envoi a expiré (`upload-session-ttl`), a été terminé ou annulé, ou appartient à une autre version. | Recommencez l'envoi. |
+| `400` | `part number must be between 1 and <n>` | Ce morceau n'existe pas. | Envoyez les morceaux 1 à `parts_count`. |
+| `411` | `Content-Length is required: part <n> is <bytes> bytes` | Le morceau est parti sans sa taille. | Envoyez un `Content-Length` (curl `-T` le fait). |
+| `400` | `part <n> must be <bytes> bytes, not <bytes>` | Le morceau n'a pas la bonne taille. | Découpez le fichier en morceaux de `part_size` octets. |
+| `400` | `X-Checksum-Sha256 is required: the hex sha256 of the part` | Le sha256 du morceau manque. | Envoyez-le dans `X-Checksum-Sha256`. |
+| `422` | `sha256 mismatch for part <n>: got <actual>, X-Checksum-Sha256 says <expected>` | Le morceau a été abîmé en route. | Renvoyez-le. |
+| `409` | `part <n> is being uploaded` | Ce morceau est déjà en train d'arriver, ou la fin a été demandée pendant qu'un morceau arrive. | Attendez, puis réessayez. |
+| `409` | `the upload session is being completed` | L'envoi est en train de se terminer. | Attendez la réponse de la fin. |
+| `400` | `sha256 is required: the hex sha256 of the whole file` | Le sha256 du fichier manque. | Envoyez `{"sha256": …}`. |
+| `422` | `missing parts: <numbers>` | Des morceaux ne sont pas arrivés (les 50 premiers, puis `and <n> more`). | Envoyez-les, puis terminez à nouveau. |
+| `422` | `sha256 mismatch: got <actual>, the client says <expected>` | Le fichier rassemblé n'est pas l'original : un morceau vient d'un autre fichier. | Renvoyez les mauvais morceaux, ou annulez et recommencez. |
 
 ## Routes de lecture
 

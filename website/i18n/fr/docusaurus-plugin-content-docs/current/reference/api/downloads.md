@@ -36,6 +36,8 @@ En-têtes de réponse :
 
 `Range` donne `206 Partial Content` ; `If-Modified-Since` donne `304 Not Modified` quand le fichier n'a pas changé.
 
+**Les gros fichiers** peuvent se télécharger en plusieurs morceaux à la fois, ce qui est plus rapide, et reprendre après une coupure. `localrectl download` le fait de lui-même. Avec un autre outil, demandez un morceau avec `Range: bytes=0-67108863` : la réponse est `206` avec ce morceau seulement. Plusieurs morceaux peuvent être récupérés en même temps. Un morceau au-delà de la fin du fichier répond `416`. Vérifiez le fichier entier avec le sha256 de `release.json` une fois rassemblé.
+
 | Statut | Cause (corps en texte brut) |
 | --- | --- |
 | `404` | Version non publiée, `version` vaut `latest`, nom invalide ou caché (`.x`), fichier absent, répertoire, ou lien symbolique qui sort du répertoire de la version. |

@@ -26,6 +26,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'guides/publish-with-goreleaser',
         'guides/publish-plain-files',
+        'guides/publish-large-files',
         'guides/ci-pipelines',
         'guides/write-registry-yaml',
         'guides/write-changelog',

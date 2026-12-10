@@ -17,6 +17,8 @@ curl -fsS http://localhost:8077/healthz
 
 `/healthz` répond `200` dès que le serveur accepte des requêtes. Il ne demande pas de token et ne lit rien sur le disque. Utilisez-le comme sonde de vie et de disponibilité, comme `HEALTHCHECK` Docker (intégré à l'image), ou comme contrôle du load balancer.
 
+Une sonde réussie n'écrit pas de ligne de log de requête : une sonde chaque seconde n'inonde pas les logs. Elle apparaît avec `--debug`, et une sonde en échec est toujours loguée.
+
 Il ne vérifie pas le disque. Surveillez l'espace libre à part (voir [Quoi surveiller](#quoi-surveiller)).
 
 ## Sortie au démarrage

@@ -17,6 +17,8 @@ curl -fsS http://localhost:8077/healthz
 
 `/healthz` answers `200` as soon as the server accepts requests. It needs no token and reads nothing on disk. Use it as the liveness and readiness probe, the Docker `HEALTHCHECK` (built into the image), or the load balancer check.
 
+A successful probe writes no request log line, so a probe every second does not flood the logs. It shows with `--debug`, and a failed probe is always logged.
+
 It does not check the disk. Watch free space separately (see [What to alert on](#what-to-alert-on)).
 
 ## Startup output

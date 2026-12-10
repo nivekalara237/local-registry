@@ -75,6 +75,7 @@ The full documentation, in English and French, lives in [`website/`](website/REA
 | Try it in 5 minutes | [Quick start](website/docs/getting-started/quick-start.md) |
 | Publish from goreleaser or from CI | [Publish with goreleaser](website/docs/guides/publish-with-goreleaser.md), [CI pipelines](website/docs/guides/ci-pipelines.md) |
 | Publish files without goreleaser | [Publish plain files](website/docs/guides/publish-plain-files.md) |
+| Publish large files (AI models, disk images) | [Publish large files](website/docs/guides/publish-large-files.md) |
 | Install and run the server | [Install](website/docs/operations/install.md), [Configuration](website/docs/operations/configuration.md), [Security](website/docs/operations/security.md) |
 | Integrate with the API | [Consume releases](website/docs/guides/consume-releases.md), [HTTP API reference](website/docs/reference/api/index.md) |
 | Fix a problem | [Troubleshooting](website/docs/troubleshooting.md) |

@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,6 +133,34 @@ func TestLogMiddlewareRecordsStatus(t *testing.T) {
 	}
 	if _, ok := entry["duration"]; !ok {
 		t.Fatalf("log entry has no duration: %v", entry)
+	}
+}
+
+func TestLogMiddlewareQuietHealthProbe(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(old) })
+	ok := logMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	failing := logMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	probe := func() *http.Request { return httptest.NewRequest(http.MethodGet, "/healthz", nil) }
+
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil))) // info level, as without --debug
+	ok.ServeHTTP(httptest.NewRecorder(), probe())
+	if buf.Len() != 0 {
+		t.Fatalf("successful probe logged at the info level: %s", buf.String())
+	}
+	failing.ServeHTTP(httptest.NewRecorder(), probe())
+	if !strings.Contains(buf.String(), `"status":503`) {
+		t.Fatalf("failed probe not logged: %q", buf.String())
+	}
+
+	buf.Reset()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))) // --debug
+	ok.ServeHTTP(httptest.NewRecorder(), probe())
+	if !strings.Contains(buf.String(), `"level":"DEBUG"`) || !strings.Contains(buf.String(), `"path":"/healthz"`) {
+		t.Fatalf("probe not logged with --debug: %q", buf.String())
 	}
 }
 

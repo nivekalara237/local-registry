@@ -8,7 +8,7 @@ Every error of a JSON route is a status code and a body `{"error": "<message>"}`
 
 ## Authentication
 
-Upload routes only (`PUT …/files/{name}`, `POST …/publish`).
+Upload routes only (`PUT …/files/{name}`, `POST …/publish`, and the routes of a large file upload).
 
 | Status | Message | Cause | Fix |
 | --- | --- | --- | --- |
@@ -90,6 +90,29 @@ Raised by `POST …/publish`, in this order. Nothing is published; staging is ke
 | `422` | `<name> is uploaded but artifacts.json does not list it` | With `artifacts.json`, a staged file it does not publish. | Remove the cause: list the file (`release.extra_files`) or do not upload it. |
 | `422` | `no artifact to publish: upload at least one file besides registry.yaml` | Only the card, notes, metadata, checksums or attachments were staged. | Upload the files of the release. |
 | `500` | `internal error` | Disk or permission error. When the server log says `version published but latest not updated` or `version published but index.json not updated`, the version **is** published. | Read the server log; see [Upload rules](./upload-rules.md). |
+
+## Large file upload
+
+Raised by the routes of a [large file upload](../guides/publish-large-files.md) (`…/uploads`). The checks of the names, of the published version and of the quotas above apply too. When finishing fails, nothing is lost: the pieces received are kept.
+
+| Status | Message | Cause | Fix |
+| --- | --- | --- | --- |
+| `400` | `invalid JSON body: …` | The body of the announce or of the finish is not valid JSON. | Send `{"name": …, "size": …}` or `{"sha256": …}`. |
+| `400` | `size must be positive` | The announced size is missing or zero. | Send the size of the file, in bytes. |
+| `413` | `file exceeds <bytes> bytes` | The file is larger than `max-chunked-upload-mb`. | Raise `max-chunked-upload-mb`. |
+| `422` | `<name> is sent with PUT …/files/<name>` | `registry.yaml`, `CHANGELOG.md`, `artifacts.json` and `metadata.json` cannot be sent in pieces. | Send them with `PUT …/files/{name}`. |
+| `429` | `too many upload sessions in progress` | `max-upload-sessions` large uploads are running. | Finish or cancel some, or raise `max-upload-sessions`. |
+| `404` | `upload session not found` | The upload expired (`upload-session-ttl`), was finished or cancelled, or belongs to another version. | Start the upload again. |
+| `400` | `part number must be between 1 and <n>` | No such piece. | Send pieces 1 to `parts_count`. |
+| `411` | `Content-Length is required: part <n> is <bytes> bytes` | The piece was sent without its size. | Send a `Content-Length` (curl `-T` does). |
+| `400` | `part <n> must be <bytes> bytes, not <bytes>` | The piece has the wrong size. | Cut the file in pieces of `part_size` bytes. |
+| `400` | `X-Checksum-Sha256 is required: the hex sha256 of the part` | The sha256 of the piece is missing. | Send it in `X-Checksum-Sha256`. |
+| `422` | `sha256 mismatch for part <n>: got <actual>, X-Checksum-Sha256 says <expected>` | The piece was damaged on the way. | Send it again. |
+| `409` | `part <n> is being uploaded` | The same piece is already arriving, or finishing was asked while a piece arrives. | Wait, then retry. |
+| `409` | `the upload session is being completed` | The upload is being finished. | Wait for the answer of the finish. |
+| `400` | `sha256 is required: the hex sha256 of the whole file` | The sha256 of the file is missing. | Send `{"sha256": …}`. |
+| `422` | `missing parts: <numbers>` | Some pieces did not arrive (the first 50, then `and <n> more`). | Send them, then finish again. |
+| `422` | `sha256 mismatch: got <actual>, the client says <expected>` | The reassembled file is not the original: a piece comes from another file. | Send the wrong pieces again, or cancel and start again. |
 
 ## Read routes
 

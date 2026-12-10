@@ -50,6 +50,10 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 | `--max-staging-mb` | `LOCAL_REGISTRY_MAX_STAGING_MB` | `10240` | Bytes staged for all versions together, MiB. `0`: no limit. |
 | `--min-free-mb` | `LOCAL_REGISTRY_MIN_FREE_MB` | `1024` | Disk space an upload must leave free, MiB. `0`: no check. |
 | `--staging-ttl` | `LOCAL_REGISTRY_STAGING_TTL` | `24h` | Purge staged versions untouched for this long. A Go duration: `0` (never) or at least `1h`. |
+| `--max-chunked-upload-mb` | `LOCAL_REGISTRY_MAX_CHUNKED_UPLOAD_MB` | `1048576` | Largest file of a [large file upload](../guides/publish-large-files.md), MiB (1 TiB). |
+| `--max-upload-sessions` | `LOCAL_REGISTRY_MAX_UPLOAD_SESSIONS` | `32` | Large file uploads running at once, for the whole registry. |
+| `--upload-session-ttl` | `LOCAL_REGISTRY_UPLOAD_SESSION_TTL` | `0` | How long an interrupted large file upload is kept. `0`: as long as `staging-ttl`. Otherwise at least `1h`. |
+| `--upload-part-mb` | `LOCAL_REGISTRY_UPLOAD_PART_MB` | `64` | Size of the pieces of a large file, MiB. The default suits most networks. |
 | `--audit-log` | `LOCAL_REGISTRY_AUDIT_LOG` | `<asset-path>/bin.local/audit.log` | Audit log file. Refused inside `bin.local/assets/` or `assets/`, which are downloadable. |
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Address clients reach the server at, such as `https://registry.corp.example` (a path prefix is allowed). Makes the download URLs the server writes absolute. Empty: relative URLs. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false`: generate a random upload token at startup when none is configured. |
@@ -202,6 +206,8 @@ Any error stops the program before it starts, with exit code `2`, `Error: <messa
 | `tls-cert and tls-key go together` | Only one of the two is set. |
 | `<setting> cannot be negative` | A negative quota. |
 | `staging-ttl must be 0 or at least 1h0m0s` | The purge could delete an upload still running: uploads may last 30 minutes. |
+| `upload-session-ttl must be 0 or at least 1h0m0s: a part may take 30 min` | A piece may take up to 30 minutes: a shorter delay could delete an upload still running. |
+| `upload-part-mb must be at least 1` (same for `max-chunked-upload-mb`, `max-upload-sessions`) | Use a value of 1 or more. |
 | `audit-log <file> would be downloadable: put it outside bin.local/assets and assets` | Audit log inside a public tree. |
 | `public-url "<url>" must be an http or https URL with no user, query or fragment, such as https://registry.corp.example` | Invalid `--public-url`. |
 | `<setting>: "<value>" is not a whole number` | Unparsable number from the environment or the file. |
