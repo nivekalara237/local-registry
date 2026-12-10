@@ -31,9 +31,10 @@ func newestModTime(ctx context.Context, b storage.AbstractBackend, prefix string
 	return newest, nil
 }
 
-// PurgeStaleUploads removes the staged versions nobody touched for longer than ttl, and the
-// temporary files and upload parts an interrupted server left behind. Each removal is audited.
-func PurgeStaleUploads(reg *core.Registry, ttl time.Duration, now time.Time) {
+// PurgeStaleUploads removes the staged versions nobody touched for longer than ttl, the upload
+// sessions inactive for longer than sessionTTL (<= 0: never), and the temporary files and upload
+// parts an interrupted server left behind. Each removal is audited.
+func PurgeStaleUploads(reg *core.Registry, ttl, sessionTTL time.Duration, now time.Time) {
 	reg.UploadMu.Lock()
 	defer reg.UploadMu.Unlock()
 
@@ -79,6 +80,7 @@ func PurgeStaleUploads(reg *core.Registry, ttl time.Duration, now time.Time) {
 	}
 
 	purgeOrphans(ctx, reg, ttl, now)
+	purgeSessions(reg, sessionTTL, now)
 
 	removed := 0
 	// Parts of uploads an interrupted server did not copy into staging (object stores only).
@@ -151,17 +153,49 @@ func purgeOrphans(ctx context.Context, reg *core.Registry, ttl time.Duration, no
 	}
 }
 
-// RunPurger purges at once, then every min(ttl/2, 1h), until ctx is done.
-func RunPurger(ctx context.Context, reg *core.Registry, ttl time.Duration) {
-	PurgeStaleUploads(reg, ttl, time.Now())
-	t := time.NewTicker(min(ttl/2, time.Hour))
+// purgeSessions removes the upload sessions whose directory was not touched for longer than
+// sessionTTL. A part being received touches its session when it starts and ends, and lasts at
+// most the 30 min upload timeout, less than sessionTTL: an active session is never removed.
+// It runs under UploadMu, as the rest of the purge.
+func purgeSessions(reg *core.Registry, sessionTTL time.Duration, now time.Time) {
+	if sessionTTL <= 0 {
+		return
+	}
+	dir := reg.Layout.UploadSessionsDir()
+	entries, _ := os.ReadDir(dir)
+	removed := 0
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil || !e.IsDir() || now.Sub(info.ModTime()) <= sessionTTL {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			slog.Error("upload session purge failed", "upload_id", e.Name(), "error", err)
+			continue
+		}
+		removed++
+	}
+	if removed > 0 {
+		reg.Audit.Record(nil, "upload_session_purged", map[string]any{"sessions": removed})
+	}
+}
+
+// RunPurger purges at once, then every half of the shortest positive ttl, at most every hour,
+// until ctx is done.
+func RunPurger(ctx context.Context, reg *core.Registry, ttl, sessionTTL time.Duration) {
+	PurgeStaleUploads(reg, ttl, sessionTTL, time.Now())
+	every := ttl
+	if sessionTTL > 0 {
+		every = min(every, sessionTTL)
+	}
+	t := time.NewTicker(min(every/2, time.Hour))
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			PurgeStaleUploads(reg, ttl, now)
+			PurgeStaleUploads(reg, ttl, sessionTTL, now)
 		}
 	}
 }

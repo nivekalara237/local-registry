@@ -55,6 +55,18 @@ type UploadConfig struct {
 	// StagingTTL is how long a staged version may sit untouched before it is purged.
 	// The purge runs while ServeContext serves. It should exceed the 30 min upload timeout.
 	StagingTTL time.Duration
+	// PartSize is the reference size of a part of an upload session, in bytes; 0 means
+	// DefaultPartSize. A session uses a larger part when the file would need more than 10000.
+	PartSize int64
+	// MaxChunkedFileSize caps one file sent by an upload session; 0 means
+	// DefaultMaxChunkedFileSize. MaxFileSize stays the limit of PUT …/files/{name}.
+	MaxChunkedFileSize int64
+	// MaxOpenSessions caps the upload sessions open at once (429 beyond); 0 means
+	// DefaultMaxOpenSessions.
+	MaxOpenSessions int
+	// SessionTTL is how long an upload session may sit inactive before it is purged; 0 means
+	// StagingTTL. It should exceed the 30 min upload timeout, a part may take that long.
+	SessionTTL time.Duration
 	// PublicURL is the server's address as clients reach it, such as https://registry.example.com
 	// behind a reverse proxy. Publishing writes it before each download path in artifacts.json;
 	// empty, the paths stay relative (/{product}/artifacts/{version}/files/{name}).
@@ -81,7 +93,27 @@ func (cfg UploadConfig) WithDefaults() UploadConfig {
 	if cfg.StagingTTL == 0 {
 		cfg.StagingTTL = regfs.DefaultStagingTTL
 	}
+	if cfg.PartSize <= 0 {
+		cfg.PartSize = DefaultPartSize
+	}
+	if cfg.MaxChunkedFileSize <= 0 {
+		cfg.MaxChunkedFileSize = DefaultMaxChunkedFileSize
+	}
+	if cfg.MaxOpenSessions <= 0 {
+		cfg.MaxOpenSessions = DefaultMaxOpenSessions
+	}
+	if cfg.SessionTTL == 0 {
+		cfg.SessionTTL = cfg.StagingTTL
+	}
 	return cfg
+}
+
+// limitsWithFileSize is limits with maxFileSize as the per-file limit: an upload session
+// allows larger files than PUT.
+func (cfg UploadConfig) limitsWithFileSize(maxFileSize int64) regfs.Limits {
+	limits := cfg.limits()
+	limits.MaxFileSize = maxFileSize
+	return limits
 }
 
 // limits are the staging quotas of cfg, as the staging budget applies them.
@@ -96,9 +128,10 @@ func (cfg UploadConfig) limits() regfs.Limits {
 
 // uploader serves the upload routes of one registry with one configuration.
 type uploader struct {
-	reg *core.Registry
-	cfg UploadConfig
-	tid string // token_id of cfg.Token, recorded as publishedBy
+	reg      *core.Registry
+	cfg      UploadConfig
+	tid      string // token_id of cfg.Token, recorded as publishedBy
+	sessions *sessionRegistry
 }
 
 // AddUploadRoutes registers the two-step upload of a release, and the download of its files:
@@ -120,19 +153,28 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 	if cfg.Token != "" {
 		tid = audit.TokenID(cfg.Token)
 	}
-	zuploader := &uploader{reg: reg, cfg: cfg, tid: tid}
-	// refused audits and answers a request that failed after authentication.
-	refused := func(w http.ResponseWriter, r *http.Request, event string, err error) {
+	zuploader := &uploader{reg: reg, cfg: cfg, tid: tid, sessions: newSessionRegistry()}
+	// refusedWith audits and answers a request that failed after authentication; extra adds
+	// or replaces fields of the audit event.
+	refusedWith := func(w http.ResponseWriter, r *http.Request, event string, err error, extra map[string]any) {
 		status, msg := core.ErrorStatus(err)
 		if status >= 500 {
 			msg = err.Error() // the audit log is private: keep the cause
 		}
-		zuploader.reg.Audit.Record(r, event, map[string]any{
+		fields := map[string]any{
 			"product": r.PathValue("product"), "version": r.PathValue("version"), "name": r.PathValue("name"),
 			"status": status, "error": msg, "token_id": tid,
-		})
+		}
+		for k, v := range extra {
+			fields[k] = v
+		}
+		zuploader.reg.Audit.Record(r, event, fields)
 		core.WriteError(w, r, err)
 	}
+	refused := func(w http.ResponseWriter, r *http.Request, event string, err error) {
+		refusedWith(w, r, event, err, nil)
+	}
+	zuploader.addSessionRoutes(refusedWith)
 
 	reg.Mux.HandleFunc("PUT /{product}/artifacts/{version}/files/{name}", func(w http.ResponseWriter, r *http.Request) {
 		if err := authorize(cfg, r); err != nil {
@@ -214,8 +256,8 @@ func (s *uploader) target(r *http.Request) (product, version, final, staging str
 	if !core.ValidName(product) || !core.ValidName(version) || version == "latest" {
 		return "", "", "", "", core.Errorf(http.StatusBadRequest, "invalid product or version name")
 	}
-	if product == reservedProduct {
-		return "", "", "", "", core.Errorf(http.StatusBadRequest, "product name %s is reserved", reservedProduct)
+	if reservedProduct(product) {
+		return "", "", "", "", core.Errorf(http.StatusBadRequest, "product name %s is reserved", product)
 	}
 	if reservedFile(version) { // its directory would take the place of a product file
 		return "", "", "", "", core.Errorf(http.StatusBadRequest, "version name %s is reserved", version)
@@ -258,7 +300,7 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 	cfg := s.cfg
 	ctx := r.Context()
 	l := s.reg.Layout
-	store, stagingStore := l.Store(), l.Staging()
+	store := l.Store()
 	product, version, final, staging, err := s.target(r)
 	if err != nil {
 		return nil, err
@@ -334,7 +376,21 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 			return nil, err
 		}
 	}
-	opts := storage.PutOptions{Sha256: sum}
+	return s.stageFile(ctx, product, version, final, staging, name, tmp.Name(), size, sum, cfg.MaxFileSize)
+}
+
+// stageFile moves the verified local file at localPath, of fileSize bytes and fileSha256 sum,
+// into the staging of product/version under fileName. It is the one path into staging, shared
+// by PUT …/files/{name} and the completion of an upload session. maxFileSize is the per-file
+// limit of the quotas, checked again under the upload lock with the other quotas: uploads may
+// have landed meanwhile. On disk, localPath is renamed into staging; on an object store, it is
+// sent to a part key before the lock, then copied into place server-side.
+func (s *uploader) stageFile(ctx context.Context, product, version, finalKey, stagingKey, fileName, localPath string,
+	fileSize int64, fileSha256 string, maxFileSize int64) (*putResult, error) {
+	l := s.reg.Layout
+	store, stagingStore := l.Store(), l.Staging()
+	file := path.Join(product, version, fileName)
+	opts := storage.PutOptions{Sha256: fileSha256}
 
 	// Sending the file to an object store takes as long as the upload itself: it goes to a part
 	// key before the lock, so other uploads and publications go on meanwhile. Under the lock,
@@ -342,7 +398,7 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 	part := ""
 	if !stagingStore.Caps().AtomicRename {
 		part = path.Join(l.UploadPartsKey(), rand.Text())
-		if err := putLocalFile(ctx, stagingStore, part, file, tmp.Name(), size, opts); err != nil {
+		if err := putLocalFile(ctx, stagingStore, part, file, localPath, fileSize, opts); err != nil {
 			return nil, err
 		}
 		defer func() { _ = stagingStore.Delete(context.WithoutCancel(ctx), part) }()
@@ -350,48 +406,49 @@ func (s *uploader) putFile(w http.ResponseWriter, r *http.Request) (*putResult, 
 
 	lockUpload(ctx, s.reg, "upload", file)
 	defer s.reg.UploadMu.Unlock()
-	if published, err := isPublished(ctx, store, final); err != nil || published {
+	if published, err := isPublished(ctx, store, finalKey); err != nil || published {
 		if err != nil {
 			return nil, err
 		}
 		return nil, errPublished(product, version)
 	}
 	// Other uploads may have landed while this one streamed: check the quotas again, for good.
-	if b, err = regfs.UploadBudget(ctx, cfg.limits(), l, product, version, staging, name); err != nil {
+	budget, err := regfs.UploadBudget(ctx, s.cfg.limitsWithFileSize(maxFileSize), l, product, version, stagingKey, fileName)
+	if err != nil {
 		return nil, err
 	}
-	if size > b.Limit {
-		return nil, b.TooLarge
+	if fileSize > budget.Limit {
+		return nil, budget.TooLarge
 	}
-	if name == artifactsFile {
-		if err := checkUploadedArtifacts(ctx, stagingStore, tmp.Name(), staging, size); err != nil {
+	if fileName == artifactsFile {
+		if err := checkUploadedArtifacts(ctx, stagingStore, localPath, stagingKey, fileSize); err != nil {
 			return nil, err
 		}
 		// Left by a publish that failed after its rewrite: it would shadow this upload.
-		if err := stagingStore.Delete(ctx, path.Join(staging, originalArtifactsFile)); err != nil {
+		if err := stagingStore.Delete(ctx, path.Join(stagingKey, originalArtifactsFile)); err != nil {
 			return nil, err
 		}
-		l.StagingUsage().Remove(staging, originalArtifactsFile)
+		l.StagingUsage().Remove(stagingKey, originalArtifactsFile)
 	}
-	dst := path.Join(staging, name)
-	replaced, err := storage.Exists(ctx, stagingStore, dst)
+	destination := path.Join(stagingKey, fileName)
+	replaced, err := storage.Exists(ctx, stagingStore, destination)
 	if err != nil {
 		return nil, err
 	}
 
 	if part != "" {
-		err = stagingStore.Copy(ctx, part, dst)
+		err = stagingStore.Copy(ctx, part, destination)
 	} else {
-		err = stagingStore.PutFile(ctx, dst, tmp.Name(), opts)
+		err = stagingStore.PutFile(ctx, destination, localPath, opts)
 	}
 	if err != nil {
 		l.StagingUsage().Reset() // the file may be half there: list it again
 		return nil, err
 	}
-	l.StagingUsage().Set(staging, name, size)
-	slog.DebugContext(ctx, "upload staged", "file", file, "size", size, "replaced", replaced)
+	l.StagingUsage().Set(stagingKey, fileName, fileSize)
+	slog.DebugContext(ctx, "upload staged", "file", file, "size", fileSize, "replaced", replaced)
 
-	return &putResult{Name: name, Size: size, Sha256: sum, replaced: replaced}, nil
+	return &putResult{Name: fileName, Size: fileSize, Sha256: fileSha256, replaced: replaced}, nil
 }
 
 type publishResult struct {

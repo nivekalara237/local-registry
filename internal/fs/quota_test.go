@@ -107,6 +107,8 @@ func TestUploadConfigDefaults(t *testing.T) {
 	want := endpoints.UploadConfig{
 		MaxFileSize: endpoints.DefaultMaxFileSize, MaxVersionSize: regfs.DefaultMaxVersionSize, MaxVersionFiles: regfs.DefaultMaxVersionFiles,
 		MaxStagingSize: regfs.DefaultMaxStagingSize, MinFreeSpace: regfs.DefaultMinFreeSpace, StagingTTL: regfs.DefaultStagingTTL,
+		PartSize: endpoints.DefaultPartSize, MaxChunkedFileSize: endpoints.DefaultMaxChunkedFileSize,
+		MaxOpenSessions: endpoints.DefaultMaxOpenSessions, SessionTTL: regfs.DefaultStagingTTL, // sessions follow the staging
 	}
 	if got != want {
 		t.Fatalf("defaults = %+v", got)

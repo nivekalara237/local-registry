@@ -133,14 +133,18 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 		server.SetAuditLog(a)
 	}
 	server.AddUploadRoutes(localregistry.UploadConfig{
-		Token:           args.uploadToken,
-		MaxFileSize:     args.maxUploadMB << 20,
-		MaxVersionSize:  limit(args.maxVersionMB << 20),
-		MaxVersionFiles: limit(args.maxVersionFiles),
-		MaxStagingSize:  limit(args.maxStagingMB << 20),
-		MinFreeSpace:    limit(args.minFreeMB << 20),
-		StagingTTL:      limit(args.stagingTTL),
-		PublicURL:       args.publicURL,
+		Token:              args.uploadToken,
+		MaxFileSize:        args.maxUploadMB << 20,
+		MaxVersionSize:     limit(args.maxVersionMB << 20),
+		MaxVersionFiles:    limit(args.maxVersionFiles),
+		MaxStagingSize:     limit(args.maxStagingMB << 20),
+		MinFreeSpace:       limit(args.minFreeMB << 20),
+		StagingTTL:         limit(args.stagingTTL),
+		PartSize:           args.uploadPartMB << 20,
+		MaxChunkedFileSize: args.maxChunkedUploadMB << 20,
+		MaxOpenSessions:    args.maxUploadSessions,
+		SessionTTL:         args.uploadSessionTTL, // 0: as StagingTTL
+		PublicURL:          args.publicURL,
 	})
 
 	// curl --request GET localhost:8077/assets/binary/vcs-gitlab-latest -o  bitlab.bin

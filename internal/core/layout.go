@@ -269,6 +269,13 @@ func (l Layout) UploadsDir() string {
 	return l.abs(l.UploadsKey())
 }
 
+// UploadSessionsDir holds one directory per upload session (a large file sent in parts): its
+// description, the file being assembled and a marker per part received. It is inside
+// UploadTmpDir, on the same filesystem as the staging, so a completed file is renamed into it.
+func (l Layout) UploadSessionsDir() string {
+	return filepath.Join(l.UploadTmpDir(), "sessions")
+}
+
 // UploadTmpDir receives request bodies while they stream in, before they move to a StagingDir.
 // It sits on the same filesystem as the staging and published trees, so moves are renames.
 func (l Layout) UploadTmpDir() string {

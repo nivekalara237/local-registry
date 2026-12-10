@@ -316,6 +316,46 @@ func TestConfigCommand(t *testing.T) {
 	}
 }
 
+func TestUploadSessionSettings(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	r := runCLI(t, "serve", "--asset-path", dir)
+	if a := r.served; r.code != 0 || a.uploadPartMB != 64 || a.maxChunkedUploadMB != 1<<20 || a.maxUploadSessions != 32 || a.uploadSessionTTL != 0 {
+		t.Fatalf("defaults: code %d, %+v", r.code, r.served)
+	}
+	t.Setenv("LOCAL_REGISTRY_MAX_UPLOAD_SESSIONS", "4")
+	r = runCLI(t, "serve", "--asset-path", dir, "--upload-part-mb", "16", "--max-chunked-upload-mb", "500000", "--upload-session-ttl", "2h")
+	if a := r.served; r.code != 0 || a.uploadPartMB != 16 || a.maxChunkedUploadMB != 500000 || a.maxUploadSessions != 4 || a.uploadSessionTTL != 2*time.Hour {
+		t.Fatalf("flags: code %d, stderr %s, %+v", r.code, r.stderr, r.served)
+	}
+	for _, c := range []struct {
+		args []string
+		msg  string
+	}{
+		{[]string{"--upload-part-mb", "0"}, "upload-part-mb must be at least 1"},
+		{[]string{"--max-chunked-upload-mb", "0"}, "max-chunked-upload-mb must be at least 1"},
+		{[]string{"--max-upload-sessions", "0"}, "max-upload-sessions must be at least 1"},
+		{[]string{"--upload-session-ttl", "10m"}, "upload-session-ttl must be 0 or at least 1h0m0s"},
+		{[]string{"--upload-session-ttl", "soon"}, "upload-session-ttl"},
+	} {
+		if r := runCLI(t, append([]string{"serve", "--asset-path", dir}, c.args...)...); r.code != 2 || !strings.Contains(r.stderr, c.msg) {
+			t.Errorf("%v: code %d, stderr %q", c.args, r.code, r.stderr)
+		}
+	}
+	// From the environment, the value is only checked once read.
+	t.Setenv("LOCAL_REGISTRY_UPLOAD_SESSION_TTL", "soon")
+	if r := runCLI(t, "serve", "--asset-path", dir); r.code != 2 || !strings.Contains(r.stderr, `upload-session-ttl: "soon" is not a duration`) {
+		t.Errorf("ttl from the environment: code %d, stderr %q", r.code, r.stderr)
+	}
+	t.Setenv("LOCAL_REGISTRY_UPLOAD_SESSION_TTL", "")
+	r = runCLI(t, "config", "--asset-path", dir)
+	for _, want := range []string{"upload-part-mb", "max-chunked-upload-mb", "1048576", "max-upload-sessions", "env LOCAL_REGISTRY_MAX_UPLOAD_SESSIONS", "upload-session-ttl"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("config output lacks %q:\n%s", want, r.stdout)
+		}
+	}
+}
+
 func TestRedirectDownloadsSetting(t *testing.T) {
 	cleanEnv(t)
 	dir := t.TempDir()
