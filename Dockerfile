@@ -1,6 +1,6 @@
 # Runtime image of local-registry. goreleaser (dockers_v2) builds it: the build context holds
 # the compiled binary at <os>/<arch>/local-registry, so nothing is compiled here.
-FROM alpine:3.24
+FROM alpine:3.25
 
 ARG TARGETPLATFORM
 
