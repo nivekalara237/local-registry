@@ -87,12 +87,12 @@ jobs:
       - name: -ui image build context
         run: |
           mkdir -p ctx-ui/linux/amd64 ctx-ui/internal/webapp/build
-          cp Dockerfile.ui LICENSE NOTICE ctx-ui/
+          cp DockerfileUI LICENSE NOTICE ctx-ui/
           cp internal/webapp/build/LICENSE internal/webapp/build/NOTICE internal/webapp/build/THIRD-PARTY-LICENSES \
             ctx-ui/internal/webapp/build/
           cp dist/local-registry-ui_linux_amd64_v1/local-registry ctx-ui/linux/amd64/
       - name: build -ui image linux/amd64
-        run: docker buildx build --platform linux/amd64 --load -f ctx-ui/Dockerfile.ui -t local-registry:ci-ui ctx-ui
+        run: docker buildx build --platform linux/amd64 --load -f ctx-ui/DockerfileUI -t local-registry:ci-ui ctx-ui
       - name: -ui smoke test (API 8077, interface 3000)
         run: |
           docker run -d --name lrs -p 18077:8077 -p 13000:3000 local-registry:ci-ui
