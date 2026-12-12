@@ -23,7 +23,7 @@ Quelle que soit la méthode choisie, prévoyez les trois éléments suivants :
 
 Chaque release GitHub fournit des archives pour Linux, macOS et Windows, en architectures amd64 et arm64.
 
-Chaque release a deux builds. `local-registry_…` est le serveur seul. `local-registry-standalone_…` sert aussi l'[interface web](./web-interface.md) sur le port `3000` ; il contient les mêmes fichiers, plus les licences de l'interface dans `licenses/localreui/`. Remplacez `local-registry_` par `local-registry-standalone_` dans les commandes ci-dessous pour l'installer.
+Chaque release a deux builds. `local-registry_…` est le serveur seul. `local-registry-ui_…` sert aussi l'[interface web](./web-interface.md) sur le port `3000` ; il contient les mêmes fichiers, plus les licences de l'interface dans `licenses/localreui/`. Remplacez `local-registry_` par `local-registry-ui_` dans les commandes ci-dessous pour l'installer.
 
 Chaque archive contient le binaire `local-registry`, le README, la spécification `local-registry/v1`, le schéma JSON de `registry.yaml`, les deux scripts d'upload, ainsi que les fichiers `LICENSE` et `NOTICE`.
 
@@ -65,10 +65,17 @@ Basée sur Alpine, elle s'exécute avec l'utilisateur `registry` (UID et GID `10
 | `X.Y` | Dernier correctif disponible d'une version mineure. Seules les releases stables sont prises en compte. |
 | `latest` | Dernière release stable. Les préversions (`-rc.N`) ne modifient jamais ce tag. |
 
-L'image `local-registry-standalone`, avec les mêmes tags, sert aussi l'[interface web](./web-interface.md) sur le port `3000` :
+La même image avec l'[interface web](./web-interface.md) sur le port `3000` a les mêmes tags suivis de `-ui` :
+
+| Tag | Signification |
+| --- | --- |
+| `X.Y.Z-ui` | Une version exacte, avec l'interface web. |
+| `X.Y-ui` | Le dernier correctif d'une version mineure, avec l'interface web. Releases stables uniquement. |
+| `ui` | La dernière release stable, avec l'interface web. |
+
 
 ```sh
-docker run -d -p 8077:8077 -p 3000:3000 -v registry-data:/data ghcr.io/nivekalara237/local-registry-standalone:X.Y.Z
+docker run -d -p 8077:8077 -p 3000:3000 -v registry-data:/data ghcr.io/nivekalara237/local-registry:X.Y.Z-ui
 ```
 
 Son contrôle de santé interroge les deux ports. Si l'on y accède par d'autres adresses que `localhost`, réglez `ui.public-url` et `ui.api-url` dans un fichier de configuration.

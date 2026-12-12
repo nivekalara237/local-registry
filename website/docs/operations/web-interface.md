@@ -10,10 +10,10 @@ The web interface lets people browse the catalogue in a browser: search the prod
 
 | Build | Binary and image | What runs |
 | --- | --- | --- |
-| **Standalone** | `local-registry-standalone_<version>_<os>_<arch>`, image `local-registry-standalone` | The API on port `8077` and the interface on port `3000`, from one binary. |
-| **Server only** | `local-registry_<version>_<os>_<arch>`, image `local-registry` | The API alone. Deploy an interface elsewhere if you need one, for example one interface for several servers. |
+| **With the interface** (`-ui`) | `local-registry-ui_<version>_<os>_<arch>`, image `local-registry:<version>-ui` | The API on port `8077` and the interface on port `3000`, from one binary. |
+| **Server only** | `local-registry_<version>_<os>_<arch>`, image `local-registry:<version>` | The API alone. Deploy an interface elsewhere if you need one, for example one interface for several servers. |
 
-Both builds share the same code and settings. The interface is embedded in the standalone binary when it is built; the server-only binary holds none.
+Both builds share the same code and settings. The interface is embedded in the `-ui` binary when it is built; the server-only binary holds none.
 
 At startup, the server tells which mode it runs in, and why:
 
@@ -22,21 +22,21 @@ INFO web interface on url=http://localhost:3000 api=http://localhost:8077 cors=[
 INFO web interface off: API only reason="this binary holds no web interface" cors=[]
 ```
 
-`local-registry config` prints the same as its last line, `mode`: `standalone` or `server-only`.
+`local-registry config` prints the same as its last line, `mode`: `with-ui` or `server-only`.
 
 A server-only binary never fails because of the interface settings: it ignores them and serves the API.
 
-## Run the standalone build
+## Run the build with the interface
 
 ```sh
-local-registry-standalone serve --asset-path /srv/registry
+local-registry serve --asset-path /srv/registry   # from the local-registry-ui archive
 # API:       http://localhost:8077
 # Interface: http://localhost:3000
 ```
 
 ```sh
 docker run -d -p 8077:8077 -p 3000:3000 -v registry-data:/data \
-  ghcr.io/nivekalara237/local-registry-standalone:<version>
+  ghcr.io/nivekalara237/local-registry:<version>-ui
 ```
 
 The interface and the API are two origins for the browser (two ports): the interface reads the API from another origin. The server allows that by default for its own interface (see [CORS](#cors)).
@@ -60,7 +60,7 @@ cors:
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `--disable-ui` (`LOCAL_REGISTRY_DISABLE_UI`) | `false` | `true`: the standalone binary serves the API only. Wins over `ui.enable`. |
+| `--disable-ui` (`LOCAL_REGISTRY_DISABLE_UI`) | `false` | `true`: the `-ui` binary serves the API only. Wins over `ui.enable`. |
 | `ui.enable` | `true` | `false`: same as `--disable-ui`, from the file. |
 | `ui.host` | `address` | Address the interface listens on. |
 | `ui.port` | `3000` | Port of the interface, 1 to 65535, other than `port`. |
@@ -117,7 +117,7 @@ ui:
 
 A page can read an API from another origin only if the API allows it. The server sends the CORS headers to the origins of `cors.allowed-origins`:
 
-- **Standalone, without `cors.allowed-origins`:** the API allows its own interface, `ui.public-url`.
+- **`-ui` build, without `cors.allowed-origins`:** the API allows its own interface, `ui.public-url`.
 - **Server only, without `cors.allowed-origins`:** no origin is allowed.
 - **With `cors.allowed-origins`:** exactly these origins. Add the interface's own origin to the list if it must keep working. `allowed-origins: []` allows none.
 
@@ -148,7 +148,7 @@ Only `GET` and `HEAD` are allowed. Each answer carries a `Content-Security-Polic
 
 Each server has its own `/healthz`: `http://<host>:8077/healthz` for the API and `http://<host>:3000/healthz` for the interface. If one of the two servers fails, the other stops too, and the process exits with code `1`.
 
-The `local-registry-standalone` image checks both. If you change `ui.port`, or turn the interface off with `ui.enable: false`, give the container its own health check. `LOCAL_REGISTRY_DISABLE_UI=true` is taken into account.
+The `local-registry:<version>-ui` image checks both. If you change `ui.port`, or turn the interface off with `ui.enable: false`, give the container its own health check. `LOCAL_REGISTRY_DISABLE_UI=true` is taken into account.
 
 ## Related
 

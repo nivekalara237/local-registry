@@ -19,9 +19,9 @@ builds:
       - -s -w -X main.version={{ .Tag }}
     mod_timestamp: "{{ .CommitTimestamp }}"
 
-  # Standalone: the same binary with the web interface embedded (-tags webapp). The CI runs
+  # With the web interface (-ui): the same binary with localreui embedded (-tags webapp). The CI runs
   # scripts/fetch-webapp.sh first, which extracts localreui into internal/webapp/build.
-  - id: local-registry-standalone
+  - id: local-registry-ui
     main: ./cmd
     binary: local-registry
     tags: [webapp]
@@ -53,13 +53,13 @@ archives:
       - scripts/upload.sh
       - scripts/publish-to-local-registry.sh
 
-  - id: standalone
-    ids: [local-registry-standalone]
+  - id: ui
+    ids: [local-registry-ui]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
         formats: [zip]
-    name_template: "{{ .ProjectName }}-standalone_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    name_template: "{{ .ProjectName }}-ui_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
       - NOTICE
@@ -127,9 +127,10 @@ dockers_v2:
       org.opencontainers.image.source: https://github.com/nivekalara237/local-registry
       org.opencontainers.image.url: https://github.com/nivekalara237/local-registry
 
-  - id: docker-image-standalone
-    ids: [local-registry-standalone]
-    dockerfile: DockerfileStandalone
+  # Same image repositories as the server alone, tags suffixed -ui: local-registry:1.4.1-ui.
+  - id: docker-image-ui
+    ids: [local-registry-ui]
+    dockerfile: DockerfileUI
     extra_files:
       - LICENSE
       - NOTICE
@@ -137,21 +138,21 @@ dockers_v2:
       - internal/webapp/build/NOTICE
       - internal/webapp/build/THIRD-PARTY-LICENSES
     images:
-      - "docker.io/{{ .Env.DOCKERHUB_USERNAME }}/local-registry-standalone"
-      - "ghcr.io/nivekalara237/local-registry-standalone"
+      - "docker.io/{{ .Env.DOCKERHUB_USERNAME }}/local-registry"
+      - "ghcr.io/nivekalara237/local-registry"
     tags:
-      - "{{ .Version }}"
-      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
-      - "{{ if not .Prerelease }}latest{{ end }}"
+      - "{{ .Version }}-ui"
+      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}-ui{{ end }}"
+      - "{{ if not .Prerelease }}ui{{ end }}"
     platforms: [linux/amd64, linux/arm64]
     sbom: true
     annotations:
-      org.opencontainers.image.title: local-registry-standalone
-      org.opencontainers.image.description: local-registry server embedding its web interface
+      org.opencontainers.image.title: local-registry with web interface
+      org.opencontainers.image.description: local-registry server (API on 8077) with its web interface (localreui, on 3000)
       org.opencontainers.image.licenses: Apache-2.0
       org.opencontainers.image.version: "{{ .Version }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
-      org.opencontainers.image.name: "{{ .ProjectName }}-standalone"
+      org.opencontainers.image.name: "{{ .ProjectName }}"
       org.opencontainers.image.created: "{{ .Date }}"
       org.opencontainers.image.base.name: "{{ .BaseImage }}"
       org.opencontainers.image.base.digest: "{{ .BaseImageDigest }}"
@@ -186,8 +187,8 @@ release:
     - `docker pull ghcr.io/nivekalara237/local-registry:{{ .Version }}`
 
     **Docker image with the web interface** (by default, API on 8077, interface on 3000):
-    - `docker pull {{ .Env.DOCKERHUB_USERNAME }}/local-registry-standalone:{{ .Version }}`
-    - `docker pull ghcr.io/nivekalara237/local-registry-standalone:{{ .Version }}`
+    - `docker pull {{ .Env.DOCKERHUB_USERNAME }}/local-registry:{{ .Version }}-ui`
+    - `docker pull ghcr.io/nivekalara237/local-registry:{{ .Version }}-ui`
 
     **Verify the checksums file** (Sigstore keyless signature):
     ```sh

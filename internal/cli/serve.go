@@ -173,7 +173,7 @@ func addWebApp(server *localregistry.LocalRegistryServer) error {
 	if !args.ui.active {
 		slog.Info("web interface off: API only", "reason", args.ui.reason, "cors", args.corsOrigins)
 		if args.ui.reason == uiNotBundled && args.ui.enable && args.ui.enableSet {
-			slog.Warn("ui.enable is true but this binary holds no web interface: use the standalone build")
+			slog.Warn("ui.enable is true but this binary holds no web interface: use the local-registry-ui build or the :<version>-ui image")
 		}
 		return nil
 	}

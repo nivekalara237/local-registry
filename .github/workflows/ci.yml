@@ -41,7 +41,7 @@ jobs:
       - name: go vet
         run: |
           go vet ./...
-          go vet -tags webapp ./... # the standalone build, without its interface here
+          go vet -tags webapp ./... # the -ui build, without its interface here
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
@@ -55,9 +55,9 @@ jobs:
             done
           done
 
-  # The standalone binary with the real web interface (localreui, master), end to end.
-  standalone:
-    name: standalone (web interface)
+  # The -ui binary with the real web interface (latest localreui release), end to end.
+  with-ui:
+    name: with-ui (web interface)
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
@@ -92,7 +92,7 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/assets/missing.js)" = 404
           curl -fsS -D - -o /dev/null -H 'Origin: http://localhost:3000' http://127.0.0.1:8077/products \
             | grep -qi 'access-control-allow-origin: http://localhost:3000'
-          ./local-registry config --asset-path data | grep -q 'standalone'
+          ./local-registry config --asset-path data | grep -q 'with-ui'
       - name: server log
         if: always()
         run: cat server.log || true

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Downloads the web interface (localreui) and extracts it into internal/webapp/build, where a
-# build with -tags webapp embeds it (the standalone binary).
+# build with -tags webapp embeds it (the local-registry-ui binary).
 #
 #   scripts/fetch-webapp.sh                 the latest release of localreui (one per commit on master)
 #   WEBAPP_DIST_URL=https://github.com/nivekalara237/localreui/releases/download/localreui-<sha7>/dist.gz \

@@ -102,7 +102,7 @@ The server logs the `X-Forwarded-For` header it receives, as `forwarded_for`, bu
 
 ## CORS
 
-By default, a web page of another origin cannot read the API. The server sends the CORS headers to the origins of `cors.allowed-origins` (configuration file), or, in the standalone build, to its own web interface. Only reads (`GET`, `HEAD`) are allowed, without cookies: the upload and publish routes never get these headers, so a web page cannot publish, even if it holds a token. `*` is refused. See [Web interface](./web-interface.md#cors).
+By default, a web page of another origin cannot read the API. The server sends the CORS headers to the origins of `cors.allowed-origins` (configuration file), or, in the `-ui` build, to its own web interface. Only reads (`GET`, `HEAD`) are allowed, without cookies: the upload and publish routes never get these headers, so a web page cannot publish, even if it holds a token. `*` is refused. See [Web interface](./web-interface.md#cors).
 
 ## What is public on disk
 
