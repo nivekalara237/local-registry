@@ -10,10 +10,10 @@ L'interface web permet de parcourir le catalogue dans un navigateur : chercher l
 
 | Build | Binaire et image | Ce qui tourne |
 | --- | --- | --- |
-| **Standalone** | `local-registry-standalone_<version>_<os>_<arch>`, image `local-registry-standalone` | L'API sur le port `8077` et l'interface sur le port `3000`, depuis un seul binaire. |
-| **Serveur seul** | `local-registry_<version>_<os>_<arch>`, image `local-registry` | L'API seule. Déployez une interface ailleurs si vous en avez besoin, par exemple une interface pour plusieurs serveurs. |
+| **Avec l'interface** (`-ui`) | `local-registry-ui_<version>_<os>_<arch>`, image `local-registry:<version>-ui` | L'API sur le port `8077` et l'interface sur le port `3000`, depuis un seul binaire. |
+| **Serveur seul** | `local-registry_<version>_<os>_<arch>`, image `local-registry:<version>` | L'API seule. Déployez une interface ailleurs si vous en avez besoin, par exemple une interface pour plusieurs serveurs. |
 
-Les deux builds partagent le même code et les mêmes réglages. L'interface est intégrée au binaire standalone à sa construction ; le binaire serveur seul n'en contient aucune.
+Les deux builds partagent le même code et les mêmes réglages. L'interface est intégrée au binaire `-ui` à sa construction ; le binaire serveur seul n'en contient aucune.
 
 Au démarrage, le serveur indique dans quel mode il tourne, et pourquoi :
 
@@ -22,21 +22,21 @@ INFO web interface on url=http://localhost:3000 api=http://localhost:8077 cors=[
 INFO web interface off: API only reason="this binary holds no web interface" cors=[]
 ```
 
-`local-registry config` affiche la même information sur sa dernière ligne, `mode` : `standalone` ou `server-only`.
+`local-registry config` affiche la même information sur sa dernière ligne, `mode` : `with-ui` ou `server-only`.
 
 Un binaire serveur seul n'échoue jamais à cause des réglages de l'interface : il les ignore et sert l'API.
 
-## Lancer le build standalone
+## Lancer le build avec l'interface
 
 ```sh
-local-registry-standalone serve --asset-path /srv/registry
+local-registry serve --asset-path /srv/registry   # de l'archive local-registry-ui
 # API :       http://localhost:8077
 # Interface : http://localhost:3000
 ```
 
 ```sh
 docker run -d -p 8077:8077 -p 3000:3000 -v registry-data:/data \
-  ghcr.io/nivekalara237/local-registry-standalone:<version>
+  ghcr.io/nivekalara237/local-registry:<version>-ui
 ```
 
 Pour le navigateur, l'interface et l'API sont deux origines (deux ports) : l'interface lit l'API depuis une autre origine. Le serveur l'autorise par défaut pour sa propre interface (voir [CORS](#cors)).
@@ -60,7 +60,7 @@ cors:
 
 | Réglage | Défaut | Description |
 | --- | --- | --- |
-| `--disable-ui` (`LOCAL_REGISTRY_DISABLE_UI`) | `false` | `true` : le binaire standalone ne sert que l'API. L'emporte sur `ui.enable`. |
+| `--disable-ui` (`LOCAL_REGISTRY_DISABLE_UI`) | `false` | `true` : le binaire `-ui` ne sert que l'API. L'emporte sur `ui.enable`. |
 | `ui.enable` | `true` | `false` : comme `--disable-ui`, depuis le fichier. |
 | `ui.host` | `address` | Adresse d'écoute de l'interface. |
 | `ui.port` | `3000` | Port de l'interface, de 1 à 65535, différent de `port`. |
@@ -117,7 +117,7 @@ ui:
 
 Une page ne peut lire une API d'une autre origine que si l'API l'autorise. Le serveur envoie les en-têtes CORS aux origines de `cors.allowed-origins` :
 
-- **Standalone, sans `cors.allowed-origins` :** l'API autorise sa propre interface, `ui.public-url`.
+- **Build `-ui`, sans `cors.allowed-origins` :** l'API autorise sa propre interface, `ui.public-url`.
 - **Serveur seul, sans `cors.allowed-origins` :** aucune origine n'est autorisée.
 - **Avec `cors.allowed-origins` :** exactement ces origines. Ajoutez l'origine de l'interface elle-même à la liste si elle doit continuer à fonctionner. `allowed-origins: []` n'en autorise aucune.
 
@@ -148,7 +148,7 @@ Seuls `GET` et `HEAD` sont autorisés. Chaque réponse porte une `Content-Securi
 
 Chaque serveur a son propre `/healthz` : `http://<hôte>:8077/healthz` pour l'API et `http://<hôte>:3000/healthz` pour l'interface. Si l'un des deux serveurs tombe, l'autre s'arrête aussi, et le processus se termine avec le code `1`.
 
-L'image `local-registry-standalone` vérifie les deux. Si vous changez `ui.port`, ou si vous coupez l'interface avec `ui.enable: false`, donnez au conteneur son propre contrôle de santé. `LOCAL_REGISTRY_DISABLE_UI=true` est pris en compte.
+L'image `local-registry:<version>-ui` vérifie les deux. Si vous changez `ui.port`, ou si vous coupez l'interface avec `ui.enable: false`, donnez au conteneur son propre contrôle de santé. `LOCAL_REGISTRY_DISABLE_UI=true` est pris en compte.
 
 ## Voir aussi
 

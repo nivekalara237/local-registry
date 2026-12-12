@@ -52,7 +52,7 @@ func TestServerOnlyBuild(t *testing.T) {
 	}
 }
 
-func TestStandaloneDefaults(t *testing.T) {
+func TestWithUIDefaults(t *testing.T) {
 	cleanEnv(t)
 	withBundledWebApp(t)
 	r := serveWithConfig(t, "")
@@ -72,7 +72,7 @@ func TestStandaloneDefaults(t *testing.T) {
 	}
 }
 
-func TestStandaloneSettings(t *testing.T) {
+func TestWithUISettings(t *testing.T) {
 	cleanEnv(t)
 	withBundledWebApp(t)
 	r := serveWithConfig(t, `ui:
@@ -205,9 +205,9 @@ func TestConfigCommandShowsMode(t *testing.T) {
 	}
 	withBundledWebApp(t)
 	r = runCLI(t, "config", "--config", cfg)
-	if r.code != 0 || !strings.Contains(r.stdout, "standalone") || !strings.Contains(r.stdout, "http://localhost:3100") ||
+	if r.code != 0 || !strings.Contains(r.stdout, "with-ui") || !strings.Contains(r.stdout, "http://localhost:3100") ||
 		!strings.Contains(r.stdout, "cors.allowed-origins") {
-		t.Fatalf("standalone: %d\n%s", r.code, r.stdout)
+		t.Fatalf("with-ui: %d\n%s", r.code, r.stdout)
 	}
 }
 
@@ -223,7 +223,7 @@ func TestNewServerWithWebApp(t *testing.T) {
 	args = base
 	args.ui = uiArguments{active: true, host: "localhost", port: 3000, apiURL: "http://localhost:8077"}
 	if _, err := newServer(); err != nil {
-		t.Fatalf("standalone: %v", err)
+		t.Fatalf("with-ui: %v", err)
 	}
 
 	bundledWebApp = func() (fs.FS, bool) { return fstest.MapFS{".gitkeep": {}}, true }

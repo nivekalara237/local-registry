@@ -102,7 +102,7 @@ Le serveur journalise l'en-tête `X-Forwarded-For` qu'il reçoit, dans `forwarde
 
 ## CORS
 
-Par défaut, une page web d'une autre origine ne peut pas lire l'API. Le serveur envoie les en-têtes CORS aux origines de `cors.allowed-origins` (fichier de configuration) ou, dans le build standalone, à sa propre interface web. Seules les lectures (`GET`, `HEAD`) sont autorisées, sans cookies : les routes d'upload et de publication ne reçoivent jamais ces en-têtes, donc une page web ne peut pas publier, même si elle détient un token. `*` est refusé. Consultez [Interface web](./web-interface.md#cors).
+Par défaut, une page web d'une autre origine ne peut pas lire l'API. Le serveur envoie les en-têtes CORS aux origines de `cors.allowed-origins` (fichier de configuration) ou, dans le build `-ui`, à sa propre interface web. Seules les lectures (`GET`, `HEAD`) sont autorisées, sans cookies : les routes d'upload et de publication ne reçoivent jamais ces en-têtes, donc une page web ne peut pas publier, même si elle détient un token. `*` est refusé. Consultez [Interface web](./web-interface.md#cors).
 
 ## Ce qui est public sur le disque
 

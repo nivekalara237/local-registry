@@ -58,7 +58,7 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Address clients reach the server at, such as `https://registry.corp.example` (a path prefix is allowed). Makes the download URLs the server writes absolute. Empty: relative URLs. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false`: generate a random upload token at startup when none is configured. |
 | `--debug` | `LOCAL_REGISTRY_DEBUG` | `false` | Write debug messages on standard error: storage operations, upload and download progress. Never in the audit log. See [Monitoring](../operations/monitoring.md#debug-output). |
-| `--disable-ui` | `LOCAL_REGISTRY_DISABLE_UI` | `false` | `true`: do not start the web interface, even in the standalone build. The other interface settings are only in the [configuration file](#web-interface-and-cors). |
+| `--disable-ui` | `LOCAL_REGISTRY_DISABLE_UI` | `false` | `true`: do not start the web interface, even in the `-ui` build. The other interface settings are only in the [configuration file](#web-interface-and-cors). |
 | `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Where the published versions are stored: `disk` (the asset path) or `s3` (a bucket). |
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` for `disk` | Where uploads wait for their publication: `local` (the asset path) or `remote` (the storage of `storage-type`). `remote` needs an object storage. |
 | `--storage-bucket` | `LOCAL_REGISTRY_STORAGE_BUCKET` | — | Bucket of `storage-type: s3`; required with it. |
@@ -107,7 +107,7 @@ These settings are only read from the configuration file: they have no flag and 
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `ui.enable` | `true` | `false`: the standalone build serves the API only. `--disable-ui` wins over it. |
+| `ui.enable` | `true` | `false`: the `-ui` build serves the API only. `--disable-ui` wins over it. |
 | `ui.host` | `address` | Address the interface listens on. |
 | `ui.port` | `3000` | Port of the interface, 1 to 65535, other than `port`. |
 | `ui.base-path` | `/` | Path the interface is served under, such as `/registry`: the `VITE_BASE_PATH` it was built with. See [Base path](../operations/web-interface.md#base-path). |
@@ -219,7 +219,7 @@ cors.allowed-origins    -                                   default
 mode                    server-only                         this binary holds no web interface
 ```
 
-`-` means empty. The last line, `mode`, says whether the web interface starts (`standalone`) or not (`server-only`), and why. In the standalone build, `ui.public-url`, `ui.api-url` and `cors.allowed-origins` show the values computed from the defaults. `upload-token` reads `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only`, or `set (token_id …); generation skipped`. The token itself is never printed.
+`-` means empty. The last line, `mode`, says whether the web interface starts (`with-ui`) or not (`server-only`), and why. In the `-ui` build, `ui.public-url`, `ui.api-url` and `cors.allowed-origins` show the values computed from the defaults. `upload-token` reads `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only`, or `set (token_id …); generation skipped`. The token itself is never printed.
 
 ## Configuration errors
 

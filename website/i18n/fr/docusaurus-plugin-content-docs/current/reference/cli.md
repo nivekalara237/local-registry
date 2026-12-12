@@ -58,7 +58,7 @@ Les options s'écrivent `--port 8077` ou `--port=8077` ; un seul tiret (`-port`)
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Adresse par laquelle les clients joignent le serveur, comme `https://registry.corp.example` (un préfixe de chemin est permis). Rend absolues les URL de téléchargement écrites par le serveur. Vide : URL relatives. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false` : génère un jeton de dépôt aléatoire au démarrage quand aucun n'est configuré. |
 | `--debug` | `LOCAL_REGISTRY_DEBUG` | `false` | Écrit des messages de debug sur la sortie d'erreur : opérations de stockage, progression des uploads et des téléchargements. Jamais dans le journal d'audit. Consultez [Supervision](../operations/monitoring.md#sortie-de-debug). |
-| `--disable-ui` | `LOCAL_REGISTRY_DISABLE_UI` | `false` | `true` : ne démarre pas l'interface web, même dans le build standalone. Les autres réglages de l'interface sont uniquement dans le [fichier de configuration](#interface-web-et-cors). |
+| `--disable-ui` | `LOCAL_REGISTRY_DISABLE_UI` | `false` | `true` : ne démarre pas l'interface web, même dans le build `-ui`. Les autres réglages de l'interface sont uniquement dans le [fichier de configuration](#interface-web-et-cors). |
 | `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Où sont rangées les versions publiées : `disk` (l'asset path) ou `s3` (un bucket). |
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` pour `disk` | Où les fichiers déposés attendent leur publication : `local` (l'asset path) ou `remote` (le stockage de `storage-type`). `remote` exige un stockage objet. |
 | `--storage-bucket` | `LOCAL_REGISTRY_STORAGE_BUCKET` | — | Bucket de `storage-type: s3` ; obligatoire avec lui. |
@@ -107,7 +107,7 @@ Ces réglages ne se lisent que dans le fichier de configuration : ils n'ont ni o
 
 | Clé | Défaut | Description |
 | --- | --- | --- |
-| `ui.enable` | `true` | `false` : le build standalone ne sert que l'API. `--disable-ui` l'emporte. |
+| `ui.enable` | `true` | `false` : le build `-ui` ne sert que l'API. `--disable-ui` l'emporte. |
 | `ui.host` | `address` | Adresse d'écoute de l'interface. |
 | `ui.port` | `3000` | Port de l'interface, de 1 à 65535, différent de `port`. |
 | `ui.base-path` | `/` | Chemin sous lequel l'interface est servie, comme `/registry` : le `VITE_BASE_PATH` avec lequel elle a été construite. Voir [Chemin de base](../operations/web-interface.md#chemin-de-base). |
@@ -219,7 +219,7 @@ cors.allowed-origins    -                                   default
 mode                    server-only                         this binary holds no web interface
 ```
 
-`-` signifie vide. La dernière ligne, `mode`, indique si l'interface web démarre (`standalone`) ou non (`server-only`), et pourquoi. Dans le build standalone, `ui.public-url`, `ui.api-url` et `cors.allowed-origins` affichent les valeurs calculées à partir des défauts. `upload-token` vaut `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only` ou `set (token_id …); generation skipped`. Le jeton lui-même n'est jamais affiché.
+`-` signifie vide. La dernière ligne, `mode`, indique si l'interface web démarre (`with-ui`) ou non (`server-only`), et pourquoi. Dans le build `-ui`, `ui.public-url`, `ui.api-url` et `cors.allowed-origins` affichent les valeurs calculées à partir des défauts. `upload-token` vaut `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only` ou `set (token_id …); generation skipped`. Le jeton lui-même n'est jamais affiché.
 
 ## Erreurs de configuration
 

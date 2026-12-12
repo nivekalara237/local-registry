@@ -113,7 +113,7 @@ Use absolute paths: relative ones are resolved from the working directory.
   staging-ttl: 48h
   public-url: https://registry.example.com
   upload-token: change-me        # keep this file chmod 600
-  ui:                            # web interface of the standalone build (file only)
+  ui:                            # web interface of the -ui build (file only)
     enable: true                 # --disable-ui turns it off
     port: 3000
     base-path: /                 # the VITE_BASE_PATH the interface was built with

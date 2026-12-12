@@ -50,7 +50,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: fetch the web interface (standalone build)
+      - name: fetch the web interface (-ui build)
         run: scripts/fetch-webapp.sh
       - name: goreleaser (snapshot, nothing published)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
@@ -84,31 +84,31 @@ jobs:
       - name: smoke test logs
         if: always()
         run: docker logs lr || true
-      - name: standalone image build context
+      - name: -ui image build context
         run: |
-          mkdir -p ctx-standalone/linux/amd64 ctx-standalone/internal/webapp/build
-          cp DockerfileStandalone LICENSE NOTICE ctx-standalone/
+          mkdir -p ctx-ui/linux/amd64 ctx-ui/internal/webapp/build
+          cp Dockerfile.ui LICENSE NOTICE ctx-ui/
           cp internal/webapp/build/LICENSE internal/webapp/build/NOTICE internal/webapp/build/THIRD-PARTY-LICENSES \
-            ctx-standalone/internal/webapp/build/
-          cp dist/local-registry-standalone_linux_amd64_v1/local-registry ctx-standalone/linux/amd64/
-      - name: build standalone image linux/amd64
-        run: docker buildx build --platform linux/amd64 --load -f ctx-standalone/DockerfileStandalone -t local-registry-standalone:ci ctx-standalone
-      - name: standalone smoke test (API 8077, interface 3000)
+            ctx-ui/internal/webapp/build/
+          cp dist/local-registry-ui_linux_amd64_v1/local-registry ctx-ui/linux/amd64/
+      - name: build -ui image linux/amd64
+        run: docker buildx build --platform linux/amd64 --load -f ctx-ui/Dockerfile.ui -t local-registry:ci-ui ctx-ui
+      - name: -ui smoke test (API 8077, interface 3000)
         run: |
-          docker run -d --name lrs -p 18077:8077 -p 13000:3000 local-registry-standalone:ci
+          docker run -d --name lrs -p 18077:8077 -p 13000:3000 local-registry:ci-ui
           for i in $(seq 1 20); do
             curl -fsS http://127.0.0.1:13000/healthz && break
             sleep 1
           done
           curl -fsS http://127.0.0.1:18077/healthz
           curl -fsS http://127.0.0.1:13000/ | grep -qi '<!doctype html'
-          docker run --rm local-registry-standalone:ci config --asset-path /data | grep -q standalone
+          docker run --rm local-registry:ci-ui config --asset-path /data | grep -q with-ui
           for i in $(seq 1 10); do
             test "$(docker inspect -f '{{.State.Health.Status}}' lrs)" = healthy && break
             sleep 4
           done
           docker inspect -f '{{.State.Health.Status}}' lrs
-      - name: standalone smoke test logs
+      - name: -ui smoke test logs
         if: always()
         run: docker logs lrs || true
       - name: trivy image gate (HIGH/CRITICAL with a fix, secrets)
@@ -163,7 +163,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-      - name: fetch the web interface (standalone build)
+      - name: fetch the web interface (-ui build)
         run: scripts/fetch-webapp.sh
       - name: goreleaser release
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0

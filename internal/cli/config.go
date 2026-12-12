@@ -107,7 +107,7 @@ func printConfig(w io.Writer, v *viper.Viper, fs *pflag.FlagSet, a arguments) {
 	}
 	mode := "server-only"
 	if a.ui.active {
-		mode = "standalone"
+		mode = "with-ui"
 	}
 	fmt.Fprintf(tw, "mode\t%s\t%s\n", mode, a.ui.reason)
 	tw.Flush()

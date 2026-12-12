@@ -23,7 +23,7 @@ Whatever the method, plan for these three things:
 
 Every GitHub release ships archives for Linux, macOS and Windows, on amd64 and arm64.
 
-Each release has two builds. `local-registry_…` is the server alone. `local-registry-standalone_…` also serves the [web interface](./web-interface.md) on port `3000`; it holds the same files plus the licenses of the interface, in `licenses/localreui/`. Replace `local-registry_` with `local-registry-standalone_` in the commands below to install it.
+Each release has two builds. `local-registry_…` is the server alone. `local-registry-ui_…` also serves the [web interface](./web-interface.md) on port `3000`; it holds the same files plus the licenses of the interface, in `licenses/localreui/`. Replace `local-registry_` with `local-registry-ui_` in the commands below to install it.
 
 Each archive holds the `local-registry` binary, the README, the `local-registry/v1` specification, the JSON schema of `registry.yaml`, the two upload scripts, and the `LICENSE` and `NOTICE` files.
 
@@ -65,10 +65,17 @@ Based on Alpine, it runs as user `registry` (UID and GID `10001`).
 | `X.Y` | The newest patch of a minor version. Stable releases only. |
 | `latest` | The newest stable release. Pre-releases (`-rc.N`) never move this tag. |
 
-The `local-registry-standalone` image, with the same tags, also serves the [web interface](./web-interface.md) on port `3000`:
+The same image with the [web interface](./web-interface.md) on port `3000` has the same tags followed by `-ui`:
+
+| Tag | Meaning |
+| --- | --- |
+| `X.Y.Z-ui` | One exact version, with the web interface. |
+| `X.Y-ui` | The newest patch of a minor version, with the web interface. Stable releases only. |
+| `ui` | The newest stable release, with the web interface. |
+
 
 ```sh
-docker run -d -p 8077:8077 -p 3000:3000 -v registry-data:/data ghcr.io/nivekalara237/local-registry-standalone:X.Y.Z
+docker run -d -p 8077:8077 -p 3000:3000 -v registry-data:/data ghcr.io/nivekalara237/local-registry:X.Y.Z-ui
 ```
 
 Its health check probes both ports. Behind other addresses than `localhost`, set `ui.public-url` and `ui.api-url` in a configuration file.

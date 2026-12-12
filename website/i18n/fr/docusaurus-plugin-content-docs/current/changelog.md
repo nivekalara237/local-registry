@@ -14,8 +14,8 @@ Cette page liste les changements de local-registry qui comptent pour ceux qui l'
 - **`ReadIndex`** dans la bibliothèque Go : l'index tel que `GET /{product}/index` le sert.
 - **Envoi de gros fichiers** : fichiers jusqu'à 1 Tio, envoyés en morceaux, plusieurs à la fois, avec reprise après une coupure réseau. localrectl l'utilise de lui-même. `GET /capabilities` indique aux clients ce que le serveur sait faire. Nouveaux réglages `max-chunked-upload-mb`, `max-upload-sessions`, `upload-session-ttl`, `upload-part-mb`. Voir [Publier de gros fichiers](guides/publish-large-files.md).
 - `capabilities` est un nom de produit réservé.
-- **Interface web** : un build standalone, `local-registry-standalone` (binaire, archive et image), sert l'interface web sur le port `3000` à côté de l'API sur le port `8077`. Le build serveur seul ne change pas. Réglages `ui.*` dans le fichier de configuration, dont `ui.base-path` pour la servir sous un chemin, et `--disable-ui`. Voir [Interface web](operations/web-interface.md).
-- **CORS** : `cors.allowed-origins` permet aux pages web de ces origines de lire l'API (`GET`, `HEAD`, sans cookies). Le build standalone autorise par défaut sa propre interface.
+- **Interface web** : un build avec l'interface web, `local-registry-ui` (binaire et archive) et les tags d'image `X.Y.Z-ui`, sert l'interface web sur le port `3000` à côté de l'API sur le port `8077`. Le build serveur seul ne change pas. Réglages `ui.*` dans le fichier de configuration, dont `ui.base-path` pour la servir sous un chemin, et `--disable-ui`. Voir [Interface web](operations/web-interface.md).
+- **CORS** : `cors.allowed-origins` permet aux pages web de ces origines de lire l'API (`GET`, `HEAD`, sans cookies). Le build `-ui` autorise par défaut sa propre interface.
 
 ### Modifié
 

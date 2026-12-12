@@ -13,8 +13,8 @@ This page lists the changes of local-registry that matter to the people who run 
 - **`ReadIndex`** in the Go library: the index as `GET /{product}/index` serves it.
 - **Large file upload**: files of up to 1 TiB, sent in pieces, several at a time, resumed after a network cut. localrectl uses it on its own. `GET /capabilities` tells clients what the server supports. New settings `max-chunked-upload-mb`, `max-upload-sessions`, `upload-session-ttl`, `upload-part-mb`. See [Publish large files](guides/publish-large-files.md).
 - `capabilities` is a reserved product name.
-- **Web interface**: a standalone build, `local-registry-standalone` (binary, archive and image), serves the web interface on port `3000` next to the API on `8077`. The server-only build is unchanged. Settings `ui.*` in the configuration file, including `ui.base-path` to serve it under a path, and `--disable-ui`. See [Web interface](operations/web-interface.md).
-- **CORS**: `cors.allowed-origins` lets web pages of these origins read the API (`GET`, `HEAD`, without cookies). The standalone build allows its own interface by default.
+- **Web interface**: a build with the web interface, `local-registry-ui` (binary and archive) and the image tags `X.Y.Z-ui`, serves the web interface on port `3000` next to the API on `8077`. The server-only build is unchanged. Settings `ui.*` in the configuration file, including `ui.base-path` to serve it under a path, and `--disable-ui`. See [Web interface](operations/web-interface.md).
+- **CORS**: `cors.allowed-origins` lets web pages of these origins read the API (`GET`, `HEAD`, without cookies). The `-ui` build allows its own interface by default.
 
 ### Changed
 

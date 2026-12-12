@@ -1,4 +1,4 @@
-# Runtime image of local-registry standalone: the API (8077) and the web interface (3000),
+# Runtime image local-registry:<version>-ui: the API (8077) and the web interface (3000),
 # embedded in the binary built with -tags webapp. goreleaser (dockers_v2) builds it: the build
 # context holds the compiled binary at <os>/<arch>/local-registry, so nothing is compiled here.
 # The server-only image is Dockerfile.
