@@ -20,3 +20,7 @@ out/
 *-ignore.txt
 
 e2e/hurl/fixtures/.generated/
+
+# web interface extracted by scripts/fetch-webapp.sh (CI): only .gitkeep is versioned
+internal/webapp/build/*
+!internal/webapp/build/.gitkeep

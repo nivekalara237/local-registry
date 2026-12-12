@@ -113,6 +113,14 @@ Use absolute paths: relative ones are resolved from the working directory.
   staging-ttl: 48h
   public-url: https://registry.example.com
   upload-token: change-me        # keep this file chmod 600
+  ui:                            # web interface of the standalone build (file only)
+    enable: true                 # --disable-ui turns it off
+    port: 3000
+    base-path: /                 # the VITE_BASE_PATH the interface was built with
+    public-url: https://ui.registry.example.com
+    api-url: https://registry.example.com
+  cors:                          # browser origins allowed to read the API (file only)
+    allowed-origins: [https://ui.registry.example.com]
 
 The upload token is read from ` + envPrefix + `_UPLOAD_TOKEN or upload-token in the file, never
 from a flag. Without it, upload is disabled (403).`

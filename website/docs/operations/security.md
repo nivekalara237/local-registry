@@ -100,6 +100,10 @@ Then set `public-url` to the address clients use (`https://registry.corp.example
 
 The server logs the `X-Forwarded-For` header it receives, as `forwarded_for`, but does not trust it: the `remote` field is always the TCP peer, here your proxy.
 
+## CORS
+
+By default, a web page of another origin cannot read the API. The server sends the CORS headers to the origins of `cors.allowed-origins` (configuration file), or, in the standalone build, to its own web interface. Only reads (`GET`, `HEAD`) are allowed, without cookies: the upload and publish routes never get these headers, so a web page cannot publish, even if it holds a token. `*` is refused. See [Web interface](./web-interface.md#cors).
+
 ## What is public on disk
 
 Only two trees under the asset path are ever served:
@@ -129,3 +133,4 @@ Grant write access to the asset path to the service user only. Anyone who can wr
 - [ ] The audit log is collected and retained. See [Audit log](audit-log.md).
 - [ ] Container images are pinned to an exact version and their signature is verified. See [Install](install.md).
 - [ ] One server per asset path.
+- [ ] With the web interface, `ui.public-url` and `cors.allowed-origins` hold the exact addresses people use: no other origin can read the API from a browser.

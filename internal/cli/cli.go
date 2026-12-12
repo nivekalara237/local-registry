@@ -55,6 +55,27 @@ type arguments struct {
 	debug         bool   // debug messages on stderr: storage operations, transfer progress
 
 	storage storageArguments
+	ui      uiArguments
+	// corsOrigins are the browser origins allowed to read the API: cors.allowed-origins, else
+	// the web interface's own origin when it runs, else none.
+	corsOrigins []string
+}
+
+// uiArguments configure the web interface. Only the configuration file sets them (ui.*),
+// apart from --disable-ui.
+type uiArguments struct {
+	disabled  bool   // --disable-ui
+	enable    bool   // ui.enable (default true)
+	enableSet bool   // ui.enable is written in the configuration file
+	host      string // ui.host (default: address)
+	port      int    // ui.port (default 3000)
+	basePath  string // ui.base-path: path the interface is served under, such as /registry ("" for the root)
+	publicURL string // ui.public-url: origin of the interface in the browser
+	apiURL    string // ui.api-url: address of the API given to the interface
+
+	// active tells whether the interface server starts; reason says why, for the logs.
+	active bool
+	reason string
 }
 
 type storageArguments struct {
@@ -132,6 +153,7 @@ func addFlags(fs *pflag.FlagSet) {
 	fs.String("public-url", "", "address clients reach the server at, e.g. https://registry.example.com: published artifacts.json paths become absolute URLs under it (default: relative paths)")
 	fs.Bool("disable-generate-token", true, "with =false, generate a random upload token at startup and print it on stdout only, unless a token is configured")
 	fs.Bool("debug", false, "write debug messages on stderr: storage operations, upload and download progress (never in the audit log)")
+	fs.Bool("disable-ui", false, "do not start the web interface, even when this binary holds it (its settings are ui.* in the config file)")
 
 	fs.String("storage-type", "disk", "where published versions are stored: disk (the asset path) or s3 (a bucket)")
 	fs.String("storage-staging", "", "where uploads wait for their publication: local (the asset path) or remote (the storage of storage-type); default local for disk, remote for s3")
@@ -155,9 +177,16 @@ func envName(key string) string {
 	return envPrefix + "_" + strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
 }
 
-// fileKeys are the settings a configuration file may hold: every flag but --config, and the token.
+// fileOnlyKeys are the settings only a configuration file holds: no flag, no variable.
+var fileOnlyKeys = []string{"ui.enable", "ui.host", "ui.port", "ui.base-path", "ui.public-url", "ui.api-url", "cors.allowed-origins"}
+
+// defaultUIPort is the port of the web interface.
+const defaultUIPort = 3000
+
+// fileKeys are the settings a configuration file may hold: every flag but --config, the
+// token, and the file-only settings.
 func fileKeys(fs *pflag.FlagSet) []string {
-	keys := []string{tokenKey}
+	keys := append([]string{tokenKey}, fileOnlyKeys...)
 	fs.VisitAll(func(f *pflag.Flag) {
 		if f.Name != "config" && f.Name != "help" {
 			keys = append(keys, f.Name)
@@ -288,6 +317,32 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 	a.storage.signedTTL = signedTTL
 	a.storage.s3.region = str("storage-s3-region")
 
+	a.ui.disabled = boolean("disable-ui")
+	a.ui.enable = true
+	if v.InConfig("ui.enable") {
+		a.ui.enable = boolean("ui.enable")
+		a.ui.enableSet = true
+	}
+	a.ui.host = a.addr
+	if v.InConfig("ui.host") {
+		a.ui.host = str("ui.host")
+	}
+	a.ui.port = defaultUIPort
+	if v.InConfig("ui.port") {
+		a.ui.port = int(i64("ui.port"))
+	}
+	a.ui.basePath = str("ui.base-path")
+	a.ui.publicURL = str("ui.public-url")
+	a.ui.apiURL = str("ui.api-url")
+	if v.InConfig("cors.allowed-origins") {
+		origins, err := cast.ToStringSliceE(v.Get("cors.allowed-origins"))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("cors.allowed-origins: %v", err))
+		}
+		// An empty list is kept as such: no origin at all, not the default.
+		a.corsOrigins = append([]string{}, origins...)
+	}
+
 	if len(errs) > 0 {
 		return a, usageError{errors.Join(errs...)}
 	}
@@ -373,6 +428,10 @@ func validate(a *arguments) error {
 			return usagef("public-url %q must be an http or https URL with no user, query or fragment, such as https://registry.example.com", a.publicURL)
 		}
 		a.publicURL = strings.TrimRight(a.publicURL, "/")
+	}
+
+	if err := validateUI(a); err != nil {
+		return err
 	}
 
 	if a.auditLog == "" {

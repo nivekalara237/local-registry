@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,6 +27,8 @@ const (
 	// moves its own deadlines with http.ResponseController.
 	defaultWriteTimeout = 20 * time.Second
 	shutdownTimeout     = 10 * time.Second
+	// maxHeaderBytes bounds the request headers on both servers; real clients send a few KiB.
+	maxHeaderBytes = 64 << 10
 )
 
 type LocalRegistryServer struct {
@@ -37,6 +41,25 @@ type LocalRegistryServer struct {
 	tlsConfig *tls.Config
 	// uploadCfg is set by AddUploadRoutes; ServeContext purges stale uploads with it.
 	uploadCfg *UploadConfig
+
+	// corsOrigins are the browser origins allowed to read the API (SetCORS); none: no CORS.
+	corsOrigins []string
+	// webapp, set by SetWebApp, is served on its own port next to the API; nil: API only.
+	webapp     http.Handler
+	webappAddr string // host:port of the web interface
+}
+
+// SetCORS lets web pages of these origins, such as https://ui.corp.example, read the API
+// from a browser: GET and HEAD only, without credentials. Upload routes stay out of reach.
+func (s *LocalRegistryServer) SetCORS(origins []string) {
+	s.corsOrigins = origins
+}
+
+// SetWebApp serves h, the web interface, on address:port next to the API. Both servers
+// start and stop together: if one fails, the other is shut down.
+func (s *LocalRegistryServer) SetWebApp(h http.Handler, address string, port int) {
+	s.webapp = h
+	s.webappAddr = net.JoinHostPort(address, strconv.Itoa(port))
 }
 
 // SetTLS makes the server speak HTTPS only, with the PEM certificate (chain) and key in the
@@ -181,6 +204,23 @@ const healthPath = "/healthz"
 // logMiddleware logs every request at the info level, except a successful liveness probe,
 // logged at the debug level only: a probe every second would flood the logs.
 func logMiddleware(next http.Handler) http.Handler {
+	return logRequests("api", next, quietHealthProbe)
+}
+
+// quietHealthProbe reports a successful liveness probe.
+func quietHealthProbe(r *http.Request, status int) bool {
+	return r.URL.Path == healthPath && status < http.StatusBadRequest
+}
+
+// quietWebApp reports a request of the web interface that went well: a page loads a dozen
+// files, and the liveness probe runs every few seconds. Both may sit under a base path.
+func quietWebApp(r *http.Request, status int) bool {
+	return status < http.StatusBadRequest &&
+		(strings.HasSuffix(r.URL.Path, healthPath) || strings.Contains(r.URL.Path, "/assets/"))
+}
+
+// logRequests logs every request at the info level, or at the debug level when quiet says so.
+func logRequests(where string, next http.Handler, quiet func(r *http.Request, status int) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
@@ -200,12 +240,14 @@ func logMiddleware(next http.Handler) http.Handler {
 			"bytes", rec.bytes,
 			"duration", time.Since(start),
 			"remote", client["remote"],
+			"where", where,
 		}
 		if fwd, ok := client["forwarded_for"]; ok {
 			attrs = append(attrs, "forwarded_for", fwd)
 		}
+
 		level := slog.LevelInfo
-		if r.URL.Path == healthPath && rec.status < http.StatusBadRequest {
+		if quiet(r, rec.status) {
 			level = slog.LevelDebug
 		}
 		slog.Log(r.Context(), level, "request", attrs...)
@@ -224,19 +266,98 @@ func (s *LocalRegistryServer) Serve() {
 	}
 }
 
-// ServeContext binds the address first, so a busy port fails immediately, then
-// serves until ctx is done and drains in-flight requests for up to 10 seconds.
+// corsMiddleware lets the browsers of origins read the API. Only GET and HEAD get the CORS
+// headers, and a preflight (OPTIONS) is answered here, before the routes, for them only: a
+// page can never upload, even with a token. Requests from other origins pass unchanged.
+func corsMiddleware(origins []string, next http.Handler) http.Handler {
+	if len(origins) == 0 {
+		return next
+	}
+	allowed := make(map[string]bool, len(origins))
+	for _, o := range origins {
+		allowed[o] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		h := w.Header()
+		h.Add("Vary", "Origin")
+		if !allowed[origin] {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			h.Add("Vary", "Access-Control-Request-Method")
+			h.Add("Vary", "Access-Control-Request-Headers")
+			switch r.Header.Get("Access-Control-Request-Method") {
+			case http.MethodGet, http.MethodHead:
+				h.Set("Access-Control-Allow-Origin", origin)
+				h.Set("Access-Control-Allow-Methods", "GET, HEAD")
+				h.Set("Access-Control-Allow-Headers", "Range, If-None-Match, If-Modified-Since")
+				h.Set("Access-Control-Max-Age", "600")
+			}
+			// Without Access-Control-Allow-Origin, the browser refuses the request.
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Access-Control-Expose-Headers", "Link, Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// endpoint is one HTTP server and the address it is bound to.
+type endpoint struct {
+	name   string // "api" or "webapp", in the logs and errors
+	server *http.Server
+	ln     net.Listener
+}
+
+// ServeContext binds every address first, so a busy port fails immediately and leaves no
+// port open, then serves until ctx is done or a server fails, and drains in-flight requests
+// of every server for up to 10 seconds.
 func (s *LocalRegistryServer) ServeContext(ctx context.Context) error {
-	ln, err := net.Listen("tcp", net.JoinHostPort(s.address, strconv.Itoa(s.port)))
+	apiLn, err := net.Listen("tcp", net.JoinHostPort(s.address, strconv.Itoa(s.port)))
 	if err != nil {
 		return err
 	}
-
-	server := &http.Server{
-		Handler:           logMiddleware(s.reg.Mux),
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		TLSConfig:         s.tlsConfig,
+	servers := []endpoint{{
+		name: "api",
+		server: &http.Server{
+			Handler:           logMiddleware(corsMiddleware(s.corsOrigins, s.reg.Mux)),
+			ReadHeaderTimeout: 5 * time.Second,
+			// No ReadTimeout nor WriteTimeout: logMiddleware sets a write deadline per request,
+			// and the upload routes move both deadlines for their 30 min.
+			IdleTimeout:    60 * time.Second,
+			MaxHeaderBytes: maxHeaderBytes,
+			TLSConfig:      s.tlsConfig,
+		},
+		ln: apiLn,
+	}}
+	if s.webapp != nil {
+		webLn, err := net.Listen("tcp", s.webappAddr)
+		if err != nil {
+			_ = apiLn.Close()
+			return fmt.Errorf("web interface: %w", err)
+		}
+		servers = append(servers, endpoint{
+			name: "webapp",
+			server: &http.Server{
+				Handler:           logRequests("webapp", s.webapp, quietWebApp),
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       10 * time.Second, // GET and HEAD only: no body to wait for
+				WriteTimeout:      defaultWriteTimeout,
+				IdleTimeout:       60 * time.Second,
+				MaxHeaderBytes:    maxHeaderBytes,
+				TLSConfig:         s.tlsConfig,
+			},
+			ln: webLn,
+		})
 	}
 	scheme := "http"
 	if s.tlsConfig != nil {
@@ -247,7 +368,10 @@ func (s *LocalRegistryServer) ServeContext(ctx context.Context) error {
 	fmt.Println("##          Local Registry Server               ##")
 	fmt.Println("##################################################")
 	fmt.Println("")
-	fmt.Printf("Listen      : %s://%s\n", scheme, ln.Addr())
+	fmt.Printf("Listen      : %s://%s\n", scheme, apiLn.Addr())
+	if len(servers) > 1 {
+		fmt.Printf("Web UI      : %s://%s\n", scheme, servers[1].ln.Addr())
+	}
 	fmt.Println("Start At    : " + time.Now().String())
 	fmt.Println("Assets Path : " + s.reg.Layout.Root())
 	fmt.Println()
@@ -257,30 +381,54 @@ func (s *LocalRegistryServer) ServeContext(ctx context.Context) error {
 		defer stopPurge()
 		go regfs.RunPurger(purgeCtx, s.reg, s.uploadCfg.StagingTTL, s.uploadCfg.SessionTTL)
 	}
+	return serveAll(ctx, servers, s.tlsConfig != nil)
+}
 
-	errc := make(chan error, 1)
-	go func() {
-		if s.tlsConfig != nil {
-			errc <- server.ServeTLS(ln, "", "") // certificates come from TLSConfig
-			return
-		}
-		errc <- server.Serve(ln)
-	}()
+// serveAll runs every server until ctx is done or one of them stops; then it shuts them all
+// down, in parallel, within shutdownTimeout. It returns the first failure, if any.
+func serveAll(ctx context.Context, servers []endpoint, useTLS bool) error {
+	errc := make(chan error, len(servers))
+	for _, e := range servers {
+		go func() {
+			var err error
+			if useTLS {
+				err = e.server.ServeTLS(e.ln, "", "") // certificates come from TLSConfig
+			} else {
+				err = e.server.Serve(e.ln) // Serve closes the listener when it returns
+			}
+			if errors.Is(err, http.ErrServerClosed) {
+				err = nil // stopped by Shutdown
+			} else if len(servers) > 1 {
+				err = fmt.Errorf("%s server: %w", e.name, err)
+			}
+			errc <- err
+		}()
+	}
 
+	var failure error
+	stopped := 0
 	select {
-	case err := <-errc:
-		return err
+	case failure = <-errc: // a server failed: the others stop too
+		stopped++
 	case <-ctx.Done():
 	}
 
 	slog.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		return err
+	shutdownErrs := make([]error, len(servers))
+	var wg sync.WaitGroup
+	for i, e := range servers {
+		wg.Go(func() { shutdownErrs[i] = e.server.Shutdown(shutdownCtx) })
 	}
-	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
-		return err
+	wg.Wait()
+	for ; stopped < len(servers); stopped++ {
+		if err := <-errc; failure == nil {
+			failure = err
+		}
 	}
-	return nil
+	if failure != nil {
+		return failure
+	}
+	return errors.Join(shutdownErrs...)
 }
