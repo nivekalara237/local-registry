@@ -41,6 +41,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'operations/install',
         'operations/configuration',
+        'operations/web-interface',
         'operations/security',
         'operations/quotas-and-staging',
         'operations/audit-log',

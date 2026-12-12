@@ -19,6 +19,21 @@ builds:
       - -s -w -X main.version={{ .Tag }}
     mod_timestamp: "{{ .CommitTimestamp }}"
 
+  # Standalone: the same binary with the web interface embedded (-tags webapp). The CI runs
+  # scripts/fetch-webapp.sh first, which extracts localreui into internal/webapp/build.
+  - id: local-registry-standalone
+    main: ./cmd
+    binary: local-registry
+    tags: [webapp]
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Tag }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
 archives:
   - id: default
     ids: [local-registry]
@@ -37,6 +52,38 @@ archives:
       - schema/registry.schema.json
       - scripts/upload.sh
       - scripts/publish-to-local-registry.sh
+
+  - id: standalone
+    ids: [local-registry-standalone]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}-standalone_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - NOTICE
+      - README.md
+      - README.fr.md
+      - SPEC.md
+      - SPEC.fr.md
+      - schema/registry.schema.json
+      - scripts/upload.sh
+      - scripts/publish-to-local-registry.sh
+      # Licenses of the embedded web interface (localreui) and of its dependencies, and the
+      # sha256 of the archive it came from.
+      - src: internal/webapp/build/LICENSE
+        dst: licenses/localreui
+        strip_parent: true
+      - src: internal/webapp/build/NOTICE
+        dst: licenses/localreui
+        strip_parent: true
+      - src: internal/webapp/build/THIRD-PARTY-LICENSES
+        dst: licenses/localreui
+        strip_parent: true
+      - src: internal/webapp/build/.source
+        dst: licenses/localreui
+        strip_parent: true
 
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
@@ -80,6 +127,37 @@ dockers_v2:
       org.opencontainers.image.source: https://github.com/nivekalara237/local-registry
       org.opencontainers.image.url: https://github.com/nivekalara237/local-registry
 
+  - id: docker-image-standalone
+    ids: [local-registry-standalone]
+    dockerfile: DockerfileStandalone
+    extra_files:
+      - LICENSE
+      - NOTICE
+      - internal/webapp/build/LICENSE
+      - internal/webapp/build/NOTICE
+      - internal/webapp/build/THIRD-PARTY-LICENSES
+    images:
+      - "docker.io/{{ .Env.DOCKERHUB_USERNAME }}/local-registry-standalone"
+      - "ghcr.io/nivekalara237/local-registry-standalone"
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms: [linux/amd64, linux/arm64]
+    sbom: true
+    annotations:
+      org.opencontainers.image.title: local-registry-standalone
+      org.opencontainers.image.description: local-registry server embedding its web interface
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.name: "{{ .ProjectName }}-standalone"
+      org.opencontainers.image.created: "{{ .Date }}"
+      org.opencontainers.image.base.name: "{{ .BaseImage }}"
+      org.opencontainers.image.base.digest: "{{ .BaseImageDigest }}"
+      org.opencontainers.image.source: https://github.com/nivekalara237/local-registry
+      org.opencontainers.image.url: https://github.com/nivekalara237/local-registry
+
 # Keyless signature of the pushed image.
 docker_signs:
   - cmd: cosign
@@ -106,6 +184,10 @@ release:
     **Docker image**:
     - `docker pull {{ .Env.DOCKERHUB_USERNAME }}/local-registry:{{ .Version }}`
     - `docker pull ghcr.io/nivekalara237/local-registry:{{ .Version }}`
+
+    **Docker image with the web interface** (by default, API on 8077, interface on 3000):
+    - `docker pull {{ .Env.DOCKERHUB_USERNAME }}/local-registry-standalone:{{ .Version }}`
+    - `docker pull ghcr.io/nivekalara237/local-registry-standalone:{{ .Version }}`
 
     **Verify the checksums file** (Sigstore keyless signature):
     ```sh

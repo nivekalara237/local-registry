@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -86,6 +87,14 @@ func printConfig(w io.Writer, v *viper.Viper, fs *pflag.FlagSet, a arguments) {
 		{"storage-s3-endpoint", a.storage.s3.endpoint},
 		{"storage-s3-public-endpoint", a.storage.s3.publicEndpoint},
 		{"storage-s3-path-style", fmt.Sprint(a.storage.s3.pathStyle)},
+		{"disable-ui", fmt.Sprint(a.ui.disabled)},
+		{"ui.enable", fmt.Sprint(a.ui.enable)},
+		{"ui.host", a.ui.host},
+		{"ui.port", fmt.Sprint(a.ui.port)},
+		{"ui.base-path", displayBasePath(a.ui.basePath)},
+		{"ui.public-url", a.ui.publicURL},
+		{"ui.api-url", a.ui.apiURL},
+		{"cors.allowed-origins", strings.Join(a.corsOrigins, ",")},
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "SETTING\tVALUE\tSOURCE")
@@ -96,5 +105,10 @@ func printConfig(w io.Writer, v *viper.Viper, fs *pflag.FlagSet, a arguments) {
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\n", r[0], val, source(v, fs, r[0]))
 	}
+	mode := "server-only"
+	if a.ui.active {
+		mode = "standalone"
+	}
+	fmt.Fprintf(tw, "mode\t%s\t%s\n", mode, a.ui.reason)
 	tw.Flush()
 }

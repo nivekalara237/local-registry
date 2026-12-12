@@ -58,6 +58,7 @@ Les options s'écrivent `--port 8077` ou `--port=8077` ; un seul tiret (`-port`)
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Adresse par laquelle les clients joignent le serveur, comme `https://registry.corp.example` (un préfixe de chemin est permis). Rend absolues les URL de téléchargement écrites par le serveur. Vide : URL relatives. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false` : génère un jeton de dépôt aléatoire au démarrage quand aucun n'est configuré. |
 | `--debug` | `LOCAL_REGISTRY_DEBUG` | `false` | Écrit des messages de debug sur la sortie d'erreur : opérations de stockage, progression des uploads et des téléchargements. Jamais dans le journal d'audit. Consultez [Supervision](../operations/monitoring.md#sortie-de-debug). |
+| `--disable-ui` | `LOCAL_REGISTRY_DISABLE_UI` | `false` | `true` : ne démarre pas l'interface web, même dans le build standalone. Les autres réglages de l'interface sont uniquement dans le [fichier de configuration](#interface-web-et-cors). |
 | `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Où sont rangées les versions publiées : `disk` (l'asset path) ou `s3` (un bucket). |
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` pour `disk` | Où les fichiers déposés attendent leur publication : `local` (l'asset path) ou `remote` (le stockage de `storage-type`). `remote` exige un stockage objet. |
 | `--storage-bucket` | `LOCAL_REGISTRY_STORAGE_BUCKET` | — | Bucket de `storage-type: s3` ; obligatoire avec lui. |
@@ -100,9 +101,25 @@ Chaque objet écrit par le serveur porte son SHA-256 dans la métadonnée `x-amz
 
 **Chemins.** `config`, `asset-path`, `tls-cert`, `tls-key` et `audit-log` développent `$VAR`, `${VAR}`, `~` et `~/`, quelle que soit leur source : utile là où aucun shell ne tourne (fichier de configuration, unité systemd, apostrophes). Une variable non définie est une erreur, pas une chaîne vide ; `~user` est refusé. Un chemin relatif est résolu depuis le répertoire courant, pas depuis le répertoire du fichier de configuration.
 
+## Interface web et CORS
+
+Ces réglages ne se lisent que dans le fichier de configuration : ils n'ont ni option ni variable d'environnement. Ils sont expliqués dans [Interface web](../operations/web-interface.md).
+
+| Clé | Défaut | Description |
+| --- | --- | --- |
+| `ui.enable` | `true` | `false` : le build standalone ne sert que l'API. `--disable-ui` l'emporte. |
+| `ui.host` | `address` | Adresse d'écoute de l'interface. |
+| `ui.port` | `3000` | Port de l'interface, de 1 à 65535, différent de `port`. |
+| `ui.base-path` | `/` | Chemin sous lequel l'interface est servie, comme `/registry` : le `VITE_BASE_PATH` avec lequel elle a été construite. Voir [Chemin de base](../operations/web-interface.md#chemin-de-base). |
+| `ui.public-url` | `http://localhost:<ui.port>` | Origine de l'interface dans le navigateur, sans le chemin de base, autorisée par défaut par l'API. |
+| `ui.api-url` | `public-url`, sinon `http://localhost:<port>` | Adresse de l'API appelée par l'interface. |
+| `cors.allowed-origins` | l'origine de l'interface quand elle tourne, sinon aucune | Origines de navigateur autorisées à lire l'API (`GET`, `HEAD`). `*` est refusé. |
+
+Un binaire serveur seul ignore les réglages `ui.*`, à part la vérification de leur format.
+
 ## Fichier de configuration
 
-Les mêmes clés que les options, plus `upload-token`. Une clé inconnue, faute de frappe ou clé imbriquée, est refusée.
+Les mêmes clés que les options, plus `upload-token`, et les clés imbriquées `ui` et `cors` ci-dessus. Une clé inconnue, comme une faute de frappe, est refusée.
 
 ```yaml
 # /etc/local-registry/config.yaml (chmod 600 : il contient le jeton)
@@ -116,6 +133,9 @@ max-version-mb: 4096
 staging-ttl: 48h
 audit-log: /var/log/local-registry/audit.log
 upload-token: change-me
+ui:
+  public-url: https://ui.corp.example
+  api-url: https://registry.corp.example:8443
 ```
 
 ## Jeton de dépôt
@@ -188,9 +208,18 @@ storage-s3-region       -                                   default
 storage-s3-endpoint     -                                   default
 storage-s3-public-endpoint -                                default
 storage-s3-path-style   false                               default
+disable-ui              false                               default
+ui.enable               true                                default
+ui.host                 localhost                           default
+ui.port                 3000                                default
+ui.base-path            /                                   default
+ui.public-url           -                                   default
+ui.api-url              -                                   default
+cors.allowed-origins    -                                   default
+mode                    server-only                         this binary holds no web interface
 ```
 
-`-` signifie vide. `upload-token` vaut `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only` ou `set (token_id …); generation skipped`. Le jeton lui-même n'est jamais affiché.
+`-` signifie vide. La dernière ligne, `mode`, indique si l'interface web démarre (`standalone`) ou non (`server-only`), et pourquoi. Dans le build standalone, `ui.public-url`, `ui.api-url` et `cors.allowed-origins` affichent les valeurs calculées à partir des défauts. `upload-token` vaut `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only` ou `set (token_id …); generation skipped`. Le jeton lui-même n'est jamais affiché.
 
 ## Erreurs de configuration
 
@@ -221,6 +250,12 @@ Toute erreur arrête le programme avant son démarrage, avec le code de sortie `
 | `storage-signed-url-ttl must be between 1m and 168h, …` | S3 signe des URLs pour 7 jours au plus. |
 | `storage-staging must be local or remote, not "<value>"` | Staging inconnu. |
 | `storage-staging=remote needs an object storage: with storage-type disk, use local` | Un staging distant sur le disque serait l'asset path lui-même. |
+| `ui.port <n> is out of range 1-65535` | Port de l'interface invalide. |
+| `ui.port <n> is the port of the API: choose another one` | L'interface et l'API ne peuvent pas partager un port. |
+| `ui.base-path: "<path>" must be a path such as /registry: …` | Un espace, un accent, `?`, `#`, un segment vide (`a//b`), `.` ou `..`. |
+| `ui.public-url: "<url>" must be an origin such as https://ui.example.com: …` | Indiquez seulement le schéma et l'hôte, sans chemin. |
+| `ui.api-url "<url>" must be an http or https URL with no user, query or fragment, …` | Adresse de l'API invalide. |
+| `cors.allowed-origins: "<origin>" must be an origin such as https://ui.example.com: …` | `*`, un chemin, ou un schéma manquant. |
 | `config file <file>: unknown setting "<key>"` | Clé inconnue dans le fichier. |
 | `config file <file>: <reason>` | Fichier absent, illisible ou YAML invalide. |
 | `unknown flag: --<x>`, `unexpected argument "<x>" for "local-registry serve"`, `unknown command "<x>" for "local-registry"` | Erreur de ligne de commande. |

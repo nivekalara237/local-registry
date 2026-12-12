@@ -15,7 +15,7 @@ curl -fsS http://localhost:8077/healthz
 {"status":"ok"}
 ```
 
-`/healthz` answers `200` as soon as the server accepts requests. It needs no token and reads nothing on disk. Use it as the liveness and readiness probe, the Docker `HEALTHCHECK` (built into the image), or the load balancer check.
+`/healthz` answers `200` as soon as the server accepts requests. It needs no token and reads nothing on disk. Use it as the liveness and readiness probe, the Docker `HEALTHCHECK` (built into the image), or the load balancer check. The [web interface](./web-interface.md) has its own `/healthz` on its port (`3000`); a request of the interface that succeeds (its files, its probe) is logged at the debug level only.
 
 A successful probe writes no request log line, so a probe every second does not flood the logs. It shows with `--debug`, and a failed probe is always logged.
 

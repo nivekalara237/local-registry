@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/viper"
 
 	localregistry "github.com/nivekalara237/local-registry"
+	"github.com/nivekalara237/local-registry/internal/webapp"
 )
 
 func newServeCmd(serve serveFunc) *cobra.Command {
@@ -158,7 +159,37 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 	server.AddRouteE("/{product}/artifacts", "GET", fnGetArtifacts(l))
 	server.AddRouteE("/{product}/artifacts/{version}", "GET", fnGetArtifacts(l))
 	server.AddRouteE("/artifacts/all", "GET", fnGetAllArtifacts(l))
+
+	server.SetCORS(args.corsOrigins)
+	if err := addWebApp(server); err != nil {
+		return nil, err
+	}
 	return server, nil
+}
+
+// addWebApp starts the web interface next to the API when it is active, and says in the log
+// which mode the server runs in, and why.
+func addWebApp(server *localregistry.LocalRegistryServer) error {
+	if !args.ui.active {
+		slog.Info("web interface off: API only", "reason", args.ui.reason, "cors", args.corsOrigins)
+		if args.ui.reason == uiNotBundled && args.ui.enable && args.ui.enableSet {
+			slog.Warn("ui.enable is true but this binary holds no web interface: use the standalone build")
+		}
+		return nil
+	}
+	files := webAppFiles()
+	h, err := webapp.Handler(files, webapp.Config{APIURL: args.ui.apiURL, BasePath: args.ui.basePath})
+	if err != nil {
+		return err
+	}
+	server.SetWebApp(h, args.ui.host, args.ui.port)
+	slog.Info("web interface on", "url", args.ui.publicURL+args.ui.basePath+"/", "api", args.ui.apiURL, "cors", args.corsOrigins)
+	if misplaced := webapp.MisplacedFiles(files, args.ui.basePath); len(misplaced) > 0 {
+		// The page would load index.html in place of its scripts and styles: a blank page.
+		slog.Warn("the web interface was built for another base path than ui.base-path: set ui.base-path to the VITE_BASE_PATH of its build",
+			"ui.base-path", displayBasePath(args.ui.basePath), "not found", misplaced)
+	}
+	return nil
 }
 
 // storageCheckTimeout bounds the startup checks of a remote storage: an unreachable endpoint

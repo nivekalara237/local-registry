@@ -100,6 +100,10 @@ Réglez ensuite `public-url` sur l'adresse qu'utilisent les clients (`https://re
 
 Le serveur journalise l'en-tête `X-Forwarded-For` qu'il reçoit, dans `forwarded_for`, sans lui faire confiance : le champ `remote` est toujours le pair TCP, ici votre proxy.
 
+## CORS
+
+Par défaut, une page web d'une autre origine ne peut pas lire l'API. Le serveur envoie les en-têtes CORS aux origines de `cors.allowed-origins` (fichier de configuration) ou, dans le build standalone, à sa propre interface web. Seules les lectures (`GET`, `HEAD`) sont autorisées, sans cookies : les routes d'upload et de publication ne reçoivent jamais ces en-têtes, donc une page web ne peut pas publier, même si elle détient un token. `*` est refusé. Consultez [Interface web](./web-interface.md#cors).
+
 ## Ce qui est public sur le disque
 
 Seules deux arborescences de l'asset path sont servies :
@@ -129,3 +133,4 @@ N'accordez l'écriture dans l'asset path qu'à l'utilisateur du service. Qui peu
 - [ ] Le journal d'audit est collecté et conservé. Consultez [Journal d'audit](audit-log.md).
 - [ ] Les images conteneur sont épinglées sur une version exacte et leur signature est vérifiée. Consultez [Installation](install.md).
 - [ ] Un serveur par asset path.
+- [ ] Avec l'interface web, `ui.public-url` et `cors.allowed-origins` contiennent les adresses exactes utilisées : aucune autre origine ne peut lire l'API depuis un navigateur.

@@ -1,0 +1,40 @@
+# Runtime image of local-registry standalone: the API (8077) and the web interface (3000),
+# embedded in the binary built with -tags webapp. goreleaser (dockers_v2) builds it: the build
+# context holds the compiled binary at <os>/<arch>/local-registry, so nothing is compiled here.
+# The server-only image is Dockerfile.
+FROM alpine:3.24
+
+ARG TARGETPLATFORM
+
+# apk upgrade: the fixes Alpine publishes between two releases of its base image (busybox,
+# openssl...) are applied at each build, not only when alpine:3.24 is republished.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache ca-certificates tzdata \
+ && addgroup -S -g 10001 registry \
+ && adduser -S -D -H -u 10001 -G registry registry \
+ && mkdir -p /data \
+ && chown registry:registry /data
+
+COPY ${TARGETPLATFORM}/local-registry /usr/local/bin/local-registry
+COPY LICENSE NOTICE /usr/share/licenses/local-registry/
+# Licenses of the web interface (localreui) and of its dependencies, from its archive.
+COPY internal/webapp/build/LICENSE internal/webapp/build/NOTICE internal/webapp/build/THIRD-PARTY-LICENSES \
+     /usr/share/licenses/local-registry/localreui/
+
+USER registry:registry
+# The interface listens on LOCAL_REGISTRY_ADDRESS too (ui.host in a config file changes it).
+ENV LOCAL_REGISTRY_ASSET_PATH=/data \
+    LOCAL_REGISTRY_ADDRESS=0.0.0.0 \
+    LOCAL_REGISTRY_PORT=8077
+VOLUME ["/data"]
+EXPOSE 8077 3000
+
+# Both servers must answer; with --disable-ui, the interface probe is skipped. Another
+# ui.port, or ui.enable: false, in a config file needs its own HEALTHCHECK.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
+  CMD wget -q -O /dev/null "http://127.0.0.1:${LOCAL_REGISTRY_PORT}/healthz" \
+   && { [ "${LOCAL_REGISTRY_DISABLE_UI:-false}" = "true" ] || wget -q -O /dev/null "http://127.0.0.1:3000/healthz"; } \
+   || exit 1
+
+ENTRYPOINT ["/usr/local/bin/local-registry"]
+CMD ["serve"]
