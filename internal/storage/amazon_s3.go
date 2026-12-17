@@ -162,6 +162,11 @@ func NewAmazonS3(ctx context.Context, cfg S3Config) (*S3Backend, error) {
 	if cfg.CheckWrite {
 		key := "bin.local/.uploads-tmp/.check-" + rand.Text()
 		if err := backend.Put(ctx, key, strings.NewReader("ok"), 2, PutOptions{}); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				// HeadBucket answered: the store is reachable but never answered the write.
+				return nil, fmt.Errorf("s3: bucket %s is not writable: it answers reads but the test write got no answer in time: "+
+					"the store cannot write, check its logs (SeaweedFS: volume growth, free space): %w", cfg.Bucket, err)
+			}
 			return nil, fmt.Errorf("s3: bucket %s is not writable: %w", cfg.Bucket, err)
 		}
 		if err := backend.Delete(ctx, key); err != nil {
