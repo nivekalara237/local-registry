@@ -28,3 +28,14 @@
   --ifm-color-primary-lightest: #4fddbf;
   --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
 }
+
+/* Storage table (operations/storage-and-backup): logos and check marks at a fixed height. */
+.storage-table img {
+  height: 28px;
+  width: auto;
+  vertical-align: middle;
+}
+.storage-table img[alt='yes'],
+.storage-table img[alt='oui'] {
+  height: 20px;
+}

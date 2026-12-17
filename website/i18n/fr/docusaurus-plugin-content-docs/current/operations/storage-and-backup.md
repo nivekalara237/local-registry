@@ -3,7 +3,121 @@ title: Stockage et sauvegarde
 description: L'organisation de l'asset path, comment le sauvegarder et le restaurer, et comment retirer une version sans risque.
 ---
 
-Local Registry garde tout sous forme de fichiers simples dans un seul répertoire, l'asset path. Il n'y a ni base de données ni cache : le serveur lit le disque à chaque requête. Cette page décrit l'organisation des fichiers, et les procédures qui agissent directement dessus : sauvegarde, restauration, et retrait d'une version.
+Local Registry garde tout sous forme de fichiers simples : dans un répertoire, l'asset path, ou dans un bucket S3. Il n'y a pas de base de données. Sur un disque, le serveur lit les fichiers à chaque requête ; avec un bucket, il garde la liste des produits et les index en mémoire pendant `storage-cache-ttl` (5 minutes par défaut). Cette page décrit l'organisation des fichiers, et les procédures qui agissent directement dessus : sauvegarde, restauration, et retrait d'une version.
+
+## Stockages supportés
+
+Les versions publiées sont gardées sur un disque, par défaut, ou dans un bucket S3 : `storage-type` choisit. Tout stockage qui parle l'API S3 peut servir. Les stockages ci-dessous sont testés ; ceux marqués *Prévu* ne sont pas encore supportés ni testés.
+
+<div className="storage-table">
+
+| | Stockage | Supporté | Testé | Résultat |
+| :---: | --- | :---: | --- | :---: |
+| ![](../../../../../static/img/storage/disk.svg) | **Disque** | ![oui](../../../../../static/img/storage/check.svg) | CI | ![oui](../../../../../static/img/storage/check.svg) |
+| ![](../../../../../static/img/storage/amazon-s3.svg) | **Amazon S3** | ![oui](../../../../../static/img/storage/check.svg) | Manuellement | ![oui](../../../../../static/img/storage/check.svg) |
+| ![](../../../../../static/img/storage/seaweedfs.png) | **SeaweedFS** | ![oui](../../../../../static/img/storage/check.svg) | CI et manuellement | ![oui](../../../../../static/img/storage/check.svg) |
+| ![](../../../../../static/img/storage/minio.svg) | **MinIO** | ![oui](../../../../../static/img/storage/check.svg) | Manuellement | ![oui](../../../../../static/img/storage/check.svg) |
+| ![](../../../../../static/img/storage/rustfs.svg) | **RustFS** | ![oui](../../../../../static/img/storage/check.svg) | Manuellement | ![oui](../../../../../static/img/storage/check.svg) |
+| ![](../../../../../static/img/storage/garage.svg) | **Garage** | ![oui](../../../../../static/img/storage/check.svg) | Manuellement | ![oui](../../../../../static/img/storage/check.svg) |
+| ![](../../../../../static/img/storage/azure.svg) | **Azure Blob Storage** | Prévu | | |
+| ![](../../../../../static/img/storage/google-cloud-storage.svg) | **Google Cloud Storage** | Prévu | | |
+| ![](../../../../../static/img/storage/oracle.svg) | **Oracle Object Storage** | Prévu | | |
+| ![](../../../../../static/img/storage/alibabacloud.svg) | **Alibaba Cloud OSS** | Prévu | | |
+| ![](../../../../../static/img/storage/openstack.svg) | **OpenStack Swift** | Prévu | | |
+| ![](../../../../../static/img/storage/cloudflare.svg) | **Cloudflare R2** | Prévu | | |
+| ![](../../../../../static/img/storage/backblaze.svg) | **Backblaze B2** | Prévu | | |
+| ![](../../../../../static/img/storage/wasabi.svg) | **Wasabi** | Prévu | | |
+| ![](../../../../../static/img/storage/digitalocean.svg) | **DigitalOcean Spaces** | Prévu | | |
+| ![](../../../../../static/img/storage/ovh.svg) | **OVHcloud Object Storage** | Prévu | | |
+| ![](../../../../../static/img/storage/scaleway.svg) | **Scaleway Object Storage** | Prévu | | |
+| ![](../../../../../static/img/storage/hetzner.svg) | **Hetzner Object Storage** | Prévu | | |
+
+</div>
+
+Avec un bucket, le serveur s'identifie avec les variables AWS habituelles, `AWS_ACCESS_KEY_ID` et `AWS_SECRET_ACCESS_KEY`, ou avec un profil ou un rôle. Les uploads attendent dans le bucket jusqu'à leur publication. Tous les réglages sont dans [Réglages](../reference/cli.md#réglages).
+
+### Disque
+
+Le défaut : rien à régler, sinon le répertoire qui contient tout.
+
+```yaml
+storage-type: disk
+asset-path: /srv/registry
+```
+
+La suite de cette page décrit l'organisation de ce répertoire et sa sauvegarde.
+
+### Amazon S3
+
+Créez un bucket, donnez au serveur un rôle ou des clés qui peuvent y lire et y écrire, et indiquez le bucket et sa région.
+
+```yaml
+storage-type: s3
+storage-bucket: my-registry
+storage-s3-region: eu-west-3
+```
+
+Deux réglages facultatifs : `storage-prefix: registry/` range tout dans un dossier du bucket, et `storage-downloads: redirect` laisse les clients télécharger directement depuis S3 plutôt qu'à travers le serveur.
+
+### SeaweedFS
+
+Faites pointer le serveur vers la passerelle S3 de SeaweedFS (port `8333` par défaut), avec l'adressage path-style.
+
+```yaml
+storage-type: s3
+storage-bucket: registry
+storage-s3-endpoint: http://seaweedfs:8333
+storage-s3-path-style: true
+```
+
+### MinIO
+
+Faites pointer le serveur vers MinIO (port `9000` par défaut), avec l'adressage path-style.
+
+```yaml
+storage-type: s3
+storage-bucket: registry
+storage-s3-endpoint: http://minio:9000
+storage-s3-path-style: true
+storage-s3-region: us-east-1
+```
+
+Si les clients téléchargent directement depuis MinIO (`storage-downloads: redirect`) et le joignent à une autre adresse que le serveur, indiquez cette adresse dans `storage-s3-public-endpoint`.
+
+### RustFS
+
+Comme MinIO : faites pointer le serveur vers RustFS (port `9000` par défaut), avec l'adressage path-style.
+
+```yaml
+storage-type: s3
+storage-bucket: registry
+storage-s3-endpoint: http://rustfs:9000
+storage-s3-path-style: true
+storage-s3-region: us-east-1
+```
+
+### Garage
+
+Faites pointer le serveur vers l'API S3 de Garage (port `3900` par défaut), avec l'adressage path-style et la région réglée dans `garage.toml` (`s3_region`).
+
+```yaml
+storage-type: s3
+storage-bucket: registry
+storage-s3-endpoint: http://garage:3900
+storage-s3-path-style: true
+storage-s3-region: garage
+```
+
+Un nouveau cluster Garage a besoin d'un layout, d'une clé et d'un bucket avant sa première utilisation :
+
+```sh
+garage status                                  # l'ID du nœud
+garage layout assign -z dc1 -c 10G <node-id>
+garage layout apply --version 1
+garage key create registry-key                 # l'ID et le secret de la clé pour le serveur
+garage bucket create registry
+garage bucket allow --read --write --owner registry --key registry-key
+```
 
 ## Organisation
 

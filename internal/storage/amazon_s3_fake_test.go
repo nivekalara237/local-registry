@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -529,6 +530,38 @@ func TestFakeS3NewAmazonS3(t *testing.T) {
 		if _, err := NewAmazonS3(ctx, cfg); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("NewAmazonS3 with %s refused = %v", c.op, err)
 		}
+	}
+}
+
+// TestNewAmazonS3WriteHangs: a store that answers HeadBucket but never answers the test write
+// (SeaweedFS that cannot grow a volume) gets an error that says so.
+func TestNewAmazonS3WriteHangs(t *testing.T) {
+	release := make(chan struct{}) // closed at the end of the test, so that srv.Close returns
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			select { // never answers
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	defer close(release)
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKID")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	cfg := S3Config{Bucket: "bucket", Region: "us-east-1", Endpoint: srv.URL, PathStyle: true, CheckWrite: true}
+
+	_, err := NewAmazonS3(ctx, cfg)
+	if err == nil || !strings.Contains(err.Error(), "is not writable: it answers reads but the test write got no answer in time") {
+		t.Fatalf("NewAmazonS3 = %v", err)
 	}
 }
 

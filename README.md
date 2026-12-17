@@ -28,12 +28,12 @@ One static binary, no database: everything lives in a directory you can back up 
 
 ## Why local-registry
 
-- **A version appears whole, or not at all.** Files go to a private staging area, are checked, then published in one atomic step. A client never sees half a release.
-- **What you download is what was built.** Every file is checked against its sha256 before publication; checksums, SBOMs and signatures travel with the version.
-- **Published means immutable.** A version cannot change once published.
-- **A stable contract for clients.** Each version gets a normalised `release.json`, each product an `index.json`: clients stop guessing file names. See the [`local-registry/v1` standard](SPEC.md).
-- **goreleaser-native, not goreleaser-only.** Send a goreleaser `dist/` as is, or any directory of files with a short product card.
-- **Built for operations.** Upload token, audit log, staging quotas and purge, HTTPS, signed multi-arch images with SBOM.
+- **No half-published releases.** A new version only becomes visible once all its files have arrived and been checked. Your servers never download an incomplete release.
+- **You get exactly what was built.** Each file is checked on arrival, so a corrupted or swapped file is refused.
+- **Releases never change.** Once published, a version stays as it is: what you installed yesterday is what you install today.
+- **Easy for scripts and tools.** Every product and version is described in the same simple format, so finding "the latest version" or "the Linux build" takes one request. See the [`local-registry/v1` standard](SPEC.md).
+- **Works with what you already use.** Publish the output of [goreleaser](https://goreleaser.com) as is, or any folder of files.
+- **Simple to run.** One program, no database, files on a disk or in a bucket. Publishing is protected by a token and every action is logged.
 
 ## Quick start
 
@@ -43,17 +43,18 @@ Run the server:
 export LOCAL_REGISTRY_UPLOAD_TOKEN="$(openssl rand -hex 32)"
 docker run -d --name local-registry -p 8077:8077 \
   -v local-registry-data:/data -e LOCAL_REGISTRY_UPLOAD_TOKEN \
-  ghcr.io/nivekalara237/local-registry:1.0.0-rc.3
+  nivekalara237/local-registry:latest
 ```
 
-Publish a version, from a clone of this repository: a product card and any files.
+Publish a version with [localrectl](https://github.com/nivekalara237/localrectl/releases), the publishing tool: a product card and any files.
 
 ```sh
 mkdir -p out && echo "hello" > out/hello.txt
 printf 'apiVersion: local-registry/v1\ndisplayName: Hello\n' > registry.yaml
 
-LOCAL_REGISTRY_URL=http://localhost:8077 \
-  scripts/upload.sh --latest --version v1.0.0 hello out
+export LOCAL_REGISTRY_URL=http://localhost:8077
+localrectl publish hello --root out --version v1.0.0 --no-semver-standard \
+  --product-file registry.yaml --latest
 ```
 
 Consume it:
@@ -63,7 +64,7 @@ curl -s http://localhost:8077/hello/releases/latest     # the version, its files
 curl -sO http://localhost:8077/hello/artifacts/v1.0.0/files/hello.txt
 ```
 
-With goreleaser, run `goreleaser release`, then `scripts/upload.sh --latest <product>`: the script reads `dist/artifacts.json`.
+With goreleaser, run `goreleaser release`, then `localrectl publish <product> --goreleaser-dir dist --product-file registry.yaml --latest`.
 
 ## Documentation
 
@@ -84,13 +85,104 @@ The [`local-registry/v1` standard](SPEC.md) is the normative definition of `regi
 
 ## Install
 
-| Channel | Get it |
-| --- | --- |
-| Container image (linux/amd64, linux/arm64, signed) | `ghcr.io/nivekalara237/local-registry`, also on Docker Hub |
-| Binaries (Linux, macOS, Windows) | [GitHub releases](https://github.com/nivekalara237/local-registry/releases) |
-| From source (Go 1.27+) | `go build -o local-registry ./cmd` |
+### Install script (latest version)
+
+Linux and macOS:
+
+```sh
+curl -fsSL https://get.localregistry.dev | bash -s -- --ui
+```
+
+Windows (PowerShell, no administrator rights needed):
+
+```powershell
+$env:LOCAL_REGISTRY_UI = "true"
+irm https://getw.localregistry.dev | iex
+```
+
+The script finds the latest release for your system, checks its sha256, installs `local-registry` (in `/usr/local/bin`, or `%LOCALAPPDATA%\Programs\local-registry` on Windows, added to the PATH), then prints its version. Options:
+
+| Linux and macOS | Windows | Effect |
+| --- | --- | --- |
+| `bash -s -- --version 1.5.2` | `$env:LOCAL_REGISTRY_VERSION = "1.5.2"` | Install this version |
+| `bash -s -- --ui` | `$env:LOCAL_REGISTRY_UI = "true"` | Install the build with the [web interface](website/docs/operations/web-interface.md) |
+| `bash -s -- --dir "$HOME/.local/bin"` | `$env:LOCAL_REGISTRY_INSTALL_DIR = "C:\tools"` | Install elsewhere (no `sudo` with a directory of yours) |
+
+For example: `curl -fsSL https://get.localregistry.dev | bash -s -- --version 1.5.2 --ui`.
+
+### Binary (any version)
+
+Every [GitHub release](https://github.com/nivekalara237/local-registry/releases) has archives for Linux, macOS and Windows, on amd64 and arm64:
+
+```sh
+VERSION=1.5.2 OS=linux ARCH=amd64       # OS: linux, darwin or windows; ARCH: amd64 or arm64
+BASE=https://github.com/nivekalara237/local-registry/releases/download/v$VERSION
+
+curl -fsSLO "$BASE/local-registry_${VERSION}_${OS}_${ARCH}.tar.gz"
+curl -fsSLO "$BASE/local-registry_${VERSION}_checksums.txt"
+sha256sum --ignore-missing -c "local-registry_${VERSION}_checksums.txt"   # macOS: shasum -a 256 -c
+
+tar xzf "local-registry_${VERSION}_${OS}_${ARCH}.tar.gz" local-registry
+sudo install -m 0755 local-registry /usr/local/bin/local-registry
+```
+
+Windows archives are `.zip` files. For the build with the web interface, replace `local-registry_` with `local-registry-ui_` in the archive name.
+
+### Docker
+
+Signed images for `linux/amd64` and `linux/arm64`, on GitHub Container Registry and Docker Hub:
+
+```sh
+docker run -d --name local-registry -p 8077:8077 -v local-registry-data:/data \
+  ghcr.io/nivekalara237/local-registry:1.5.2
+```
+
+With the web interface on port `3000`, use the tag suffixed `-ui`:
+
+```sh
+docker run -d --name local-registry -p 8077:8077 -p 3000:3000 -v local-registry-data:/data \
+  ghcr.io/nivekalara237/local-registry:1.5.2-ui
+```
+
+### Build from source (Go)
+
+With Go 1.27 or later:
+
+```sh
+git clone https://github.com/nivekalara237/local-registry.git && cd local-registry
+go build -o local-registry ./cmd
+```
+
+For the build with the web interface, fetch it first: `scripts/fetch-webapp.sh && go build -tags webapp -o local-registry ./cmd`.
 
 [Install](website/docs/operations/install.md) covers systemd, Docker and Kubernetes.
+
+## Storage
+
+Published versions live on a disk or in an S3 bucket, chosen with `storage-type`. Any S3-compatible store works through `storage-s3-endpoint`. The stores marked *Planned* are not supported or tested yet:
+
+| | Storage | Supported | Tested | Result |
+| :---: | --- | :---: | --- | :---: |
+| <img src="assets/storage/disk.svg" alt="" height="28" /> | **Disk** | <img src="assets/storage/check.svg" alt="yes" height="20" /> | CI | <img src="assets/storage/check.svg" alt="yes" height="20" /> |
+| <img src="assets/storage/amazon-s3.svg" alt="" height="28" /> | **Amazon S3** | <img src="assets/storage/check.svg" alt="yes" height="20" /> | Manually | <img src="assets/storage/check.svg" alt="yes" height="20" /> |
+| <img src="assets/storage/seaweedfs.png" alt="" height="28" /> | **SeaweedFS** | <img src="assets/storage/check.svg" alt="yes" height="20" /> | CI and manually | <img src="assets/storage/check.svg" alt="yes" height="20" /> |
+| <img src="assets/storage/minio.svg" alt="" height="28" /> | **MinIO** | <img src="assets/storage/check.svg" alt="yes" height="20" /> | Manually | <img src="assets/storage/check.svg" alt="yes" height="20" /> |
+| <img src="assets/storage/rustfs.svg" alt="" height="28" /> | **RustFS** | <img src="assets/storage/check.svg" alt="yes" height="20" /> | Manually | <img src="assets/storage/check.svg" alt="yes" height="20" /> |
+| <img src="assets/storage/garage.svg" alt="" height="28" /> | **Garage** | <img src="assets/storage/check.svg" alt="yes" height="20" /> | Manually | <img src="assets/storage/check.svg" alt="yes" height="20" /> |
+| <img src="assets/storage/azure.svg" alt="" height="28" /> | **Azure Blob Storage** | Planned | | |
+| <img src="assets/storage/google-cloud-storage.svg" alt="" height="28" /> | **Google Cloud Storage** | Planned | | |
+| <img src="assets/storage/oracle.svg" alt="" height="28" /> | **Oracle Object Storage** | Planned | | |
+| <img src="assets/storage/alibabacloud.svg" alt="" height="28" /> | **Alibaba Cloud OSS** | Planned | | |
+| <img src="assets/storage/openstack.svg" alt="" height="28" /> | **OpenStack Swift** | Planned | | |
+| <img src="assets/storage/cloudflare.svg" alt="" height="28" /> | **Cloudflare R2** | Planned | | |
+| <img src="assets/storage/backblaze.svg" alt="" height="28" /> | **Backblaze B2** | Planned | | |
+| <img src="assets/storage/wasabi.svg" alt="" height="28" /> | **Wasabi** | Planned | | |
+| <img src="assets/storage/digitalocean.svg" alt="" height="28" /> | **DigitalOcean Spaces** | Planned | | |
+| <img src="assets/storage/ovh.svg" alt="" height="28" /> | **OVHcloud Object Storage** | Planned | | |
+| <img src="assets/storage/scaleway.svg" alt="" height="28" /> | **Scaleway Object Storage** | Planned | | |
+| <img src="assets/storage/hetzner.svg" alt="" height="28" /> | **Hetzner Object Storage** | Planned | | |
+
+With a bucket, credentials come from the AWS chain (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, a profile or a role), and `storage-downloads: redirect` sends clients to signed URLs instead of streaming the files. See [Storage and backup](website/docs/operations/storage-and-backup.md) and [Configuration](website/docs/reference/cli.md).
 
 ## Contributing
 
