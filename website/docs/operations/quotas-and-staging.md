@@ -3,7 +3,9 @@ title: Quotas and staging
 description: Size the staging area, protect the disk, and let the server purge abandoned uploads.
 ---
 
-Uploaded files wait in a staging area until the version is published. Quotas cap how much this area can hold, and a purge removes uploads nobody finished. Tune them when your releases are large, or when many publishers send versions at once.
+Uploaded files remain in staging until the version is published.
+
+Quotas limit the space and number of files available in this area. If your versions are large or several teams publish at once, check these limits. The server can also remove files that have been waiting too long.
 
 For how staging and publish work, see [Staging and publish](../concepts/staging-and-publish.md).
 

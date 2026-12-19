@@ -1,12 +1,15 @@
 ---
 title: Installation
-description: Installer et lancer Local Registry depuis le binaire publié, l'image conteneur, systemd ou Kubernetes.
+description: Installer et lancer Local Registry avec le script d'installation, le binaire publié, l'image conteneur, systemd ou Kubernetes.
 ---
 
-Cette page s'adresse à qui installe et exploite le registre : vous sur votre propre serveur, ou l'équipe responsable de l'instance. Local Registry est un binaire statique autonome, sans dépendance à l'exécution ni base de données. Plusieurs méthodes d'installation sont disponibles. Quelle que soit celle que vous choisissez, le serveur doit répondre à `GET /healthz` une fois démarré.
+Choisissez ci-dessous la méthode adaptée à votre environnement.
+
+Local Registry fonctionne sans base de données. Après le démarrage, vous pouvez appeler `GET /healthz` pour vérifier que le serveur répond.
 
 | Méthode | À utiliser lorsque |
 | --- | --- |
+| [Script d'installation](#script-dinstallation) | Vous voulez la dernière version sur une machine, en une commande. |
 | [Binaire publié](#binaire-publié) | Vous utilisez une machine virtuelle ou un serveur physique. |
 | [Image conteneur](#image-conteneur) | Vous utilisez Docker ou Podman. |
 | [systemd](#systemd) | Vous souhaitez démarrer automatiquement le serveur avec la machine et le redémarrer en cas d'échec. |
@@ -19,13 +22,54 @@ Quelle que soit la méthode choisie, prévoyez les trois éléments suivants :
 - **Un token d'upload.** Il est nécessaire si des fichiers doivent être publiés sur le serveur. En son absence, le registre fonctionne en lecture seule. Consultez [Sécurité](security.md).
 - **Une seule instance du serveur par répertoire de données.** Les opérations d'upload sont sérialisées à l'aide d'un verrou interne au processus. Plusieurs instances écrivant simultanément dans le même répertoire risquent d'interférer entre elles et de corrompre les données.
 
+## Script d'installation
+
+Le moyen le plus rapide d'installer la dernière version sur une machine.
+
+Linux et macOS :
+
+```sh
+curl -fsSL https://get.localregistry.dev | bash
+```
+
+Windows (PowerShell, sans droits administrateur) :
+
+```powershell
+irm https://getw.localregistry.dev | iex
+```
+
+Le script trouve la dernière release stable pour votre système, vérifie son sha256 avec le fichier de checksums, installe `local-registry`, puis affiche sa version :
+
+- Linux et macOS : dans `/usr/local/bin` (il demande `sudo` si ce répertoire n'est pas accessible en écriture) ;
+- Windows : dans `%LOCALAPPDATA%\Programs\local-registry`, ajouté à votre PATH.
+
+Options :
+
+| Linux et macOS | Windows | Effet |
+| --- | --- | --- |
+| `bash -s -- --version X.Y.Z` | `$env:LOCAL_REGISTRY_VERSION = "X.Y.Z"` | Installe cette version, pre-release comprise. |
+| `bash -s -- --ui` | `$env:LOCAL_REGISTRY_UI = "true"` | Installe le build avec l'[interface web](./web-interface.md). |
+| `bash -s -- --dir "$HOME/.local/bin"` | `$env:LOCAL_REGISTRY_INSTALL_DIR = "C:\tools"` | Installe ailleurs. Avec un répertoire à vous, `sudo` n'est pas nécessaire. |
+
+Par exemple, une version donnée avec l'interface web :
+
+```sh
+curl -fsSL https://get.localregistry.dev | bash -s -- --version X.Y.Z --ui
+```
+
+Sous Windows, définissez les variables avant la ligne `irm`, dans la même session PowerShell.
+
+Créez ensuite le répertoire de données et lancez le serveur comme indiqué dans [Binaire publié](#binaire-publié).
+
 ## Binaire publié
 
 Chaque release GitHub fournit des archives pour Linux, macOS et Windows, en architectures amd64 et arm64.
 
 Chaque release a deux builds. `local-registry_…` est le serveur seul. `local-registry-ui_…` sert aussi l'[interface web](./web-interface.md) sur le port `3000` ; il contient les mêmes fichiers, plus les licences de l'interface dans `licenses/localreui/`. Remplacez `local-registry_` par `local-registry-ui_` dans les commandes ci-dessous pour l'installer.
 
-Chaque archive contient le binaire `local-registry`, le README, la spécification `local-registry/v1`, le schéma JSON de `registry.yaml`, les deux scripts d'upload, ainsi que les fichiers `LICENSE` et `NOTICE`.
+Chaque archive contient le programme, sa documentation et les fichiers associés.
+
+Dans les commandes suivantes, remplacez `X.Y.Z` par le numéro de version sans le préfixe `v`. Choisissez aussi votre système et votre architecture avec `OS` et `ARCH`.
 
 ```sh
 VERSION=X.Y.Z                           # Version à installer, sans le préfixe v
@@ -43,7 +87,7 @@ local-registry version
 
 Les archives destinées à Windows sont fournies au format `.zip`.
 
-Créez le répertoire de données, puis démarrez le serveur :
+Après l’installation du programme, créez le répertoire de données. Démarrez ensuite le serveur et vérifiez qu’il répond :
 
 ```sh
 sudo install -d -o registry -g registry -m 0750 /srv/registry
@@ -55,7 +99,7 @@ Par défaut, le serveur écoute sur `localhost:8077`. Pour autoriser les connexi
 
 ## Image conteneur
 
-L'image est publiée sur GitHub Container Registry et Docker Hub. Elle prend en charge les architectures `linux/amd64` et `linux/arm64`.
+L'image est publiée sur GitHub Container Registry (`ghcr.io/nivekalara237/local-registry`) et Docker Hub (`nivekaacom/local-registry`), avec les mêmes tags. Elle prend en charge les architectures `linux/amd64` et `linux/arm64`.
 
 Basée sur Alpine, elle s'exécute avec l'utilisateur `registry` (UID et GID `10001`).
 
@@ -80,7 +124,7 @@ docker run -d -p 8077:8077 -p 3000:3000 -v registry-data:/data ghcr.io/nivekalar
 
 Son contrôle de santé interroge les deux ports. Si l'on y accède par d'autres adresses que `localhost`, réglez `ui.public-url` et `ui.api-url` dans un fichier de configuration.
 
-Dans les exemples ci-dessous, remplacez `X.Y.Z` par la version à déployer.
+Dans les commandes Docker qui suivent, remplacez `X.Y.Z` par la version à déployer.
 
 L'image configure les paramètres suivants à l'aide de variables d'environnement :
 
@@ -111,7 +155,9 @@ L'option `-e LOCAL_REGISTRY_UPLOAD_TOKEN`, sans valeur explicite, transmet la va
 
 Attention : il reste accessible aux utilisateurs autorisés à exécuter `docker inspect`. Limitez donc l'accès au démon Docker.
 
-L'image intègre un `HEALTHCHECK` qui vérifie la disponibilité de `/healthz`. La commande `docker ps` indique l'état `healthy` lorsque le serveur répond correctement.
+Pour vérifier le démarrage du conteneur, lancez `docker ps`.
+
+L’image vérifie automatiquement `/healthz`. Lorsque le serveur répond correctement, Docker affiche `healthy`.
 
 Pour configurer d'autres paramètres, montez un fichier de configuration et indiquez son chemin :
 
@@ -187,7 +233,7 @@ sudo systemctl enable --now local-registry
 journalctl -u local-registry -f
 ```
 
-La commande `local-registry config` applique les mêmes règles de résolution et de validation de configuration que `serve`, mais s'arrête sans démarrer le serveur.
+La commande `local-registry config` vérifie la configuration sans démarrer le serveur. Si elle réussit, les commandes suivantes chargent et démarrent le service systemd.
 
 ## Kubernetes
 

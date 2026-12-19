@@ -4,11 +4,13 @@ description: Comment une version d'un produit est désignée comme la dernière,
 sidebar_label: Dernière version
 ---
 
-Chaque produit peut avoir une **dernière version** (latest) : celle qu'obtiennent les clients quand ils demandent `latest` au lieu d'un numéro. Cette page explique comment elle est désignée et ce que cela implique pour les éditeurs et les consommateurs.
+Pour chaque produit, vous pouvez désigner une version comme version courante. Le registre l’appelle `latest`.
+
+Quand un utilisateur demande `latest`, il reçoit la description de la version choisie. Cette page explique comment la choisir et comment la retrouver.
 
 ## Latest est une décision, pas un calcul
 
-Le registre ne déduit jamais latest des numéros de version. Une version devient latest seulement quand son éditeur le demande :
+Le registre ne choisit pas automatiquement le numéro le plus élevé. Pour désigner une version comme courante au moment de publier, ajoutez `--latest` :
 
 ```sh
 localrectl publish bridge --goreleaser-dir dist --product-file registry.yaml --latest
@@ -48,7 +50,13 @@ Ces routes acceptent `latest` à la place d'une version :
 | `POST /releases/{product}/latest` | Les fichiers de la dernière version et leurs URLs |
 
 > [!IMPORTANT]
-> Les téléchargements n'acceptent pas `latest` : `/{product}/artifacts/latest/files/{name}` répond `404`. Résolvez d'abord latest par `release.json`, puis téléchargez les URLs qu'il liste. Une URL de téléchargement désigne donc toujours une version exacte et immuable.
+> Pour télécharger un fichier, vous devez utiliser son numéro de version exact.
+
+1. Demandez `/releases/latest` pour obtenir la description de la version courante.
+2. Repérez dans cette description l’adresse du fichier voulu.
+3. Téléchargez le fichier à cette adresse.
+
+Une adresse contenant `/artifacts/latest/files/` répond `404`.
 
 ```sh
 url=$(curl -fsS https://registry.corp.example/bridge/releases/latest |

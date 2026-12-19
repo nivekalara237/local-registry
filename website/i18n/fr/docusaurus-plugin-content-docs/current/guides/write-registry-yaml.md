@@ -4,11 +4,15 @@ sidebar_label: Écrire registry.yaml
 description: Écrire registry.yaml, la fiche produit que chaque version doit porter, et la vérifier avant de publier.
 ---
 
-`registry.yaml` est la fiche descriptive de votre produit. Elle contient son nom, ses responsables, ses liens et ses instructions d'installation. Chaque version doit être accompagnée de cette fiche : le registre refuse toute publication qui n'en contient pas. Ce guide explique comment rédiger une fiche valide et détecter les erreurs avant la publication.
+La fiche `registry.yaml` décrit votre produit. Elle peut contenir son nom, les personnes à contacter, des liens et des instructions d’installation.
+
+Chaque version doit être publiée avec une fiche. Ce guide montre où la placer, comment la remplir et comment la vérifier.
 
 ## Où placer le fichier
 
-Vous pouvez créer `registry.yaml` dans le répertoire de votre choix et le versionner avec le code. Lors de la publication, indiquez son chemin à `localrectl` avec l'option `--product-file`.
+Créez `registry.yaml` dans le dossier de votre choix. Vous pouvez le conserver avec le code.
+
+Au moment de publier, indiquez son chemin à `localrectl` avec `--product-file`.
 
 La fiche est transmise avec chaque version publiée. Chaque version conserve ainsi les informations du produit telles qu'elles étaient au moment de sa publication. La page du produit (`index.json`) présente la fiche associée à la dernière version publiée.
 

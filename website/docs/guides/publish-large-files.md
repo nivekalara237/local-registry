@@ -6,7 +6,9 @@ sidebar_label: Publish large files
 
 Some files are too large to be sent in one go: AI models, disk images, datasets, video. They can weigh tens or hundreds of gigabytes. Sent in one piece, such a file takes hours, and a single network cut means starting again from zero.
 
-Local Registry accepts these files with a **large file upload**: the file is cut into pieces, the pieces travel several at a time, and the registry puts them back together. Once the file is complete and checked, you publish the version as usual.
+To send a large file, Local Registry splits it into pieces. Several pieces can be sent at once.
+
+The registry reassembles and checks the complete file. You can then publish the version.
 
 ## What it changes for you
 
@@ -21,7 +23,7 @@ Nothing changes for the people who download: once published, a large file is a f
 
 ## How it works, in short
 
-Think of a removal: instead of one truck that must arrive in one trip, the content leaves in numbered boxes, on several vans at once.
+The upload follows these steps:
 
 1. **The registry is told what is coming**: the name of the file and its size. It checks at once that it has room for it, so you never send for hours a file that would be refused at the end.
 2. **The pieces are sent**, several at a time, in any order. Each piece is checked on arrival.
@@ -32,7 +34,9 @@ If the connection drops, the pieces already received are kept. The upload resume
 
 ## With localrectl (recommended)
 
-[localrectl](../reference/localrectl.md), the registry's command-line tool, does all of this for you. There is no option to add: you publish as usual, and every file of 100 MiB or more is sent as a large file upload.
+With [localrectl](../reference/localrectl.md), run the usual publication command.
+
+For each file of 100 MiB or more, the client automatically uses the chunked upload. No extra option is needed.
 
 ```sh
 localrectl publish ai-models --root ./model --version 1.0.0 --product-file registry.yaml

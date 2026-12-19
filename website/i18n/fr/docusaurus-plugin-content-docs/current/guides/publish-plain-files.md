@@ -4,7 +4,9 @@ sidebar_label: Publier des fichiers
 description: Publier des migrations de base de données, des paquets de configuration ou tout ensemble de fichiers comme un produit versionné.
 ---
 
-GoReleaser est facultatif. Ce guide publie un dossier de fichiers, par exemple des migrations de base de données, un paquet de configuration ou des documents, comme une version d'un produit. Le registre vérifie et sert ces fichiers exactement comme une release GoReleaser.
+Vous pouvez publier un dossier de fichiers sans utiliser GoReleaser.
+
+Dans l’exemple, vous allez publier des migrations de base de données. Vous pouvez suivre les mêmes étapes pour des fichiers de configuration ou des documents.
 
 ## Avant de commencer
 
@@ -44,7 +46,7 @@ L'exemple publie des changelogs Liquibase comme produit `billing-db-migrations`,
    - users, products and orders tables
    ```
 
-4. **Vérifiez ce qui serait envoyé.**
+4. **Vérifiez les fichiers avant l’envoi.** Lancez une simulation avec `--dry-run`.
 
    ```sh
    localrectl publish billing-db-migrations --root out --version v1.0.0 --no-semver-standard \
@@ -53,7 +55,7 @@ L'exemple publie des changelogs Liquibase comme produit `billing-db-migrations`,
 
    La simulation affiche ce qui serait envoyé, n'envoie rien et ne demande pas de token. `--version` est obligatoire hors build GoReleaser ; `--no-semver-standard` autorise le préfixe `v`.
 
-5. **Publiez.**
+5. **Publiez.** Si la liste affichée correspond aux fichiers attendus, indiquez l’adresse du registre et le token, puis lancez la commande sans `--dry-run`.
 
    ```sh
    export LOCAL_REGISTRY_URL=https://registry.corp.example

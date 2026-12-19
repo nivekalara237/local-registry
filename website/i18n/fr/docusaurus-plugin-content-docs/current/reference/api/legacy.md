@@ -4,13 +4,17 @@ description: Les routes POST /releases qui listent les fichiers bruts d'une vers
 sidebar_label: Historique
 ---
 
-Ces routes listent les fichiers d'une version avec leur URL de téléchargement. Elles renvoient une liste de fichiers brute, sans les informations du [standard local-registry/v1](../../concepts/standard-v1.md). Préférez [`GET /{product}/releases/{version}`](./products.md), qui donne aussi la plateforme, la taille et le sha256 de chaque fichier.
+Ces anciennes routes renvoient la liste des fichiers d’une version et leurs adresses de téléchargement.
+
+Pour obtenir aussi la plateforme, la taille et le SHA-256 de chaque fichier, consultez [`GET /{product}/releases/{version}`](./products.md).
 
 ## Lister les fichiers d'une version
 
 `POST /releases/{product}/{version}`
 
-Liste les fichiers d'une version, chacun avec l'URL qui le télécharge. La route est en lecture seule malgré `POST` ; elle ne prend pas de corps et ne demande pas de jeton.
+Cette route renvoie les fichiers de la version et leurs adresses de téléchargement.
+
+Utilisez `POST` sans corps de requête. Cette opération consulte les fichiers sans les modifier.
 
 | Paramètre | Où | Description |
 | --- | --- | --- |

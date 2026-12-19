@@ -4,9 +4,9 @@ description: Tutoriel — publier des migrations de base de données, ou tout en
 sidebar_label: Première release sans GoReleaser
 ---
 
-Tous les livrables ne sont pas des binaires Go. Ce tutoriel publie des migrations Liquibase sous le produit `billing-db-migrations`, version `v1.0.0`. Les mêmes étapes valent pour des scripts SQL, des charts Helm, des paquets de configuration, des documents PDF ou tout autre fichier.
+Vous allez publier des migrations Liquibase sous le nom de produit `billing-db-migrations`, en version `v1.0.0`.
 
-Il suffit des fichiers et d'une fiche produit. GoReleaser n'intervient pas.
+Les mêmes étapes s’appliquent à des scripts SQL, des charts Helm, des fichiers de configuration ou des PDF. Vous avez besoin des fichiers et d’une fiche produit. GoReleaser n’est pas nécessaire.
 
 ## Prérequis
 
@@ -14,7 +14,7 @@ Il suffit des fichiers et d'une fiche produit. GoReleaser n'intervient pas.
 - [`localrectl`](../reference/localrectl.md), le client en ligne de commande du registre.
 - curl et jq, pour vérifier le résultat.
 
-Le point de départ est un dossier de migrations :
+Dans cet exemple, les fichiers de départ sont rangés ainsi :
 
 ```
 migrations/
@@ -27,7 +27,9 @@ migrations/
 
 ## 1. Empaqueter les fichiers
 
-Le registre range les fichiers d'une version côte à côte, sans sous-dossier. Empaquetez tout ce qui a une arborescence dans une archive, dans un dossier de sortie dédié :
+Le registre ne conserve pas les sous-dossiers. Pour garder leur organisation, placez les migrations dans une archive.
+
+La commande crée le dossier `out/`, puis y écrit l’archive :
 
 ```sh
 mkdir -p out
@@ -39,7 +41,9 @@ tar czf out/billing-db-migrations_1.0.0.tar.gz -C migrations changelog-master.xm
 
 ## 2. Écrire les notes de version
 
-Ajoutez `out/CHANGELOG.md` au format [Keep a Changelog](https://keepachangelog.com). Le serveur lit la section de la version qu'il publie :
+Pour ajouter des notes à la version, créez `out/CHANGELOG.md` au format [Keep a Changelog](https://keepachangelog.com).
+
+Dans ce fichier, ajoutez une section pour `1.0.0`. Le serveur utilisera cette section lors de la publication :
 
 ```markdown
 # Changelog
@@ -58,7 +62,9 @@ Les notes apparaissent dans le `release.json` de la version. Une section *Securi
 
 ## 3. Écrire la fiche produit
 
-Créez `registry.yaml`. Gardez-le avec les sources des migrations, pas dans `out/` :
+Créez `registry.yaml` avec les sources des migrations. Ne le placez pas dans `out/`.
+
+Ce fichier décrit le produit. Voici la fiche de l’exemple :
 
 ```yaml
 apiVersion: local-registry/v1
@@ -86,11 +92,13 @@ localrectl publish billing-db-migrations --root out --version v1.0.0 --no-semver
   --product-file migrations/registry.yaml --latest
 ```
 
-Sans GoReleaser, il n'y a pas de `metadata.json` où lire la version : vous la passez avec `--version`. `--no-semver-standard` autorise le préfixe `v`. `localrectl` envoie chaque fichier de `out/` et la fiche produit, puis publie la version.
+Ici, aucun fichier `metadata.json` ne fournit le numéro de version. Vous le donnez donc avec `--version v1.0.0`. L’option `--no-semver-standard` autorise le préfixe `v`.
+
+Avec `--latest`, vous désignez cette version comme version courante. `localrectl` envoie les fichiers et la fiche produit, puis demande la publication.
 
 ## 5. Ce que le serveur a fait pour vous
 
-Regardez la version publiée :
+Exécutez cette commande pour afficher les notes, le fichier de sommes de contrôle et les fichiers de la version :
 
 ```sh
 curl -s https://registry.corp.example/billing-db-migrations/releases/v1.0.0 | jq '{changes, checksums: .checksums.name, artifacts: [.artifacts[] | {name, kind, format, os}]}'

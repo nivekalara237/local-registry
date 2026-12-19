@@ -3,11 +3,16 @@ title: Staging and publish
 description: Why a version is uploaded in two steps, what the server checks, and what makes publication atomic.
 ---
 
-A version reaches the registry in two steps: you **upload** its files one by one into a private staging area, then you **publish** it. Publication checks the whole set and makes it visible at once. This page explains why, and what happens at each step.
+Publication takes two steps.
+
+1. Upload the files to a temporary area called *staging*. Readers cannot see them yet.
+2. Request publication. The server checks the files together, then makes the whole version available at once.
 
 ## Why two steps
 
-A release is a set of files that only make sense together: archives, a checksums file that covers them, a description. Uploading them one by one directly into the public tree would expose broken states: a checksums file without its archives, a half-written binary, a version that a crash leaves incomplete.
+A version may contain archives, their checksums file and a description.
+
+If each file became visible as soon as it arrived, a reader could get the checksums before the archives. Staging lets the server wait until all files are ready.
 
 Staging removes that risk. Nothing is public until the server has seen and checked everything.
 
@@ -52,7 +57,11 @@ Two consequences for operators:
 
 ## When a publication is refused
 
-Nothing is published and **staging is kept**. The answer says what is wrong, for example `422 registry.yaml not uploaded: every version needs its product card`. Upload the missing or corrected file under the same name and publish again; or simply run `localrectl publish` again.
+If publication fails, none of the version becomes visible. Files already uploaded remain in staging.
+
+1. Read the error to identify what needs fixing. For example, `422 registry.yaml not uploaded: every version needs its product card` means the product card is missing.
+2. Upload the missing or corrected file under the same name.
+3. Retry publication. You can also rerun `localrectl publish`.
 
 Staged versions you abandon are not kept forever. With `--staging-ttl` (24 h by default), the server purges staged versions untouched for that long. See [Quotas and staging](../operations/quotas-and-staging.md).
 

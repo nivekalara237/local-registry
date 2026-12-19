@@ -4,7 +4,9 @@ description: Conventions communes à toutes les routes de l'API HTTP de Local Re
 sidebar_label: Vue d'ensemble
 ---
 
-L'API HTTP de Local Registry sert les versions publiées et en accepte de nouvelles. Cette page donne les règles que suivent toutes les routes ; chaque groupe de routes a sa propre page.
+L’API HTTP permet de consulter les versions publiées et d’en publier de nouvelles.
+
+Le tableau ci-dessous indique ce que renvoie chaque route. Les liens ouvrent les pages qui détaillent leurs paramètres et leurs réponses.
 
 ## URL de base
 

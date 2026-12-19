@@ -3,7 +3,9 @@ title: Supervision
 description: Health check, sortie au démarrage, logs de requêtes, codes de sortie et délais du serveur.
 ---
 
-Local Registry expose un point de santé, écrit une ligne de log par requête, et utilise des codes de sortie sur lesquels votre superviseur peut agir. Cette page les liste, avec ce qui mérite une alerte. Le serveur n'a pas de point de métriques : tirez vos métriques des logs de requêtes et du [journal d'audit](audit-log.md).
+Pour vérifier que Local Registry répond, appelez `/healthz`.
+
+Pour comprendre ce qui se passe pendant son fonctionnement, consultez les journaux de requêtes. Les codes de sortie indiquent aussi pourquoi le processus s’est arrêté. Cette page explique comment les lire.
 
 ## Health check
 

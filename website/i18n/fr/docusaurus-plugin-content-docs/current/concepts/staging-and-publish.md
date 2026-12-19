@@ -3,11 +3,16 @@ title: Staging et publication
 description: Pourquoi une version se dépose en deux temps, ce que le serveur contrôle, et ce qui rend la publication atomique.
 ---
 
-Une version arrive sur le registre en deux temps : vous **déposez** ses fichiers un par un dans une zone privée, le staging, puis vous la **publiez**. La publication contrôle l'ensemble et le rend visible d'un coup. Cette page explique pourquoi, et ce qui se passe à chaque étape.
+La publication se fait en deux étapes.
+
+1. Vous envoyez les fichiers dans une zone temporaire appelée *staging*. Ils ne sont pas encore visibles pour les lecteurs.
+2. Vous demandez la publication. Le serveur vérifie l’ensemble, puis rend la version disponible en une seule fois.
 
 ## Pourquoi deux temps
 
-Une release est un ensemble de fichiers qui n'ont de sens qu'ensemble : des archives, un fichier de checksums qui les couvre, une description. Les déposer un à un directement dans l'arborescence publique exposerait des états incohérents : un fichier de checksums sans ses archives, un binaire à moitié écrit, une version laissée incomplète par une panne.
+Une version peut contenir des archives, leur fichier de sommes de contrôle et une description.
+
+Si ces fichiers étaient visibles dès leur envoi, un lecteur pourrait recevoir le fichier de sommes de contrôle avant les archives. Le staging permet d’attendre que tous les fichiers soient prêts.
 
 Le staging supprime ce risque. Rien n'est public tant que le serveur n'a pas tout reçu et tout contrôlé.
 
@@ -52,7 +57,11 @@ Deux conséquences pour l'exploitation :
 
 ## Quand une publication est refusée
 
-Rien n'est publié et **le staging est conservé**. La réponse dit ce qui ne va pas, par exemple `422 registry.yaml not uploaded: every version needs its product card`. Envoyez le fichier manquant ou corrigé sous le même nom et publiez à nouveau, ou relancez simplement `localrectl publish`.
+Si la publication échoue, aucun fichier de cette version ne devient visible. Les fichiers déjà envoyés restent en staging.
+
+1. Lisez le message d’erreur pour identifier le fichier à corriger. Par exemple, `422 registry.yaml not uploaded: every version needs its product card` indique que la fiche produit manque.
+2. Envoyez le fichier manquant ou corrigé sous le même nom.
+3. Relancez la publication. Vous pouvez aussi relancer `localrectl publish`.
 
 Les versions abandonnées en staging ne restent pas indéfiniment. Avec `--staging-ttl` (24 h par défaut), le serveur purge les versions en staging inactives depuis cette durée. Consultez [Quotas et staging](../operations/quotas-and-staging.md).
 

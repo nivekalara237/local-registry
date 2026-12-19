@@ -3,7 +3,9 @@ title: Stockage et sauvegarde
 description: L'organisation de l'asset path, comment le sauvegarder et le restaurer, et comment retirer une version sans risque.
 ---
 
-Local Registry garde tout sous forme de fichiers simples : dans un répertoire, l'asset path, ou dans un bucket S3. Il n'y a pas de base de données. Sur un disque, le serveur lit les fichiers à chaque requête ; avec un bucket, il garde la liste des produits et les index en mémoire pendant `storage-cache-ttl` (5 minutes par défaut). Cette page décrit l'organisation des fichiers, et les procédures qui agissent directement dessus : sauvegarde, restauration, et retrait d'une version.
+Local Registry conserve les données sous forme de fichiers, sur un disque ou dans un bucket S3. Il n’utilise pas de base de données.
+
+Cette page explique où se trouvent les fichiers et comment les sauvegarder ou les restaurer. Elle décrit aussi le retrait d’une version.
 
 ## Stockages supportés
 

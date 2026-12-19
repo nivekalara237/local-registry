@@ -3,19 +3,21 @@ title: Products and versions
 description: How the registry organises what you publish — products, immutable versions, names and URLs.
 ---
 
-Everything on the registry belongs to a **product**, and every product is a series of **versions**. Understanding these two notions is enough to read any URL of the API.
+The registry organizes files by product, then by version.
+
+For example, `bridge` is a product. `v1.4.2` is one of its versions.
 
 ## Product
 
 A product is what you deliver and version: a CLI tool (`bridge`), an agent (`billing-agent`), database migrations (`billing-db-migrations`), a policy bundle (`security-policies`).
 
-- You do not declare a product in advance. It exists as soon as its first version is published.
-- Its name is the first segment of every URL: `/bridge/…`.
-- It is described by a **product card**, the `registry.yaml` uploaded with each version. See [The local-registry/v1 standard](./standard-v1.md).
+A product appears when its first version is published. You do not need to create it in advance.
+
+Its name appears in the URL, for example `/bridge/…`. Each version comes with a product card called `registry.yaml`. See [The local-registry/v1 standard](./standard-v1.md).
 
 ## Version
 
-A version is one published release of a product, usually named after its git tag: `v1.4.2`.
+A version groups the files of a delivery. Its name often matches the Git tag, for example `v1.4.2`.
 
 ```mermaid
 flowchart LR
@@ -27,7 +29,9 @@ flowchart LR
     V2 --> F3["release.json"]
 ```
 
-A version is **immutable**. Once published, you cannot add, replace or remove a file through the API: uploading to it answers `409 Conflict`. To ship a fix, publish a new version.
+After publication, the API cannot add, replace or remove files in the version. Another upload returns `409 Conflict`.
+
+To deliver a fix, publish a new version.
 
 > [!NOTE]
 > Immutability is what makes a version trustworthy. A deployment that pinned `v1.4.2` last month gets exactly the same bytes today.

@@ -3,7 +3,11 @@ title: Storage and backup
 description: The layout of the asset path, how to back it up and restore it, and how to remove a version safely.
 ---
 
-Local Registry keeps everything as plain files: in one directory, the asset path, or in an S3 bucket. There is no database. On a disk, the server reads the files at each request; with a bucket, it keeps the product list and the indexes in memory for `storage-cache-ttl` (5 minutes by default). This page describes the layout, and the procedures that act on it directly: backup, restore, and the removal of a version.
+Local Registry stores data as files on a disk or in an S3 bucket. It does not use a database.
+
+On disk, the server reads files on each request. With a bucket, it keeps the product list and indexes in memory for `storage-cache-ttl` (5 minutes by default).
+
+This page explains where the files are and how to back them up or restore them. It also describes removing a version.
 
 ## Supported storage
 

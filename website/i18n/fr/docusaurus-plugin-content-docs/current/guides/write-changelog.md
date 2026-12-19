@@ -4,7 +4,9 @@ sidebar_label: Écrire les notes de version
 description: Donner à chaque version ses notes, à partir du changelog de GoReleaser ou d'un fichier Keep a Changelog.
 ---
 
-Les notes de version sont fournies dans un fichier `CHANGELOG.md` transmis avec chaque publication. Le registre analyse ce fichier et convertit son contenu en une liste `changes` dans `release.json`. Il détecte également les versions contenant des correctifs de sécurité.
+Les notes de version se trouvent dans `CHANGELOG.md`. Vous pouvez transmettre ce fichier avec la version à publier.
+
+Le registre en extrait les notes et les place dans le champ `changes` de `release.json`. Il signale aussi les versions contenant des correctifs de sécurité.
 
 Ce guide présente les deux formats pris en charge : le changelog généré par GoReleaser et le format [Keep a Changelog](https://keepachangelog.com), qui permet de rédiger les notes manuellement.
 
@@ -59,7 +61,9 @@ La correspondance complète entre les préfixes et les types de notes est décri
 
 Vous pouvez rédiger vous-même un fichier `CHANGELOG.md` en utilisant le format Keep a Changelog.
 
-Pour un produit dont les versions sont publiées successivement, regroupez les notes dans un même fichier, en plaçant la version la plus récente en premier. Utilisez les titres standard suivants pour classer les changements :
+Si vous publiez plusieurs versions du même produit, regroupez leurs notes dans un seul fichier. Placez la version la plus récente en premier.
+
+Pour classer les changements, utilisez les titres suivants :
 
 - `Added` : nouvelles fonctionnalités.
 - `Changed` : modifications apportées aux fonctionnalités existantes.

@@ -4,7 +4,9 @@ description: The four documents that describe products and versions, who writes 
 sidebar_label: The local-registry/v1 standard
 ---
 
-Files alone do not tell a client much: which archive is for Linux on ARM, what changed in this version, who owns the product. The `local-registry/v1` standard answers these questions with four small documents. You write one of them; the server writes the others.
+To choose a file, you may need to know its platform, what changed in the version or who owns the product.
+
+The `local-registry/v1` standard describes four documents that provide this information. You write the product card. GoReleaser or your team can write the notes. The server creates the release and product descriptions.
 
 ## The four documents
 
@@ -25,9 +27,13 @@ Every document the server writes carries `"apiVersion": "local-registry/v1"`.
 
 **`CHANGELOG.md`, the release notes.** Either the file GoReleaser writes from your commit messages, or one you maintain in the Keep a Changelog format. The server extracts notes typed *added*, *changed*, *deprecated*, *removed*, *fixed* or *security*. See [Write release notes](../guides/write-changelog.md).
 
-**`release.json`, one version.** The normalised description of a version: each file with its kind, format, platform, size, sha256, download URL and attached SBOM or signature; the checksums file; the release notes; who published it and when. It is written inside the version before publication, so it is as immutable as the files.
+**`release.json` describes a version.** For each file, it includes details such as its type, platform, size and download URL.
 
-**`index.json`, the product.** The card of the latest version (or of the last one published) and the list of versions, newest first, with their pre-release, security and deprecation flags. It is rewritten after each publication of the product.
+It also contains checksums, notes and publication information. The server creates it before making the version visible. Once published, it stays unchanged.
+
+**`index.json` describes the product.** It contains the card of the current version, or the most recently published version if none is designated current.
+
+It also lists versions and their flags. The server updates it after each product publication.
 
 ## Why it matters
 

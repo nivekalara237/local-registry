@@ -3,7 +3,9 @@ title: Dépannage
 description: Symptômes, causes et corrections des problèmes rencontrés en exploitant Local Registry et en y publiant.
 ---
 
-Cherchez votre symptôme ci-dessous : chaque ligne donne la cause et la correction. La plupart des messages viennent tels quels du serveur ou des scripts. Pour la liste complète des messages d'erreur, par route, voir la [référence des erreurs](reference/errors.md).
+Repérez d’abord le problème rencontré dans les sections ci-dessous. Dans chaque tableau, cherchez le message affiché, puis lisez sa cause et la correction proposée.
+
+Pour retrouver un message par route, consultez la [référence des erreurs](reference/errors.md).
 
 > [!TIP]
 > Deux commandes répondent à la plupart des questions. `local-registry config` montre chaque réglage et sa provenance. La sortie d'erreur du serveur donne la cause exacte de chaque requête en échec, sur une ligne `WARN` ou `ERROR`.

@@ -4,11 +4,16 @@ description: Référence normative de release.json, le document que le serveur �
 sidebar_label: release.json
 ---
 
-`release.json` décrit une version publiée : ses fichiers avec plateforme, taille, sha256 et URL de téléchargement, ses signatures et SBOM, son fichier de checksums et ses notes de version. Le serveur l'écrit à la publication, dans la version : il apparaît avec elle et ne change plus jamais. C'est le document que les clients devraient lire ; il existe pour toute version, construite avec GoReleaser ou non.
+`release.json` décrit une version publiée. Il indique quels fichiers elle contient, leur taille et leur adresse de téléchargement.
+
+Il contient aussi les notes de version et les informations de vérification des fichiers. Le serveur crée ce document lors de la publication, avec ou sans GoReleaser. Il reste ensuite inchangé.
 
 Il est servi par `GET /{product}/releases/{version}` (`latest` accepté, voir [API des produits](./api/products.md)) et comme fichier, `GET /{product}/artifacts/{version}/files/release.json`.
 
 ## Exemple
+
+Pour retrouver un fichier, cherchez-le dans `artifacts`. Chaque entrée décrit un fichier et fournit son adresse de téléchargement.
+
 
 ```json
 {

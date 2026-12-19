@@ -3,7 +3,9 @@ title: Monitoring
 description: Health check, startup output, request logs, exit codes and timeouts of the server.
 ---
 
-Local Registry exposes a health endpoint, writes one log line per request, and uses exit codes your supervisor can act on. This page lists them, with what to alert on. The server has no metrics endpoint: derive metrics from the request logs and the [audit log](audit-log.md).
+To check whether Local Registry responds, call `/healthz`.
+
+To understand what happens while it runs, consult the request logs. Exit codes also indicate why the process stopped. This page explains how to read them. The server has no metrics endpoint. Use request logs and the [audit log](audit-log.md) for metrics.
 
 ## Health check
 

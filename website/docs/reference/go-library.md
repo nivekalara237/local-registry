@@ -4,7 +4,7 @@ description: Embed Local Registry in a Go program, or read its storage directly,
 sidebar_label: Go library
 ---
 
-The root package of the module, `github.com/nivekalara237/local-registry` (package name `local_registry`), is the server the `local-registry` binary runs, as a library. Use it to embed the registry in another Go program, to add routes of your own, or to read the storage tree (latest version, `release.json`, index) without HTTP. Everything under `internal/` is private.
+The module `github.com/nivekalara237/local-registry` lets you use the server from a Go program. Use it to embed the registry, add your own routes or read the storage layout without HTTP. Packages under `internal/` are private. The package name is `local_registry`.
 
 ```sh
 go get github.com/nivekalara237/local-registry

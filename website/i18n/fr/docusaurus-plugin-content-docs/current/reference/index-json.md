@@ -4,9 +4,16 @@ description: Référence normative d'index.json, le document qui décrit un prod
 sidebar_label: index.json
 ---
 
-`index.json` décrit un produit : sa fiche (tirée de `registry.yaml`), sa dernière version, et toutes les versions publiées avec un `release.json`. C'est ce qu'un catalogue ou un portail affiche pour un produit. Le serveur réécrit `bin.local/assets/binaries/<product>/index.json` après chaque publication du produit, et `GET /{product}/index` le sert (voir [API des produits](./api/products.md)).
+`index.json` rassemble les informations d’un produit et la liste de ses versions.
+
+Un catalogue peut le lire pour afficher la fiche produit et la version courante. Pour le consulter, utilisez `GET /{product}/index`. Le serveur met l’index à jour après chaque publication du produit.
+
+Voir [API des produits](./api/products.md).
 
 ## Exemple
+
+Dans cet exemple, `product` identifie le produit. Le champ `latest` indique sa version courante et `versions` contient la liste de ses versions.
+
 
 ```json
 {

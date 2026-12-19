@@ -4,7 +4,9 @@ sidebar_label: Publier avec GoReleaser
 description: Envoyer la sortie d'une release GoReleaser au registre et la publier comme une version.
 ---
 
-Ce guide publie la sortie de `goreleaser release` comme une version d'un produit. Utilisez-le quand votre projet est déjà construit avec GoReleaser : [`localrectl`](../reference/localrectl.md) lit le build GoReleaser de `dist/`, quelle que soit l'organisation de vos archives.
+Si votre projet utilise GoReleaser, vous pouvez publier les fichiers qu’il crée dans `dist/`.
+
+Vous construisez d’abord la version avec GoReleaser. Ensuite, [`localrectl`](../reference/localrectl.md) lit le dossier et envoie les fichiers au registre.
 
 ![GoReleaser construit dist/, localrectl envoie chaque fichier en staging, puis publie la version](/img/goreleaser-release-flow.svg)
 
@@ -28,7 +30,7 @@ Ce guide publie la sortie de `goreleaser release` comme une version d'un produit
 
    Si GoReleaser ne doit pas créer de release GitHub ou GitLab, ajoutez `--skip=publish`. `dist/artifacts.json`, `dist/metadata.json` et `dist/CHANGELOG.md` sont quand même écrits.
 
-2. **Vérifiez ce qui serait envoyé.** Une simulation affiche ce qui serait envoyé et n'envoie rien. Elle ne demande pas de token.
+2. **Vérifiez les fichiers avant l’envoi.** Lancez la commande avec `--dry-run`. Elle affiche les fichiers prévus sans les envoyer. Cette simulation ne demande pas de token.
 
    ```sh
    localrectl publish bridge --goreleaser-dir dist --product-file registry.yaml \

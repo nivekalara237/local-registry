@@ -1,12 +1,15 @@
 ---
 title: Install
-description: Install and run Local Registry from the release binary, the container image, systemd or Kubernetes.
+description: Install and run Local Registry with the install script, the release binary, the container image, systemd or Kubernetes.
 ---
 
-This page is for whoever installs and runs the registry: you on your own server, or the team responsible for the instance. Local Registry is one self-contained static binary, with no runtime dependency and no database. Several install methods are available. Whichever you choose, the server must answer `GET /healthz` once started.
+Choose the method below that fits your environment.
+
+Local Registry runs without a database. After startup, call `GET /healthz` to check that the server responds.
 
 | Method | Use it when |
 | --- | --- |
+| [Install script](#install-script) | You want the latest version on one machine, in one command. |
 | [Release binary](#release-binary) | You use a virtual machine or a physical server. |
 | [Container image](#container-image) | You use Docker or Podman. |
 | [systemd](#systemd) | You want the server to start with the machine and restart on failure. |
@@ -19,13 +22,54 @@ Whatever the method, plan for these three things:
 - **An upload token.** It is needed if files are published to the server. Without it, the registry is read-only. See [Security](security.md).
 - **A single server instance per data directory.** Uploads are serialised by a lock inside the process. Several instances writing to the same directory at once can interfere with each other and corrupt the data.
 
+## Install script
+
+The quickest way to install the latest version on one machine.
+
+Linux and macOS:
+
+```sh
+curl -fsSL https://get.localregistry.dev | bash
+```
+
+Windows (PowerShell, no administrator rights needed):
+
+```powershell
+irm https://getw.localregistry.dev | iex
+```
+
+The script finds the latest stable release for your system, checks its sha256 against the checksums file, installs `local-registry`, then prints its version:
+
+- Linux and macOS: in `/usr/local/bin` (it asks for `sudo` if that directory is not writable);
+- Windows: in `%LOCALAPPDATA%\Programs\local-registry`, added to your PATH.
+
+Options:
+
+| Linux and macOS | Windows | Effect |
+| --- | --- | --- |
+| `bash -s -- --version X.Y.Z` | `$env:LOCAL_REGISTRY_VERSION = "X.Y.Z"` | Install this version, a pre-release included. |
+| `bash -s -- --ui` | `$env:LOCAL_REGISTRY_UI = "true"` | Install the build with the [web interface](./web-interface.md). |
+| `bash -s -- --dir "$HOME/.local/bin"` | `$env:LOCAL_REGISTRY_INSTALL_DIR = "C:\tools"` | Install elsewhere. With a directory of yours, no `sudo` is needed. |
+
+For example, a given version with the web interface:
+
+```sh
+curl -fsSL https://get.localregistry.dev | bash -s -- --version X.Y.Z --ui
+```
+
+On Windows, set the variables before the `irm` line, in the same PowerShell session.
+
+Then create the data directory and start the server as shown in [Release binary](#release-binary).
+
 ## Release binary
 
 Every GitHub release ships archives for Linux, macOS and Windows, on amd64 and arm64.
 
 Each release has two builds. `local-registry_…` is the server alone. `local-registry-ui_…` also serves the [web interface](./web-interface.md) on port `3000`; it holds the same files plus the licenses of the interface, in `licenses/localreui/`. Replace `local-registry_` with `local-registry-ui_` in the commands below to install it.
 
-Each archive holds the `local-registry` binary, the README, the `local-registry/v1` specification, the JSON schema of `registry.yaml`, the two upload scripts, and the `LICENSE` and `NOTICE` files.
+Each archive contains the program, its documentation and associated files.
+
+In the following commands, replace `X.Y.Z` with the version number without the `v` prefix. Set `OS` and `ARCH` for your system and architecture.
 
 ```sh
 VERSION=X.Y.Z                           # Version to install, without the leading v
@@ -43,7 +87,7 @@ local-registry version
 
 Windows archives are `.zip` files.
 
-Create the data directory, then start the server:
+After installing the program, create the data directory. Then start the server and check that it responds:
 
 ```sh
 sudo install -d -o registry -g registry -m 0750 /srv/registry
@@ -55,7 +99,7 @@ By default, the server listens on `localhost:8077`. To accept connections from o
 
 ## Container image
 
-The image is published to GitHub Container Registry and Docker Hub, for `linux/amd64` and `linux/arm64`.
+The image is published to GitHub Container Registry (`ghcr.io/nivekalara237/local-registry`) and Docker Hub (`nivekaacom/local-registry`), with the same tags, for `linux/amd64` and `linux/arm64`.
 
 Based on Alpine, it runs as user `registry` (UID and GID `10001`).
 
@@ -80,7 +124,7 @@ docker run -d -p 8077:8077 -p 3000:3000 -v registry-data:/data ghcr.io/nivekalar
 
 Its health check probes both ports. Behind other addresses than `localhost`, set `ui.public-url` and `ui.api-url` in a configuration file.
 
-In the examples below, replace `X.Y.Z` with the version to deploy.
+In the Docker commands below, replace `X.Y.Z` with the version to deploy.
 
 The image sets these settings through environment variables:
 
@@ -111,7 +155,9 @@ docker run -d --name local-registry --restart unless-stopped \
 
 Beware: it stays visible to users allowed to run `docker inspect`. Restrict access to the Docker daemon.
 
-The image has a `HEALTHCHECK` on `/healthz`. `docker ps` shows the `healthy` state once the server answers.
+To check that the container started, run `docker ps`.
+
+The image checks `/healthz` automatically. Docker shows `healthy` when the server responds.
 
 To set other settings, mount a configuration file and give its path:
 
@@ -187,7 +233,7 @@ sudo systemctl enable --now local-registry
 journalctl -u local-registry -f
 ```
 
-`local-registry config` applies the same resolution and validation rules as `serve`, but stops without starting the server.
+The `local-registry config` command checks the configuration without starting the server. If it succeeds, the following commands reload and start the systemd service.
 
 ## Kubernetes
 

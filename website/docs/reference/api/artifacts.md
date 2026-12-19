@@ -4,7 +4,9 @@ description: Read the GoReleaser files of a release (artifacts.json, metadata.js
 sidebar_label: Artifacts
 ---
 
-These routes serve the GoReleaser files of a release as they are stored: `artifacts.json` and `metadata.json`. They exist for clients built on GoReleaser's formats. New clients should read [`release.json`](./products.md), which every version has, GoReleaser or not. All routes here are read-only and need no token.
+These routes let you read the GoReleaser description files, including `artifacts.json` and `metadata.json`.
+
+To inspect a version published with or without GoReleaser, use [`release.json`](./products.md).
 
 > [!NOTE]
 > `artifacts.json` and `metadata.json` are optional since GoReleaser is optional. A version published without them answers `404` on the routes that serve them.

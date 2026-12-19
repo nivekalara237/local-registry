@@ -18,7 +18,7 @@
     <a href="LICENSE"><img alt="licence" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" /></a>
 </p>
 
-<p align="center"><a href="https://local-registry.nivekaa.com"><b>Documentation</b></a> | <a href="README.fr.md">Français</a></p>
+<p align="center"><a href="https://docs.localregistry.dev"><b>Documentation</b></a> | <a href="README.fr.md">Français</a></p>
 
 # local-registry
 

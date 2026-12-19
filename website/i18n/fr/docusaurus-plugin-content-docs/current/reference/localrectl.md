@@ -4,12 +4,25 @@ description: Le client en ligne de commande de Local Registry. Réglages, comman
 sidebar_label: localrectl
 ---
 
-`localrectl` est le client en ligne de commande du registre. Il lit les produits, les versions et les releases, télécharge les fichiers en vérifiant leur SHA-256, valide les fiches produit et publie de nouvelles versions. La lecture ne demande aucun token ; la publication demande le token d'upload.
+`localrectl` permet d’utiliser le registre depuis un terminal.
+
+Vous pouvez rechercher un produit, consulter ses versions, télécharger un fichier ou publier une nouvelle version. Le client peut aussi vérifier une fiche produit avant publication.
 
 Cette page résume ce qu'utilisent les guides. Toutes les options et tous les exemples sont dans le [README de localrectl](https://github.com/nivekalara237/localrectl/blob/master/README.md).
 
 ## Installation
 
+- **Script d'installation**, sans `sudo`, dans `~/.local/bin` (Windows : `%LOCALAPPDATA%\Programs\localrectl`, ajouté à votre PATH) :
+
+  ```sh
+  curl -fsSL https://get.localregistry.dev/localrectl | bash
+  ```
+
+  ```powershell
+  irm https://getw.localregistry.dev/localrectl | iex
+  ```
+
+  Il installe la dernière version stable et vérifie son sha256. `--version X.Y.Z` (Windows : `$env:LOCALRECTL_VERSION`) installe une autre version, `--dir` (`$env:LOCALRECTL_INSTALL_DIR`) un autre répertoire. Si ce répertoire n'est pas dans votre PATH, le script affiche la ligne à ajouter. Il crée aussi `~/.lr/config` avec l'adresse du registre (`--server-url`, par défaut `http://localhost:8077`), sauf si une configuration y existe déjà ; il n'y écrit jamais le token.
 - **Binaires** pour Linux, macOS et Windows, accompagnés d'un fichier de checksums, sur la [page des releases](https://github.com/nivekalara237/localrectl/releases).
 - **Image Docker** [`nivekalara237/localrectl`](https://hub.docker.com/r/nivekalara237/localrectl) :
 
@@ -23,11 +36,18 @@ Cette page résume ce qu'utilisent les guides. Toutes les options et tous les ex
 localrectl <commande> [arguments] [options]
 ```
 
-Chaque commande accepte `--help`. Le résultat est écrit sur stdout ; les barres de progression, les journaux et les erreurs sur stderr. Ajoutez `-o json` pour obtenir un résultat exploitable par un script.
+Pour connaître les options d’une commande, ajoutez `--help`.
+
+Le résultat s’affiche sur la sortie standard. Les messages de progression et les erreurs vont sur la sortie d’erreur. Ajoutez `-o json` si vous souhaitez lire le résultat dans un script.
 
 ## Configuration
 
-Chaque réglage provient, par ordre de priorité, d'une option, d'une variable d'environnement, du fichier de configuration, puis de la valeur par défaut. Le fichier de configuration est celui indiqué par `--config`, sinon `config`, `config.yaml` ou `config.yml`, recherché dans `/etc/localrectl/`, `~/.lr/`, puis dans le dossier courant.
+Si un réglage est défini à plusieurs endroits, `localrectl` utilise le premier de cette liste :
+
+1. L’option donnée dans la commande.
+2. La variable d’environnement.
+3. Le fichier de configuration.
+4. La valeur par défaut. Le fichier de configuration est celui indiqué par `--config`, sinon `config`, `config.yaml` ou `config.yml`, recherché dans `/etc/localrectl/`, `~/.lr/`, puis dans le dossier courant.
 
 | Option | Variable d'environnement | Clé du fichier | Description |
 | --- | --- | --- | --- |
@@ -87,7 +107,9 @@ Les fichiers de 100 Mio ou plus partent en [envoi de gros fichier](../guides/pub
 
 ## download
 
-Fichiers sélectionnés, d'après le `release.json` de la version :
+Par défaut, le client choisit l’archive adaptée à votre machine.
+
+Pour choisir d’autres fichiers, utilisez l’une des sélections suivantes. Le client les recherche dans `release.json` :
 
 | Sélection | Fichiers |
 | --- | --- |

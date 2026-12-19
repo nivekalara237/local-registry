@@ -4,13 +4,17 @@ description: Télécharger les fichiers d'une version publiée, ou tout fichier 
 sidebar_label: Téléchargements
 ---
 
-Ces routes téléchargent des fichiers. Utilisez la première pour toute version publiée : c'est l'URL écrite dans `release.json`, dans l'`artifacts.json` réécrit et dans les réponses de `POST /releases`. La seconde sert tout fichier public par son chemin, arborescence historique comprise. Les deux sont en lecture seule et ne demandent pas de jeton.
+Pour télécharger un fichier d’une version, utilisez son adresse dans `release.json`. La première route ci-dessous permet aussi de construire cette adresse avec le produit, la version et le nom du fichier.
+
+La seconde route permet de lire un fichier public à partir de son chemin, y compris dans l’ancienne organisation du stockage.
 
 ## Télécharger un fichier d'une version
 
 `GET /{product}/artifacts/{version}/files/{name}`
 
-Télécharge un fichier d'une version **publiée**. Les fichiers en staging ne sont jamais servis.
+Pour télécharger un fichier, remplacez `{product}`, `{version}` et `{name}` par le produit, le numéro de version et le nom du fichier.
+
+Seules les versions publiées sont accessibles par cette route.
 
 | Paramètre | Où | Description |
 | --- | --- | --- |

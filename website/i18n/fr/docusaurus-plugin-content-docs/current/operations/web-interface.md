@@ -4,7 +4,9 @@ description: Faire tourner le registre avec son interface web sur un second port
 sidebar_label: Interface web
 ---
 
-L'interface web permet de parcourir le catalogue dans un navigateur : chercher les produits, lire une version et ses notes de version, et télécharger ses fichiers. Elle ne fait que lire : la publication passe toujours par `localrectl` et l'API.
+Dans le navigateur, vous pouvez chercher un produit, ouvrir une version et lire ses notes. Vous pouvez aussi télécharger ses fichiers.
+
+Pour publier une version, utilisez `localrectl` ou l’API.
 
 ## Deux builds du serveur
 
@@ -13,7 +15,9 @@ L'interface web permet de parcourir le catalogue dans un navigateur : chercher l
 | **Avec l'interface** (`-ui`) | `local-registry-ui_<version>_<os>_<arch>`, image `local-registry:<version>-ui` | L'API sur le port `8077` et l'interface sur le port `3000`, depuis un seul binaire. |
 | **Serveur seul** | `local-registry_<version>_<os>_<arch>`, image `local-registry:<version>` | L'API seule. Déployez une interface ailleurs si vous en avez besoin, par exemple une interface pour plusieurs serveurs. |
 
-Les deux builds partagent le même code et les mêmes réglages. L'interface est intégrée au binaire `-ui` à sa construction ; le binaire serveur seul n'en contient aucune.
+Choisissez le binaire `-ui` si vous voulez démarrer l’interface avec le serveur. Elle est déjà intégrée au programme.
+
+Le binaire serveur seul fournit l’API. Les deux utilisent les mêmes réglages.
 
 Au démarrage, le serveur indique dans quel mode il tourne, et pourquoi :
 
@@ -22,7 +26,7 @@ INFO web interface on url=http://localhost:3000 api=http://localhost:8077 cors=[
 INFO web interface off: API only reason="this binary holds no web interface" cors=[]
 ```
 
-`local-registry config` affiche la même information sur sa dernière ligne, `mode` : `with-ui` ou `server-only`.
+Pour connaître le mode utilisé, lancez `local-registry config`. La dernière ligne indique `with-ui` ou `server-only`.
 
 Un binaire serveur seul n'échoue jamais à cause des réglages de l'interface : il les ignore et sert l'API.
 

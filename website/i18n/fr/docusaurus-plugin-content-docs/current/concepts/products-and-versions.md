@@ -3,19 +3,21 @@ title: Produits et versions
 description: Comment le registre organise ce que vous publiez — produits, versions immuables, noms et URLs.
 ---
 
-Tout ce qui est sur le registre appartient à un **produit**, et chaque produit est une suite de **versions**. Ces deux notions suffisent pour lire n'importe quelle URL de l'API.
+Le registre classe les fichiers par produit, puis par version.
+
+Par exemple, `bridge` est un produit. `v1.4.2` est l’une de ses versions.
 
 ## Produit
 
 Un produit, c'est ce que vous livrez et versionnez : un outil en ligne de commande (`bridge`), un agent (`billing-agent`), des migrations de base (`billing-db-migrations`), un paquet de règles (`security-policies`).
 
-- Vous ne déclarez pas un produit à l'avance. Il existe dès que sa première version est publiée.
-- Son nom est le premier segment de chaque URL : `/bridge/…`.
-- Il est décrit par une **fiche produit**, le `registry.yaml` envoyé avec chaque version. Consultez [Le standard local-registry/v1](./standard-v1.md).
+Le produit apparaît dès la publication de sa première version. Vous n’avez donc pas à le créer à l’avance.
+
+Son nom figure dans l’adresse, par exemple `/bridge/…`. Avec chaque version, vous envoyez une fiche produit appelée `registry.yaml`. Voir [Le standard local-registry/v1](./standard-v1.md).
 
 ## Version
 
-Une version est une livraison publiée d'un produit, en général nommée d'après son tag git : `v1.4.2`.
+Une version regroupe les fichiers d’une livraison. Son nom correspond souvent au tag Git, par exemple `v1.4.2`.
 
 ```mermaid
 flowchart LR
@@ -27,7 +29,9 @@ flowchart LR
     V2 --> F3["release.json"]
 ```
 
-Une version est **immuable**. Une fois publiée, l'API ne permet ni d'ajouter, ni de remplacer, ni de retirer un fichier : un envoi répond `409 Conflict`. Pour livrer un correctif, publiez une nouvelle version.
+Après publication, les fichiers de la version ne peuvent plus être ajoutés, remplacés ou retirés par l’API. Un nouvel envoi répond `409 Conflict`.
+
+Pour livrer une correction, publiez une nouvelle version.
 
 > [!NOTE]
 > L'immuabilité est ce qui rend une version digne de confiance. Un déploiement qui a figé `v1.4.2` le mois dernier obtient exactement les mêmes octets aujourd'hui.

@@ -4,9 +4,11 @@ sidebar_label: Publish from CI
 description: Publish every tagged release from GitHub Actions or GitLab CI, with the token kept as a masked secret.
 ---
 
-This guide automates publishing: each tag pushed to your repository triggers the build of the release, then its publication to the registry.
+You can publish a version automatically when a tag is pushed to your repository.
 
-The examples use GitHub Actions and GitLab CI. Whatever your CI platform, the process rests on two steps: run GoReleaser, then run `localrectl publish`.
+The pipeline first builds the version, then runs `localrectl publish` to send it to the registry.
+
+The following examples show where to place these two steps in GitHub Actions and GitLab CI.
 
 ## Before you start
 

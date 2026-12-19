@@ -4,7 +4,9 @@ sidebar_label: Consommer les releases
 description: Trouver les produits et les versions, télécharger le bon fichier et le vérifier, depuis un script shell ou n'importe quel client HTTP.
 ---
 
-Ce guide s'adresse aux intégrateurs : installeurs, scripts de déploiement et portails qui lisent le registre. Chaque recette utilise `curl` et `jq` sur les routes de lecture, qui ne demandent pas de token.
+Vous allez retrouver un produit, choisir une version et télécharger un fichier.
+
+Les exemples utilisent `curl` pour lire les réponses du registre et `jq` pour en extraire les informations utiles.
 
 ```sh
 R=https://registry.corp.example
@@ -27,6 +29,8 @@ R=https://registry.corp.example
 > Les URL de téléchargement prennent une version exacte. `…/artifacts/latest/files/…` répond `404` : résolvez d'abord `latest` en numéro de version, comme ci-dessous.
 
 ## Lister les produits
+
+Cette commande affiche le nom du produit, sa version courante et son nom d’affichage. Remplacez d’abord la valeur de `R` par l’adresse de votre registre.
 
 ```sh
 curl -fsS "$R/products" | jq -r '.[] | [.product, (.latest // "-"), .displayName] | @tsv'
@@ -63,6 +67,8 @@ Gardez les mêmes critères d'une page à l'autre : un curseur envoyé avec d'au
 
 ## Trouver la dernière version
 
+Pour le produit `bridge`, demandez sa version courante et conservez son numéro dans `version` :
+
 ```sh
 version=$(curl -fsS "$R/bridge/releases/latest" | jq -r .version)
 ```
@@ -75,6 +81,12 @@ curl -fsS "$R/bridge/index" | jq -r '[.versions[] | select(.prerelease | not)][0
 ```
 
 ## Télécharger le fichier d'une plateforme
+
+L’exemple cherche une archive pour Linux sur une machine `amd64`.
+
+1. Lisez la description de la version courante.
+2. Repérez l’adresse et le SHA-256 de l’archive correspondante.
+3. Téléchargez l’archive, puis comparez son SHA-256 à celui de la description.
 
 ```sh
 rel=$(curl -fsS "$R/bridge/releases/latest")

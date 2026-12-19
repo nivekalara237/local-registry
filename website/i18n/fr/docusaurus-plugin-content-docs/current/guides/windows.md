@@ -8,9 +8,11 @@ description: Publier depuis Windows avec le binaire natif de localrectl, en évi
 
 ## Installer localrectl
 
-Téléchargez le binaire Windows sur la [page des releases de localrectl](https://github.com/nivekalara237/localrectl/releases), vérifiez-le avec le fichier de checksums publié avec lui, puis placez-le dans un dossier de votre `PATH`.
+1. Téléchargez le binaire Windows depuis la [page des releases de localrectl](https://github.com/nivekalara237/localrectl/releases).
+2. Vérifiez-le avec le fichier de sommes de contrôle fourni.
+3. Placez le binaire dans un dossier présent dans votre variable `PATH`, pour pouvoir lancer `localrectl` depuis PowerShell.
 
-Vérifiez qu'il joint le registre :
+Dans PowerShell, indiquez l’adresse du registre. Lancez ensuite `ping` pour vérifier que le client peut le joindre :
 
 ```powershell
 $env:LOCAL_REGISTRY_URL = "https://registry.corp.example"
@@ -32,7 +34,9 @@ localrectl publish bridge --goreleaser-dir dist --product-file registry.yaml --c
 
 ## Télécharger
 
-Sans sélection, `localrectl download` prend l'archive de la machine : le zip sous Windows.
+Sans autre sélection, `localrectl download` choisit l’archive adaptée à la machine. Sous Windows, il choisit le fichier ZIP.
+
+Dans cet exemple, `--extract` décompresse l’archive et `-d` indique le dossier de destination.
 
 ```powershell
 localrectl download bridge --extract -d C:\tools\bridge
