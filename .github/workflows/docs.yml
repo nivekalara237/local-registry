@@ -76,4 +76,4 @@ jobs:
             --cache-control "public, max-age=60"
           aws s3 sync build/ "s3://$AWS_S3_BUCKET" --delete --exclude "*" --include "assets/*" --include "fr/assets/*"
         env:
-          AWS_S3_BUCKET: "docs.localregistry.dev"
+          AWS_S3_BUCKET: "local-registry.nivekaa.com"
