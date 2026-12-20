@@ -4,9 +4,11 @@ sidebar_label: Publier depuis la CI
 description: Publier chaque release taguée depuis GitHub Actions ou GitLab CI, avec le token gardé en secret masqué.
 ---
 
-Ce guide automatise le processus de publication : chaque tag poussé sur votre dépôt déclenche la construction de la release, puis sa publication dans le registre.
+Vous pouvez publier automatiquement une version lorsqu’un tag est envoyé dans votre dépôt.
 
-Les exemples présentés utilisent GitHub Actions et GitLab CI. Quelle que soit la plateforme CI utilisée, le processus repose sur deux étapes : exécuter GoReleaser, puis lancer `localrectl publish`.
+Le pipeline construit d’abord la version. Il lance ensuite `localrectl publish` pour l’envoyer au registre.
+
+Les exemples suivants montrent où placer ces deux étapes dans GitHub Actions et GitLab CI.
 
 ## Avant de commencer
 

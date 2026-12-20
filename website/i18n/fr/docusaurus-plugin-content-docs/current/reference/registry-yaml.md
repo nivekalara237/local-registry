@@ -4,7 +4,9 @@ description: Référence normative de registry.yaml, la fiche produit déposée 
 sidebar_label: registry.yaml
 ---
 
-`registry.yaml` est la fiche produit : qui possède le produit, ce qu'il fait, où sont ses sources, comment l'installer, et si cette version est dépréciée. C'est le seul fichier du [standard local-registry/v1](../concepts/standard-v1.md) écrit à la main, et il est **obligatoire** : chaque version est publiée avec sa propre copie. Pour un guide commenté, voir [Écrire registry.yaml](../guides/write-registry-yaml.md).
+`registry.yaml` est la fiche du produit. Elle peut indiquer son nom, ses responsables, ses liens et la manière de l’installer.
+
+Vous devez fournir une fiche avec chaque version. Pour savoir comment la rédiger, consultez [Écrire registry.yaml](../guides/write-registry-yaml.md).
 
 ## Exemple
 

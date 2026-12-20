@@ -4,7 +4,9 @@ sidebar_label: Publish plain files
 description: Publish database migrations, configuration bundles or any set of files as a versioned product.
 ---
 
-GoReleaser is optional. This guide publishes a directory of files, such as database migrations, a configuration bundle or documents, as one version of a product. The registry checks and serves these files exactly like a GoReleaser release.
+You can publish a directory of files without GoReleaser.
+
+In the example, you will publish database migrations. You can follow the same steps for configuration files or documents.
 
 ## Before you start
 
@@ -44,7 +46,7 @@ The example publishes Liquibase changelogs as product `billing-db-migrations`, v
    - users, products and orders tables
    ```
 
-4. **Check what would be sent.**
+4. **Check the files before sending.** Run a simulation with `--dry-run`.
 
    ```sh
    localrectl publish billing-db-migrations --root out --version v1.0.0 --no-semver-standard \
@@ -53,7 +55,7 @@ The example publishes Liquibase changelogs as product `billing-db-migrations`, v
 
    The dry run shows what would be sent, sends nothing and needs no token. `--version` is required outside a GoReleaser build; `--no-semver-standard` allows the `v` prefix.
 
-5. **Publish.**
+5. **Publish.** If the displayed list matches the files you expect, set the registry address and token, then run the command without `--dry-run`.
 
    ```sh
    export LOCAL_REGISTRY_URL=https://registry.corp.example

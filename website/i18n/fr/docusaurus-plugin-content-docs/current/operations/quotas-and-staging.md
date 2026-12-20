@@ -3,7 +3,9 @@ title: Quotas et staging
 description: Dimensionner la zone de staging, protéger le disque, et laisser le serveur purger les uploads abandonnés.
 ---
 
-Les fichiers envoyés attendent dans une zone de staging jusqu'à la publication de la version. Les quotas limitent ce que cette zone peut contenir, et une purge retire les uploads que personne n'a terminés. Ajustez-les quand vos releases sont volumineuses, ou quand beaucoup d'éditeurs envoient des versions en même temps.
+Les fichiers envoyés restent en staging jusqu’à la publication de la version.
+
+Les quotas limitent la place et le nombre de fichiers disponibles dans cette zone. Si vos versions sont volumineuses ou si plusieurs équipes publient en même temps, vérifiez ces limites. Le serveur peut aussi retirer les fichiers en attente depuis trop longtemps.
 
 Pour le fonctionnement du staging et de la publication, voir [Staging et publication](../concepts/staging-and-publish.md).
 

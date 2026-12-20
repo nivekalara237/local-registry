@@ -4,9 +4,9 @@ description: Tutorial — publish database migrations, or any set of files, as a
 sidebar_label: First release without GoReleaser
 ---
 
-Not every deliverable is a Go binary. This tutorial publishes Liquibase database migrations as product `billing-db-migrations`, version `v1.0.0`. The same steps work for SQL scripts, Helm charts, configuration bundles, PDF documents or any other files.
+You will publish Liquibase migrations as the product `billing-db-migrations`, version `v1.0.0`.
 
-All you need is the files and a product card. GoReleaser is not involved.
+The same steps apply to SQL scripts, Helm charts, configuration files or PDFs. You need the files and a product card. GoReleaser is optional.
 
 ## What you need
 
@@ -14,7 +14,7 @@ All you need is the files and a product card. GoReleaser is not involved.
 - [`localrectl`](../reference/localrectl.md), the command-line client of the registry.
 - curl and jq, to check the result.
 
-The starting point is a migrations directory:
+In this example, the starting files are organized as follows:
 
 ```
 migrations/
@@ -27,7 +27,9 @@ migrations/
 
 ## 1. Package the files
 
-The registry stores the files of a version side by side, without subdirectories. Pack anything that has a tree into an archive, in an output directory of its own:
+The registry does not preserve subdirectories. To keep their structure, put the migrations in an archive.
+
+The command creates `out/`, then writes the archive there:
 
 ```sh
 mkdir -p out
@@ -39,7 +41,9 @@ tar czf out/billing-db-migrations_1.0.0.tar.gz -C migrations changelog-master.xm
 
 ## 2. Write the release notes
 
-Add `out/CHANGELOG.md` in the [Keep a Changelog](https://keepachangelog.com) format. The server reads the section of the version it publishes:
+To add release notes, create `out/CHANGELOG.md` in [Keep a Changelog](https://keepachangelog.com) format.
+
+Add a section for `1.0.0`. The server uses this section when publishing:
 
 ```markdown
 # Changelog
@@ -55,7 +59,9 @@ The notes appear in the version's `release.json`. A *Security* section also flag
 
 ## 3. Write the product card
 
-Create `registry.yaml`. Keep it with the migrations' sources, not in `out/`:
+Create `registry.yaml` alongside the migration sources. Keep it outside `out/`.
+
+Here is the product card for this example:
 
 ```yaml
 apiVersion: local-registry/v1
@@ -85,9 +91,11 @@ localrectl publish billing-db-migrations --root out --version v1.0.0 --no-semver
 
 Without GoReleaser there is no `metadata.json` to read the version from, so you pass it with `--version`. `--no-semver-standard` allows the `v` prefix. `localrectl` uploads each file of `out/` and the product card, then publishes the version.
 
-## 5. What the server did for you
+Here, no `metadata.json` supplies the version number. Give it with `--version v1.0.0`. The `--no-semver-standard` option allows the `v` prefix.
 
-Look at the published version:
+With `--latest`, you designate this version as current. `localrectl` sends the files and product card, then requests publication.
+
+Run this command to display the notes, checksums filename and version files:
 
 ```sh
 curl -s https://registry.corp.example/billing-db-migrations/releases/v1.0.0 | jq '{changes, checksums: .checksums.name, artifacts: [.artifacts[] | {name, kind, format, os}]}'

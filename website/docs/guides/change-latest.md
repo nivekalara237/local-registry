@@ -4,7 +4,9 @@ sidebar_label: Change the latest version
 description: Choose which version consumers get as latest, at publish time or afterwards, and roll back a bad release.
 ---
 
-Consumers that ask for `latest` get one version of the product. This guide shows how to choose it when you publish, how to change it afterwards, and how to roll back a bad release. How `latest` works is explained in [Latest](../concepts/latest.md).
+When a user requests `latest`, the registry identifies the current version of the product.
+
+You can choose it during publication or change it later on the server. This guide also explains how to return to an earlier version.
 
 ## At publish time
 
@@ -21,7 +23,9 @@ A version published without `--latest` is available by its number, but does not 
 
 ## Afterwards: on the server
 
-There is no API route to change `latest`. An operator does it on the server, in the published tree, by copying two files.
+After publication, the change is made on the server. The API does not yet provide a route for it.
+
+The server operator copies the chosen version's files into the product directory.
 
 The latest version is the one named by `<product>/release.json`. For GoReleaser clients, `<product>/artifacts.json` is a copy of that version's `artifacts.json`. Change both together.
 

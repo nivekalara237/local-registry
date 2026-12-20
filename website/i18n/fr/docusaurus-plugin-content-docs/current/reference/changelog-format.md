@@ -4,7 +4,9 @@ description: Comment le serveur transforme un CHANGELOG.md déposé en notes de 
 sidebar_label: CHANGELOG.md
 ---
 
-`CHANGELOG.md` est la source facultative des notes d'une version : les `changes` de son [`release.json`](./release-json.md). C'est soit le fichier qu'écrit GoReleaser (`dist/CHANGELOG.md`), soit un fichier que l'équipe écrit au format [Keep a Changelog](https://keepachangelog.com). Les deux formes sont lues, et peuvent se mélanger dans un même fichier. Pour des conseils de rédaction, voir [Écrire un changelog](../guides/write-changelog.md).
+Vous pouvez fournir les notes d’une version dans `CHANGELOG.md`. Le serveur les ajoute au champ `changes` de [`release.json`](./release-json.md).
+
+GoReleaser peut créer ce fichier dans `dist/`. Votre équipe peut aussi le rédiger au format [Keep a Changelog](https://keepachangelog.com). Voir [Écrire les notes de version](../guides/write-changelog.md).
 
 ## Règles de dépôt
 

@@ -4,11 +4,15 @@ sidebar_label: Write registry.yaml
 description: Write registry.yaml, the product card every version must carry, and check it before you publish.
 ---
 
-`registry.yaml` is the card of your product. It holds its name, owners, links and install instructions. Every version must come with this card: the registry refuses any publication without it. This guide explains how to write a valid card and catch mistakes before you publish.
+The `registry.yaml` card describes your product. It can include its name, contacts, links and installation instructions.
+
+Each version must be published with a card. This guide shows where to place it, how to fill it in and how to check it.
 
 ## Where to put the file
 
-You can create `registry.yaml` in the directory of your choice and commit it with the code. When you publish, give its path to `localrectl` with the `--product-file` option.
+Create `registry.yaml` in the directory of your choice. You can keep it with the code.
+
+When publishing, pass its path to `localrectl` using `--product-file`.
 
 The card is sent with each published version. Each version thus keeps the product information as it was when it was published. The product page (`index.json`) shows the card of the latest version.
 

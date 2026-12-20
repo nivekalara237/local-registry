@@ -4,11 +4,13 @@ description: How one version of a product is designated as its latest, why it is
 sidebar_label: Latest version
 ---
 
-Each product can have one **latest version**: the one clients get when they ask for `latest` instead of a version number. This page explains how it is designated and what that means for publishers and consumers.
+For each product, you can designate a current version. The registry calls it `latest`.
+
+When a user requests `latest`, they get the description of the version you chose. This page explains how to choose it and find it.
 
 ## Latest is a decision, not a calculation
 
-The registry never computes latest from version numbers. A version becomes latest only when its publisher says so:
+The registry does not automatically choose the highest version number. To designate a version as current when publishing, add `--latest`:
 
 ```sh
 localrectl publish bridge --goreleaser-dir dist --product-file registry.yaml --latest
@@ -48,7 +50,13 @@ These routes accept `latest` where a version is expected:
 | `POST /releases/{product}/latest` | The files of the latest version and their URLs |
 
 > [!IMPORTANT]
-> File downloads do not accept `latest`: `/{product}/artifacts/latest/files/{name}` answers `404`. Resolve latest first through `release.json`, then download the URLs it lists. A download URL therefore always names an exact, immutable version.
+> To download a file, use its exact version number.
+>
+> 1. Request `/releases/latest` to get the current version's description.
+> 2. Find the desired file's URL in the description.
+> 3. Download the file from that URL.
+>
+> A URL containing `/artifacts/latest/files/` returns `404`.
 
 ```sh
 url=$(curl -fsS https://registry.corp.example/bridge/releases/latest |

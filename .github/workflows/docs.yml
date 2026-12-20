@@ -38,7 +38,7 @@ jobs:
       - run: npm run build
         env:
           DOCS_BASE_URL: "/"
-          DOCS_URL: "https://local-registry.nivekaa.com"
+          DOCS_URL: "https://docs.localregistry.dev"
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v7
         with:
@@ -76,4 +76,4 @@ jobs:
             --cache-control "public, max-age=60"
           aws s3 sync build/ "s3://$AWS_S3_BUCKET" --delete --exclude "*" --include "assets/*" --include "fr/assets/*"
         env:
-          AWS_S3_BUCKET: "local-registry.nivekaa.com"
+          AWS_S3_BUCKET: "docs.localregistry.dev"

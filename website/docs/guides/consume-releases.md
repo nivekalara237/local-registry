@@ -4,7 +4,9 @@ sidebar_label: Consume releases
 description: Find products and versions, download the right file and verify it, from a shell script or any HTTP client.
 ---
 
-This guide is for integrators: installers, deployment scripts and portals that read the registry. Every recipe uses `curl` and `jq` against the read routes, which need no token.
+You will find a product, choose a version and download a file.
+
+The examples use `curl` to read registry responses and `jq` to extract the information you need.
 
 ```sh
 R=https://registry.corp.example
@@ -27,6 +29,8 @@ R=https://registry.corp.example
 > Download URLs take an exact version. `…/artifacts/latest/files/…` answers `404`: resolve `latest` to a version number first, as shown below.
 
 ## List products
+
+This command displays the product name, current version and display name. First, replace the value of `R` with your registry address.
 
 ```sh
 curl -fsS "$R/products" | jq -r '.[] | [.product, (.latest // "-"), .displayName] | @tsv'
@@ -63,6 +67,8 @@ Keep the same criteria from page to page: a cursor sent with other criteria answ
 
 ## Find the latest version
 
+For `bridge`, request the current version and store its number in `version`:
+
 ```sh
 version=$(curl -fsS "$R/bridge/releases/latest" | jq -r .version)
 ```
@@ -75,6 +81,12 @@ curl -fsS "$R/bridge/index" | jq -r '[.versions[] | select(.prerelease | not)][0
 ```
 
 ## Download the file for a platform
+
+The example looks for a Linux archive on an `amd64` machine.
+
+1. Read the current version's description.
+2. Find the matching archive's URL and SHA-256.
+3. Download the archive and compare its SHA-256 with the one in the description.
 
 ```sh
 rel=$(curl -fsS "$R/bridge/releases/latest")

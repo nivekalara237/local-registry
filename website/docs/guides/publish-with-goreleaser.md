@@ -4,7 +4,9 @@ sidebar_label: Publish with GoReleaser
 description: Send the output of a GoReleaser release to the registry and publish it as one version.
 ---
 
-This guide publishes the output of `goreleaser release` as one version of a product. Use it when your project already builds with GoReleaser: [`localrectl`](../reference/localrectl.md) reads the GoReleaser build in `dist/`, whatever your archive layout.
+If your project uses GoReleaser, you can publish the files it creates in `dist/`.
+
+First, build the release with GoReleaser. Then [localrectl](../reference/localrectl.md) reads the directory and sends the files to the registry.
 
 ![GoReleaser builds dist/, localrectl uploads each file to staging, then publishes the version](/img/goreleaser-release-flow.svg)
 
@@ -28,7 +30,7 @@ This guide publishes the output of `goreleaser release` as one version of a prod
 
    If GoReleaser must not create a GitHub or GitLab release, add `--skip=publish`. `dist/artifacts.json`, `dist/metadata.json` and `dist/CHANGELOG.md` are still written.
 
-2. **Check what would be sent.** A dry run shows what would be sent and sends nothing. It needs no token.
+2. **Check the files before sending.** Run the command with `--dry-run`. It lists the files without sending them. This simulation needs no token.
 
    ```sh
    localrectl publish bridge --goreleaser-dir dist --product-file registry.yaml \

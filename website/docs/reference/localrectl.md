@@ -4,12 +4,25 @@ description: The command-line client of Local Registry. Settings, commands, publ
 sidebar_label: localrectl
 ---
 
-`localrectl` is the command-line client of the registry. It reads products, versions and releases, downloads files and checks their sha256, validates product cards, and publishes new versions. Reading needs no token; publishing needs the upload token.
+`localrectl` lets you use the registry from a terminal.
+
+You can search for a product, inspect its versions, download a file or publish a new version. The client can also check a product card before publication.
 
 This page sums up what the guides use. Every option and example is in the [localrectl README](https://github.com/nivekalara237/localrectl/blob/master/README.md).
 
 ## Install
 
+- **Install script**, without `sudo`, in `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\localrectl`, added to your PATH):
+
+  ```sh
+  curl -fsSL https://get.localregistry.dev/localrectl | bash
+  ```
+
+  ```powershell
+  irm https://getw.localregistry.dev/localrectl | iex
+  ```
+
+  It installs the latest stable version and checks its sha256. `--version X.Y.Z` (Windows: `$env:LOCALRECTL_VERSION`) installs another version, `--dir` (`$env:LOCALRECTL_INSTALL_DIR`) another directory. If the directory is not in your PATH, the script prints the line to add. It also creates `~/.lr/config` with the registry address (`--server-url`, default `http://localhost:8077`), unless a configuration already exists there; it never writes the token.
 - **Binaries** for Linux, macOS and Windows, with a checksums file, on the [Releases page](https://github.com/nivekalara237/localrectl/releases).
 - **Docker image** [`nivekalara237/localrectl`](https://hub.docker.com/r/nivekalara237/localrectl):
 
@@ -23,11 +36,20 @@ This page sums up what the guides use. Every option and example is in the [local
 localrectl <command> [args] [flags]
 ```
 
-Every command accepts `--help`. The result goes to stdout; progress bars, logs and errors go to stderr. Add `-o json` to get a result a script can parse.
+To see a command's options, add `--help`.
+
+Results go to standard output. Progress messages and errors go to standard error. Add `-o json` to read the result in a script.
 
 ## Configuration
 
-Each setting comes, in order of priority, from a flag, an environment variable, the config file, then the default. The config file is the one given with `--config`, else `config`, `config.yaml` or `config.yml`, looked up in `/etc/localrectl/`, `~/.lr/`, then the current folder.
+If a setting is defined in several places, `localrectl` uses the first one in this list:
+
+1. The flag given in the command.
+2. The environment variable.
+3. The configuration file.
+4. The default value.
+
+Use `--config` to select the configuration file. Otherwise, the client looks for `config`, `config.yaml` or `config.yml` in `/etc/localrectl/`, `~/.lr/`, then the current directory.
 
 | Flag | Environment variable | Config file key | Description |
 | --- | --- | --- | --- |
@@ -87,7 +109,9 @@ Files of 100 MiB or more are sent as a [large file upload](../guides/publish-lar
 
 ## download
 
-Which files, read from the `release.json` of the version:
+By default, the client chooses the archive for your machine.
+
+To choose other files, use one of the selections below. The client looks for them in `release.json`:
 
 | Selection | Files |
 | --- | --- |

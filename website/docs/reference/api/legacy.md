@@ -4,13 +4,17 @@ description: The POST /releases routes that list the raw files of a version with
 sidebar_label: Legacy
 ---
 
-These routes list the files of a version with their download URL. They return a raw file list, without the information of the [local-registry/v1 standard](../../concepts/standard-v1.md). Prefer [`GET /{product}/releases/{version}`](./products.md), which also gives each file's platform, size and sha256.
+These older routes return a version's file list and download URLs.
+
+For the platform, size and SHA-256 of each file as well, use [`GET /{product}/releases/{version}`](./products.md).
 
 ## List the files of a version
 
 `POST /releases/{product}/{version}`
 
-Lists the files of a version, each with the URL that downloads it. The route is read-only despite `POST`; it takes no body and needs no token.
+This route returns the version's files and their download URLs.
+
+Use `POST` without a request body. This operation reads the files without changing them.
 
 | Parameter | In | Description |
 | --- | --- | --- |

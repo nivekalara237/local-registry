@@ -8,7 +8,9 @@ description: Publish from Windows with the native localrectl binary, and avoid t
 
 ## Install localrectl
 
-Download the Windows binary from the [localrectl Releases page](https://github.com/nivekalara237/localrectl/releases), check it against the checksums file published with it, and put it in a folder of your `PATH`.
+1. Download the Windows binary from the [localrectl Releases page](https://github.com/nivekalara237/localrectl/releases).
+2. Check it against the provided checksums file.
+3. Place it in a directory on your `PATH` so you can run `localrectl` from PowerShell.
 
 Check that it reaches the registry:
 
@@ -32,7 +34,9 @@ localrectl publish bridge --goreleaser-dir dist --product-file registry.yaml --c
 
 ## Download
 
-Without a selection, `localrectl download` takes the archive for the current machine: the zip on Windows.
+Without a selection, `localrectl download` chooses the archive for the current machine. On Windows, it selects the ZIP file.
+
+In this example, `--extract` unpacks the archive and `-d` specifies the destination directory.
 
 ```powershell
 localrectl download bridge --extract -d C:\tools\bridge

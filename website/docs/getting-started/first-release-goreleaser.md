@@ -4,7 +4,9 @@ description: Tutorial — build a Go project with GoReleaser and publish it to t
 sidebar_label: First GoReleaser release
 ---
 
-This tutorial publishes a Go command-line tool, `bridge`, built by GoReleaser. At the end, version `v1.4.2` is on the registry with its archives, checksums, release notes and product card, and it is the product's latest version.
+You will build the Go tool `bridge` with GoReleaser, then publish `v1.4.2` to the registry.
+
+Users can then find its archives, checksums and release notes. This version will also be designated current.
 
 Follow this path when your project is written in Go and already uses GoReleaser, or can adopt it. For any other kind of deliverable, follow [Publish files without GoReleaser](./first-release-files.md).
 
@@ -17,7 +19,7 @@ Follow this path when your project is written in Go and already uses GoReleaser,
 
 ## 1. Configure GoReleaser
 
-A minimal `.goreleaser.yaml` at the root of the project:
+At the project root, create `.goreleaser.yaml` with the following configuration. It includes the systems and architectures to build for:
 
 ```yaml
 version: 2
@@ -56,11 +58,15 @@ links:
 keywords: [sonar, cli]
 ```
 
-Commit it with the code: each version carries the card it was published with. Every field is in the [registry.yaml reference](../reference/registry-yaml.md).
+Keep this file in Git with the code. Each published version retains the card supplied at publication.
+
+For the other fields, see the [registry.yaml reference](../reference/registry-yaml.md).
 
 ## 3. Build the release
 
-Tag the commit and run GoReleaser. `--skip=publish` keeps GoReleaser from publishing anywhere else; the registry receives the files in the next step.
+From the project root, tag the commit, then run GoReleaser.
+
+The `--skip=publish,announce` options prevent GoReleaser from publishing and announcing. You will send the files to the registry in the next step.
 
 ```sh
 git tag v1.4.2
@@ -79,7 +85,9 @@ localrectl publish bridge --goreleaser-dir dist --product-file registry.yaml \
   --changelog-file dist/CHANGELOG.md --latest
 ```
 
-`localrectl` reads the GoReleaser build in `dist/`, uploads its files, the product card and the release notes, then publishes the version given by `dist/metadata.json`, here `v1.4.2`. `--latest` makes it the product's latest version.
+`localrectl` reads the files in `dist/`. It sends the files, product card and notes, then publishes the version specified in `dist/metadata.json`.
+
+In this example, `--latest` designates `v1.4.2` as current.
 
 > [!TIP]
 > Run the command with `--dry-run` first: it shows what would be sent, sends nothing and needs no token.
@@ -93,7 +101,9 @@ curl -s https://registry.corp.example/bridge/index | jq '{latest, versions: [.ve
 curl -s https://registry.corp.example/bridge/releases/latest | jq '.artifacts[] | {name, os, arch, sha256}'
 ```
 
-The index lists the product card and its versions. The release document lists each archive with its platform, size, sha256 and download URL:
+The first command displays the current version and the product's versions. The second displays the files of the current version.
+
+For each file, the description includes its platform, size, SHA-256 and download URL:
 
 ```json
 { "name": "bridge_1.4.2_linux_amd64.tar.gz", "os": "linux", "arch": "amd64", "sha256": "3f1c…" }

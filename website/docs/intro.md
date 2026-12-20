@@ -4,9 +4,13 @@ description: An open source release registry that stores versioned files, checks
 sidebar_label: Introduction
 ---
 
-Local Registry is an open source release registry. You publish your versioned deliverables to it (Go binaries built by GoReleaser, database migrations, configuration bundles, any file), and servers, scripts and pipelines download them from it.
+Local Registry is open source storage for files your team delivers in different versions.
 
-You can install it on your own server, or use an instance run by the person or team responsible for it. In this documentation, the registry is reachable at `https://registry.corp.example`: replace it with the address of your instance. Publishing needs the upload token set in the server configuration; reading needs no token.
+For example, a team can publish database migrations or the files of a Go tool. People and systems that use these files can then find and download a version.
+
+You can install Local Registry on your server or use your team's registry.
+
+The examples use `https://registry.corp.example`. In commands, replace this address with your registry's address. Publishing needs the upload token set in the server configuration; reading needs no token.
 
 On the server side, Local Registry is one static binary with no database: it stores everything in a plain directory and serves it over HTTP.
 
@@ -20,15 +24,20 @@ Releases you distribute yourself need a place that is neither a public release p
 | **What you download is what was built** | The SHA-256 of every file is checked before publication. The checksums travel with the version. |
 | **A published version never changes** | Once published, a version is immutable. Uploading to it again answers `409 Conflict`. |
 
-On top of the files, the server writes a normalised description of each version, `release.json`, and of each product, `index.json`. Clients read these documents instead of guessing file names. This is the [`local-registry/v1` standard](./concepts/standard-v1.md).
+To help you find files, the registry creates two documents.
+
+- `index.json` presents the product and its versions.
+- `release.json` describes a version and gives the download URLs for its files.
+
+Their format is defined in the [`local-registry/v1` standard](./concepts/standard-v1.md).
 
 ## How it works
 
 ![localrectl uploads the files to the private staging area with the token and asks for publication; after the checks, the version joins the immutable published versions, which servers, pipelines and scripts download without a token](/img/fonctionnement-lr.gif)
 
-1. A publisher uploads the files of a version with the upload token, usually with [`localrectl`](./reference/localrectl.md).
-2. It asks for publication. The server checks the files, writes `release.json` and makes the version visible in one step.
-3. Any machine on the network reads the catalogue and downloads the files. Reading needs no token.
+1. The publishing team uploads the version's files, usually with [`localrectl`](./reference/localrectl.md).
+2. It requests publication. The server checks the files and creates `release.json`.
+3. The whole version becomes available. Users can browse the catalogue and download the files.
 
 The details are in [Staging and publish](./concepts/staging-and-publish.md).
 
@@ -38,7 +47,7 @@ The details are in [Staging and publish](./concepts/staging-and-publish.md).
 | --- | --- |
 | **A developer or release engineer** who publishes versions | [Quick start](./getting-started/quick-start.md), then [Your first GoReleaser release](./getting-started/first-release-goreleaser.md) or [Publish files without GoReleaser](./getting-started/first-release-files.md) |
 | **An administrator** who installs and runs the server | [Install](./operations/install.md), [Configuration](./operations/configuration.md), [Security](./operations/security.md) |
-| **An integrator** who consumes releases | [Consume releases](./guides/consume-releases.md) and the [HTTP API reference](./reference/api/index.md) |
+| **You use published files**, for example to check a version or prepare a deployment | [Consume releases](./guides/consume-releases.md) and the [HTTP API reference](./reference/api/index.md) |
 
 ## What it is not
 

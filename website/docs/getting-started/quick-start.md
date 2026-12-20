@@ -3,7 +3,9 @@ title: Quick start
 description: Run a registry on your machine, publish a first version and download it, in about five minutes.
 ---
 
-This page takes you from nothing to a published, downloadable version in about five minutes. You run a trial registry on your machine, publish two small files to it, and fetch them back. No GoReleaser needed.
+You will start a trial registry on your machine, publish a version and download one of its files.
+
+The example uses two small files. You do not need GoReleaser.
 
 Publishing to another registry works the same way: only the address and the upload token change. If you do not run that registry yourself, the person or team responsible for it gives you both.
 
@@ -11,13 +13,13 @@ Publishing to another registry works the same way: only the address and the uplo
 
 | Tool | Why |
 | --- | --- |
-| Go 1.27+ and a clone of the repository | Build the server (or take a released binary, see [Install](../operations/install.md)) |
-| [`localrectl`](../reference/localrectl.md) | Publish the version |
+| Go 1.27+ and a clone of the repository | Build the server (or install it with `curl -fsSL https://get.localregistry.dev | bash`, see [Install](../operations/install.md)) |
+| [`localrectl`](../reference/localrectl.md) (`curl -fsSL https://get.localregistry.dev/localrectl \| bash`) | Publish the version |
 | curl | Read and download |
 
 ## 1. Start the server
 
-Build the binary, create a storage directory, and choose an upload token.
+In your first terminal, run the commands below to build the server, create its storage directory and start it.
 
 ```sh
 go build -o local-registry ./cmd
@@ -34,7 +36,9 @@ The server listens on `http://localhost:8077`. Leave it running and open a secon
 
 ## 2. Prepare a version
 
-A version is a set of files plus a product card, `registry.yaml`. Create both:
+In the second terminal, prepare the files to publish.
+
+The two files will go in `out/`. The `registry.yaml` file, created alongside it, describes the product.
 
 ```sh
 mkdir -p out
@@ -50,7 +54,7 @@ YAML
 
 ## 3. Publish it
 
-In the second terminal, export the same token and the server address, then run `localrectl`:
+In the second terminal, replace the text in angle brackets with the token used to start the server. Then set the registry address and run the publication command.
 
 ```sh
 export LOCAL_REGISTRY_UPLOAD_TOKEN="<the token from step 1>"
@@ -60,7 +64,9 @@ localrectl publish hello --root out --version v0.1.0 --no-semver-standard \
   --product-file registry.yaml --latest
 ```
 
-`localrectl` uploads each file of `out/` and the product card, then asks the server to publish `v0.1.0` and make it the latest version. `--no-semver-standard` allows the `v` prefix in the version name.
+`localrectl` sends the files in `out/` and the product card. It then asks the server to publish `v0.1.0`.
+
+Here, `--latest` designates this version as current. `--no-semver-standard` allows the `v` prefix.
 
 > [!TIP]
 > Add `--dry-run` to see what would be sent, without sending anything and without a token.
@@ -69,7 +75,7 @@ The published version holds two files you did not upload: `checksums.txt` and `r
 
 ## 4. Read and download it
 
-Reads need no token:
+Run the following three commands in the second terminal. The first lists products, the second describes the current version and the third downloads the archive.
 
 ```sh
 curl -s http://localhost:8077/products                    # every product
@@ -81,7 +87,7 @@ curl -fsSO http://localhost:8077/hello/artifacts/v0.1.0/files/hello_0.1.0.tar.gz
 
 ## What you just did
 
-You used the full publication cycle: upload to staging, publish atomically, read through the API. Everything else in this documentation builds on it.
+You published the `hello` product and downloaded its archive. The server also created `checksums.txt` and `release.json` for this version.
 
 ## Next steps
 

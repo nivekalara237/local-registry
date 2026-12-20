@@ -3,7 +3,9 @@ title: Démarrage rapide
 description: Lancez un registre sur votre machine, publiez une première version et téléchargez-la, en cinq minutes environ.
 ---
 
-Cette page vous mène de zéro à une version publiée et téléchargeable en cinq minutes environ. Vous lancez un registre d'essai sur votre machine, y publiez deux petits fichiers et les récupérez. GoReleaser n'est pas nécessaire.
+Vous allez lancer un registre d’essai sur votre machine, publier une version et télécharger un fichier de cette version.
+
+L’exemple utilise deux petits fichiers. Vous n’avez pas besoin de GoReleaser.
 
 Pour publier sur un autre registre, la démarche est la même : seuls l'adresse et le token d'upload changent. Si vous n'exploitez pas ce registre vous-même, la personne ou l'équipe qui en est responsable vous les fournit.
 
@@ -11,13 +13,13 @@ Pour publier sur un autre registre, la démarche est la même : seuls l'adresse 
 
 | Outil | Pourquoi |
 | --- | --- |
-| Go 1.27+ et un clone du dépôt | Construire le serveur (ou prendre un binaire publié, consultez [Installation](../operations/install.md)) |
-| [`localrectl`](../reference/localrectl.md) | Publier la version |
+| Go 1.27+ et un clone du dépôt | Construire le serveur (ou l'installer avec `curl -fsSL https://get.localregistry.dev | bash`, consultez [Installation](../operations/install.md)) |
+| [`localrectl`](../reference/localrectl.md) (`curl -fsSL https://get.localregistry.dev/localrectl \| bash`) | Publier la version |
 | curl | Lire et télécharger |
 
 ## 1. Lancer le serveur
 
-Construisez le binaire, créez un dossier de stockage et choisissez un token d'upload.
+Dans votre premier terminal, exécutez les commandes ci-dessous. Elles construisent le serveur, créent son dossier de stockage et le démarrent.
 
 ```sh
 go build -o local-registry ./cmd
@@ -34,7 +36,9 @@ Le serveur écoute sur `http://localhost:8077`. Laissez-le tourner et ouvrez un 
 
 ## 2. Préparer une version
 
-Une version, c'est un ensemble de fichiers plus une fiche produit, `registry.yaml`. Créez les deux :
+Dans le second terminal, préparez les fichiers à publier.
+
+Les deux fichiers seront placés dans `out/`. Le fichier `registry.yaml`, créé à côté, décrit le produit.
 
 ```sh
 mkdir -p out
@@ -50,7 +54,7 @@ YAML
 
 ## 3. La publier
 
-Dans le second terminal, exportez le même token et l'adresse du serveur, puis lancez `localrectl` :
+Dans le second terminal, remplacez le texte entre chevrons par le token utilisé au démarrage du serveur. Indiquez ensuite l’adresse du registre et lancez la publication.
 
 ```sh
 export LOCAL_REGISTRY_UPLOAD_TOKEN="<le token de l'étape 1>"
@@ -60,7 +64,9 @@ localrectl publish hello --root out --version v0.1.0 --no-semver-standard \
   --product-file registry.yaml --latest
 ```
 
-`localrectl` envoie chaque fichier de `out/` et la fiche produit, puis demande au serveur de publier `v0.1.0` et d'en faire la dernière version. `--no-semver-standard` autorise le préfixe `v` dans le nom de version.
+`localrectl` envoie les fichiers de `out/` et la fiche produit. Il demande ensuite au serveur de publier `v0.1.0`.
+
+Dans cette commande, `--latest` désigne cette version comme version courante. L’option `--no-semver-standard` permet d’utiliser le préfixe `v`.
 
 > [!TIP]
 > Ajoutez `--dry-run` pour voir ce qui serait envoyé, sans rien envoyer et sans token.
@@ -69,7 +75,7 @@ La version publiée contient deux fichiers que vous n'avez pas envoyés : `check
 
 ## 4. Lire et télécharger
 
-La lecture ne demande pas de token :
+Exécutez les trois commandes suivantes dans le second terminal. La première affiche les produits, la deuxième décrit la version courante et la troisième télécharge l’archive.
 
 ```sh
 curl -s http://localhost:8077/products                    # tous les produits
@@ -81,7 +87,7 @@ curl -fsSO http://localhost:8077/hello/artifacts/v0.1.0/files/hello_0.1.0.tar.gz
 
 ## Ce que vous venez de faire
 
-Vous avez parcouru le cycle complet : dépôt en staging, publication atomique, lecture par l'API. Tout le reste de cette documentation s'appuie dessus.
+Vous avez publié le produit `hello` et téléchargé son archive. Le serveur a aussi créé `checksums.txt` et `release.json` pour cette version.
 
 ## Pour aller plus loin
 

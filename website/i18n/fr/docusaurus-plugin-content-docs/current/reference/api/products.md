@@ -4,7 +4,9 @@ description: Lire les produits, leur index et le release.json de chaque version,
 sidebar_label: Produits
 ---
 
-Ces routes exposent les documents du [standard local-registry/v1](../../concepts/standard-v1.md) : la liste des produits et leur recherche, l'`index.json` de chaque produit et le `release.json` de chaque version. C'est le moyen recommandé de découvrir les versions, qu'elles aient été construites avec GoReleaser ou non. Elles sont en lecture seule et ne demandent pas de jeton.
+Pour retrouver une version, commencez par chercher le produit. Consultez ensuite son index pour voir ses versions.
+
+Ces routes permettent aussi de lire la description d’une version dans `release.json`. Elles fonctionnent avec les versions publiées avec ou sans GoReleaser.
 
 Seules les versions qui ont un `release.json` existent pour ces routes. Les versions publiées avant le standard restent disponibles par les routes [artifacts](./artifacts.md) et [historiques](./legacy.md).
 
@@ -12,7 +14,7 @@ Seules les versions qui ont un `release.json` existent pour ces routes. Les vers
 
 `GET /products`
 
-Liste tous les produits qui ont au moins une version avec un `release.json`, triés par nom.
+Cette commande renvoie les produits par nom. Un produit apparaît dans la liste s’il possède au moins une version avec `release.json`.
 
 ```sh
 curl -s https://registry.corp.example/products
@@ -51,7 +53,9 @@ Un registre vide répond `[]`. Erreurs : `500` seulement (disque illisible).
 
 `GET /products/search`
 
-Renvoie, une page à la fois, les produits qui répondent à tous les critères donnés. Sans critère, il renvoie tous les produits. Les règles sont dans le [standard](../../concepts/standard-v1.md), section 7.1 de la spécification.
+Pour limiter la liste, ajoutez des critères à la recherche. Un produit doit répondre à chacun d’eux.
+
+Les résultats arrivent une page à la fois. Sans critère, la recherche porte sur tous les produits. Les règles sont dans le [standard](../../concepts/standard-v1.md), section 7.1 de la spécification.
 
 | Paramètre | Dans | Description |
 | --- | --- | --- |
@@ -67,7 +71,9 @@ Renvoie, une page à la fois, les produits qui répondent à tous les critères 
 | `limit` | query | Taille de la page, de 1 à 100. Par défaut : 25. |
 | `cursor` | query | La valeur `next` de la page précédente. |
 
-La version courante d'un produit est sa dernière version, sinon sa version la plus haute. Un produit qui a une ancienne pré-version mais une dernière version stable n'est pas une pré-version.
+Pour les critères de recherche, le registre regarde la version désignée comme courante. Si aucune version n’est désignée, il utilise la version la plus haute.
+
+Par exemple, une ancienne préversion ne suffit pas à faire correspondre le produit au filtre `prerelease=true` si sa version courante est stable.
 
 ```sh
 curl -s "https://registry.corp.example/products/search?keyword=db&label=team=billing&sort=-updatedAt&limit=1"
@@ -102,7 +108,7 @@ curl -s "https://registry.corp.example/products/search?keyword=db&label=team=bil
 | `limit` | Taille de page utilisée. |
 | `next` | Curseur de la page suivante, `null` sur la dernière page. |
 
-**Pagination.** Pour obtenir la page suivante, renvoyez la même requête avec `cursor=<next>`. La même URL est aussi dans l'en-tête `Link: <…>; rel="next"`, absent sur la dernière page. Une page commence juste après le dernier produit de la précédente : un produit publié ou retiré entre-temps n'est ni répété ni sauté. Gardez les mêmes critères et le même `sort` d'une page à l'autre ; `limit` peut changer. Une boucle qui lit toutes les pages est dans [Consommer les versions](../../guides/consume-releases.md#rechercher-des-produits).
+**Page suivante.** Lisez la valeur de `next` dans la réponse. Si elle n’est pas `null`, relancez la recherche avec cette valeur dans `cursor`. La même URL est aussi dans l'en-tête `Link: <…>; rel="next"`, absent sur la dernière page. Une page commence juste après le dernier produit de la précédente : un produit publié ou retiré entre-temps n'est ni répété ni sauté. Gardez les mêmes critères et le même `sort` d'une page à l'autre ; `limit` peut changer. Une boucle qui lit toutes les pages est dans [Consommer les versions](../../guides/consume-releases.md#rechercher-des-produits).
 
 | Statut | Cause |
 | --- | --- |

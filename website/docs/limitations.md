@@ -4,7 +4,7 @@ sidebar_label: Limitations
 description: What Local Registry guarantees, how, and the limits you should know before you depend on it.
 ---
 
-This page states what Local Registry promises, and where it stops. Use it to decide whether the registry fits a use case, and what to put around it.
+This page describes what the registry guarantees and the limits to consider before using it.
 
 ## Guarantees
 

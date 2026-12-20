@@ -6,7 +6,9 @@ sidebar_label: Publier de gros fichiers
 
 Certains fichiers sont trop gros pour partir d'un seul coup : modèles d'IA, images disque, jeux de données, vidéos. Ils peuvent peser des dizaines ou des centaines de gigaoctets. Envoyé d'un seul bloc, un tel fichier prend des heures, et une seule coupure réseau oblige à tout recommencer.
 
-Local Registry accepte ces fichiers par un **envoi de gros fichier** : le fichier est découpé en morceaux, les morceaux voyagent plusieurs à la fois, et le registre les rassemble. Une fois le fichier complet et vérifié, vous publiez la version comme d'habitude.
+Pour envoyer un gros fichier, Local Registry le découpe en morceaux. Plusieurs morceaux peuvent être envoyés en même temps.
+
+Le registre les rassemble et vérifie le fichier complet. Vous pouvez ensuite publier la version.
 
 ## Ce que ça change pour vous
 
@@ -21,7 +23,7 @@ Rien ne change pour ceux qui téléchargent : une fois publié, un gros fichier 
 
 ## Comment ça marche, en bref
 
-Pensez à un déménagement : au lieu d'un seul camion qui doit tout livrer en un voyage, le contenu part dans des cartons numérotés, sur plusieurs camionnettes à la fois.
+Voici les étapes suivies pendant l’envoi :
 
 1. **Le registre est prévenu de ce qui arrive** : le nom du fichier et sa taille. Il vérifie tout de suite qu'il a la place, pour que vous n'envoyiez jamais pendant des heures un fichier qui serait refusé à la fin.
 2. **Les morceaux sont envoyés**, plusieurs à la fois, dans n'importe quel ordre. Chaque morceau est vérifié à son arrivée.
@@ -32,7 +34,9 @@ Si la connexion tombe, les morceaux déjà reçus sont gardés. L'envoi reprend 
 
 ## Avec localrectl (recommandé)
 
-[localrectl](../reference/localrectl.md), l'outil en ligne de commande du registre, fait tout cela pour vous. Aucune option à ajouter : vous publiez comme d'habitude, et chaque fichier de 100 Mio ou plus part en envoi de gros fichier.
+Avec [localrectl](../reference/localrectl.md), lancez la commande de publication habituelle.
+
+Pour chaque fichier de 100 Mio ou plus, le client utilise automatiquement l’envoi par morceaux. Aucune option supplémentaire n’est nécessaire.
 
 ```sh
 localrectl publish ai-models --root ./model --version 1.0.0 --product-file registry.yaml

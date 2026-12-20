@@ -4,7 +4,9 @@ description: Normative reference of registry.yaml, the product card uploaded wit
 sidebar_label: registry.yaml
 ---
 
-`registry.yaml` is the product card: who owns the product, what it is, where its sources are, how to install it, and whether this version is deprecated. It is the only file of the [local-registry/v1 standard](../concepts/standard-v1.md) written by hand, and it is **required**: every version is published with its own copy. For a commented walkthrough, see [Write registry.yaml](../guides/write-registry-yaml.md).
+`registry.yaml` is the product card. It can include the product name, owners, links and installation instructions.
+
+You must provide a card with each version. For help writing it, see [Write registry.yaml](../guides/write-registry-yaml.md).
 
 ## Example
 

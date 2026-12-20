@@ -4,7 +4,9 @@ description: Conventions shared by every route of the Local Registry HTTP API, a
 sidebar_label: Overview
 ---
 
-The Local Registry HTTP API serves published releases and accepts new ones. This page gives the rules every route follows; each group of routes has its own page.
+The HTTP API lets you inspect published versions and publish new ones.
+
+The table below explains what each route returns. The links open pages with details on parameters and responses.
 
 ## Base URL
 

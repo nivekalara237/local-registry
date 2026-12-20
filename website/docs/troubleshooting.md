@@ -3,7 +3,9 @@ title: Troubleshooting
 description: Symptoms, causes and fixes for the problems met when running Local Registry and publishing to it.
 ---
 
-Find your symptom below: each row gives the cause and the fix. Most messages come straight from the server or the scripts. For the complete list of error messages, by route, see the [error reference](reference/errors.md).
+First, find the problem you encountered in the sections below. In each table, look for the displayed message, then read the cause and suggested correction.
+
+For a message grouped by route, see the [error reference](reference/errors.md).
 
 > [!TIP]
 > Two commands answer most questions. `local-registry config` shows every setting and where it comes from. The server's standard error shows the exact cause of every failed request, on a `WARN` or `ERROR` line.

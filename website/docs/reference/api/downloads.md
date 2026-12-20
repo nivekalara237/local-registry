@@ -4,13 +4,17 @@ description: Download the files of a published version, or any public file by it
 sidebar_label: Downloads
 ---
 
-These routes download files. Use the first one for every published version: it is the URL written in `release.json`, in the rewritten `artifacts.json` and in `POST /releases` answers. The second one serves any public file by its path, including the legacy tree. Both are read-only and need no token.
+To download a version's file, use its URL in `release.json`. You can also build that URL with the first route below using the product, version and filename.
+
+The second route reads a public file by its path, including in the older storage layout.
 
 ## Download a file of a version
 
 `GET /{product}/artifacts/{version}/files/{name}`
 
-Downloads one file of a **published** version. Staged files are never served.
+To download a file, replace `{product}`, `{version}` and `{name}` with the product, exact version number and filename.
+
+Only published versions are available through this route.
 
 | Parameter | In | Description |
 | --- | --- | --- |

@@ -4,7 +4,9 @@ description: Run the registry with its web interface on a second port, or the AP
 sidebar_label: Web interface
 ---
 
-The web interface lets people browse the catalogue in a browser: search the products, read a version and its release notes, and download its files. It only reads: publishing stays with `localrectl` and the API.
+In the browser, you can search for a product, open a version and read its notes. You can also download its files.
+
+To publish a version, use `localrectl` or the API.
 
 ## Two builds of the server
 
@@ -13,7 +15,9 @@ The web interface lets people browse the catalogue in a browser: search the prod
 | **With the interface** (`-ui`) | `local-registry-ui_<version>_<os>_<arch>`, image `local-registry:<version>-ui` | The API on port `8077` and the interface on port `3000`, from one binary. |
 | **Server only** | `local-registry_<version>_<os>_<arch>`, image `local-registry:<version>` | The API alone. Deploy an interface elsewhere if you need one, for example one interface for several servers. |
 
-Both builds share the same code and settings. The interface is embedded in the `-ui` binary when it is built; the server-only binary holds none.
+Choose the `-ui` binary to start the interface with the server. It is already included in the program.
+
+The server-only binary provides the API. Both use the same settings.
 
 At startup, the server tells which mode it runs in, and why:
 
@@ -22,7 +26,7 @@ INFO web interface on url=http://localhost:3000 api=http://localhost:8077 cors=[
 INFO web interface off: API only reason="this binary holds no web interface" cors=[]
 ```
 
-`local-registry config` prints the same as its last line, `mode`: `with-ui` or `server-only`.
+To find the running mode, run `local-registry config`. The last line shows `with-ui` or `server-only`.
 
 A server-only binary never fails because of the interface settings: it ignores them and serves the API.
 

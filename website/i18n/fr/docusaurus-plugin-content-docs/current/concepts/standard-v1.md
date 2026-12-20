@@ -4,7 +4,9 @@ description: Les quatre documents qui décrivent produits et versions, qui écri
 sidebar_label: Le standard local-registry/v1
 ---
 
-Les fichiers seuls n'en disent pas long à un client : quelle archive est pour Linux sur ARM, ce qui a changé dans cette version, qui est responsable du produit. Le standard `local-registry/v1` répond à ces questions avec quatre petits documents. Vous en écrivez un ; le serveur écrit les autres.
+Pour choisir un fichier, vous pouvez avoir besoin de connaître sa plateforme, les changements de la version ou le responsable du produit.
+
+Le standard `local-registry/v1` décrit quatre documents qui fournissent ces informations. Vous rédigez la fiche produit. Les notes peuvent venir de GoReleaser ou de votre équipe. Le serveur crée les descriptions de version et de produit.
 
 ## Les quatre documents
 
@@ -25,9 +27,13 @@ Chaque document écrit par le serveur porte `"apiVersion": "local-registry/v1"`.
 
 **`CHANGELOG.md`, les notes de version.** Soit le fichier que GoReleaser écrit à partir de vos messages de commit, soit un fichier que vous tenez au format Keep a Changelog. Le serveur en extrait des notes typées *added*, *changed*, *deprecated*, *removed*, *fixed* ou *security*. Consultez [Écrire les notes de version](../guides/write-changelog.md).
 
-**`release.json`, une version.** La description normalisée d'une version : chaque fichier avec son type, son format, sa plateforme, sa taille, son sha256, son URL de téléchargement et le SBOM ou la signature qui lui sont rattachés ; le fichier de checksums ; les notes de version ; qui l'a publiée et quand. Il est écrit dans la version avant publication : il est aussi immuable que les fichiers.
+**`release.json` décrit une version.** Pour chaque fichier, il indique notamment le type, la plateforme, la taille et l’adresse de téléchargement.
 
-**`index.json`, le produit.** La fiche de la dernière version (ou de la dernière publiée) et la liste des versions, de la plus récente à la plus ancienne, avec leurs indicateurs de pré-version, de sécurité et de dépréciation. Il est réécrit après chaque publication du produit.
+Il contient aussi les sommes de contrôle, les notes et les informations de publication. Le serveur le crée avant de rendre la version visible. Une fois publié, ce document ne change plus.
+
+**`index.json` décrit le produit.** Il contient la fiche de la version courante, ou de la dernière publiée si aucune version courante n’est désignée.
+
+Il liste aussi les versions et leurs indicateurs. Le serveur le met à jour après chaque publication du produit.
 
 ## Pourquoi c'est important
 

@@ -4,7 +4,7 @@ description: Embarquer Local Registry dans un programme Go, ou lire directement 
 sidebar_label: Bibliothèque Go
 ---
 
-Le paquet racine du module, `github.com/nivekalara237/local-registry` (nom de paquet `local_registry`), est le serveur qu'exécute le binaire `local-registry`, sous forme de bibliothèque. Utilisez-le pour embarquer le registre dans un autre programme Go, pour ajouter vos propres routes, ou pour lire l'arborescence de stockage (dernière version, `release.json`, index) sans passer par HTTP. Tout ce qui est sous `internal/` est privé.
+Le module `github.com/nivekalara237/local-registry` permet d’utiliser le serveur depuis un programme Go. Utilisez-le pour embarquer le registre dans un autre programme Go, pour ajouter vos propres routes, ou pour lire l'arborescence de stockage (dernière version, `release.json`, index) sans passer par HTTP. Tout ce qui est sous `internal/` est privé.
 
 ```sh
 go get github.com/nivekalara237/local-registry

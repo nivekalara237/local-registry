@@ -4,7 +4,9 @@ description: Lire les fichiers GoReleaser d'une version (artifacts.json, metadat
 sidebar_label: Artifacts
 ---
 
-Ces routes servent les fichiers GoReleaser d'une version tels qu'ils sont stockés : `artifacts.json` et `metadata.json`. Elles existent pour les clients construits sur les formats de goreleaser. Les nouveaux clients devraient lire [`release.json`](./products.md), que toute version possède, avec ou sans goreleaser. Toutes les routes de cette page sont en lecture seule et ne demandent pas de jeton.
+Ces routes permettent de lire les fichiers de description GoReleaser, notamment `artifacts.json` et `metadata.json`.
+
+Pour consulter une version publiée avec ou sans GoReleaser, utilisez [`release.json`](./products.md).
 
 > [!NOTE]
 > `artifacts.json` et `metadata.json` sont facultatifs, puisque GoReleaser l'est. Une version publiée sans eux répond `404` sur les routes qui les servent.

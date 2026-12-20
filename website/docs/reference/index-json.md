@@ -4,9 +4,15 @@ description: Normative reference of index.json, the document that describes a pr
 sidebar_label: index.json
 ---
 
-`index.json` describes a product: its card (from `registry.yaml`), its latest version, and every version published with a `release.json`. It is what a catalogue or a portal shows for a product. The server rewrites `bin.local/assets/binaries/<product>/index.json` after each publish of the product, and `GET /{product}/index` serves it (see [Products API](./api/products.md)).
+`index.json` brings together a product's information and version list.
+
+A catalogue can read it to display the product card and current version. Use `GET /{product}/index` to read it. The server updates the index after each product publication.
+
+See [Product API](./api/products.md).
 
 ## Example
+
+In this example, `product` identifies the product, `latest` gives its current version and `versions` lists its versions.
 
 ```json
 {

@@ -4,7 +4,9 @@ sidebar_label: Changer la dernière version
 description: Choisir la version que les utilisateurs reçoivent comme dernière, à la publication ou ensuite, et revenir en arrière après une mauvaise release.
 ---
 
-Les utilisateurs qui demandent `latest` reçoivent une version du produit. Ce guide montre comment la choisir à la publication, comment la changer ensuite, et comment revenir en arrière après une mauvaise release. Le fonctionnement de `latest` est expliqué dans [Dernière version](../concepts/latest.md).
+Quand un utilisateur demande `latest`, le registre lui indique la version courante du produit.
+
+Vous pouvez la choisir pendant la publication ou la changer ensuite sur le serveur. Ce guide explique aussi comment revenir à une version précédente.
 
 ## À la publication
 
@@ -21,7 +23,9 @@ Une version publiée sans `--latest` est disponible par son numéro, mais ne cha
 
 ## Ensuite : sur le serveur
 
-Aucune route de l'API ne change `latest`. Un exploitant le fait sur le serveur, dans l'arborescence publiée, en copiant deux fichiers.
+Après publication, le changement se fait sur le serveur. L’API ne propose pas encore de route pour cette opération.
+
+La personne qui exploite le serveur copie les fichiers de la version choisie dans le dossier du produit.
 
 La dernière version est celle que désigne `<product>/release.json`. Pour les clients GoReleaser, `<product>/artifacts.json` est une copie de l'`artifacts.json` de cette version. Changez les deux ensemble.
 

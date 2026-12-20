@@ -4,7 +4,9 @@ description: Read the products, their index and the release.json of each version
 sidebar_label: Products
 ---
 
-These routes expose the documents of the [local-registry/v1 standard](../../concepts/standard-v1.md): the list of products and their search, each product's `index.json`, and each version's `release.json`. They are the recommended way to discover releases, whether they were built with GoReleaser or not. They are read-only and need no token.
+To find a version, first search for the product. Then read its index to see its versions.
+
+These routes also let you read a version's description in `release.json`. They work with versions published with or without GoReleaser.
 
 Only versions that have a `release.json` exist for these routes. Versions published before the standard stay available through the [artifacts](./artifacts.md) and [legacy](./legacy.md) routes.
 
@@ -12,7 +14,7 @@ Only versions that have a `release.json` exist for these routes. Versions publis
 
 `GET /products`
 
-Lists every product that has at least one version with a `release.json`, sorted by name.
+This command returns products sorted by name. A product appears if it has at least one version with a `release.json`.
 
 ```sh
 curl -s https://registry.corp.example/products
@@ -51,7 +53,9 @@ An empty registry answers `[]`. Errors: `500` only (unreadable disk).
 
 `GET /products/search`
 
-Returns, one page at a time, the products that match every criterion given. Without a criterion, it returns every product. The rules are in the [standard](../../concepts/standard-v1.md), section 7.1 of the specification.
+To narrow the list, add search criteria. A product must match all of them.
+
+Results arrive one page at a time. Without criteria, the search covers all products. See section 7.1 of the [standard](../../concepts/standard-v1.md) for the rules.
 
 | Parameter | In | Description |
 | --- | --- | --- |
@@ -67,7 +71,9 @@ Returns, one page at a time, the products that match every criterion given. With
 | `limit` | query | Page size, from 1 to 100. Default: 25. |
 | `cursor` | query | The `next` value of the previous page. |
 
-The current version of a product is its latest version, else its highest version. A product with an old pre-release but a stable latest version is not a pre-release.
+For search filters, the registry uses the version designated current. If none is designated, it uses the highest version.
+
+For example, an older prerelease does not make the product match `prerelease=true` when its current version is stable.
 
 ```sh
 curl -s "https://registry.corp.example/products/search?keyword=db&label=team=billing&sort=-updatedAt&limit=1"
@@ -102,7 +108,9 @@ curl -s "https://registry.corp.example/products/search?keyword=db&label=team=bil
 | `limit` | Page size used. |
 | `next` | Cursor of the next page, `null` on the last page. |
 
-**Pagination.** To get the next page, send the same request with `cursor=<next>`. The same URL is also in the `Link: <…>; rel="next"` header, which is absent on the last page. A page starts right after the last product of the previous one: a product published or removed in between is neither repeated nor skipped. Keep the same criteria and `sort` from page to page; `limit` may change. A loop that reads every page is in [Consume releases](../../guides/consume-releases.md#search-products).
+**Next page.** Read `next` in the response. If it is not `null`, repeat the search with that value in `cursor`.
+
+The same URL appears in the `Link: <…>; rel="next"` header. Keep the same criteria and `sort` across pages; `limit` may change. See [Consume releases](../../guides/consume-releases.md#search-products) for a loop that reads all pages.
 
 | Status | Cause |
 | --- | --- |
