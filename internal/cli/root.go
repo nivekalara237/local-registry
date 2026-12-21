@@ -101,7 +101,7 @@ func noArgs(cmd *cobra.Command, args []string) error {
 }
 
 const configHelp = `
-Configuration file (--config, YAML): the same names as the flags, plus upload-token.
+Configuration file (--config, YAML): the same names as the flags, plus upload-token and auth.
 Use absolute paths: relative ones are resolved from the working directory.
 
   asset-path: /srv/registry
@@ -112,7 +112,6 @@ Use absolute paths: relative ones are resolved from the working directory.
   max-version-mb: 4096
   staging-ttl: 48h
   public-url: https://registry.example.com
-  upload-token: change-me        # keep this file chmod 600
   ui:                            # web interface of the -ui build (file only)
     enable: true                 # --disable-ui turns it off
     port: 3000
@@ -121,6 +120,15 @@ Use absolute paths: relative ones are resolved from the working directory.
     api-url: https://registry.example.com
   cors:                          # browser origins allowed to read the API (file only)
     allowed-origins: [https://ui.registry.example.com]
+  auth:                          # authentication of the writes (file only)
+    type: token                  # token (default) or basic; the token also works with basic
+    token:
+      value: change-me           # recommended over upload-token; keep this file chmod 600
+    basic:
+      users:                     # password: printf '%s' 'the-password' | base64
+        - {username: alice, password: "${ALICE_PASSWORD}", scopes: [read, publish]}
+      file: /etc/local-registry/users.csv   # or .json, .yaml: username,password,scopes
 
-The upload token is read from ` + envPrefix + `_UPLOAD_TOKEN or upload-token in the file, never
-from a flag. Without it, upload is disabled (403).`
+The upload token is read from ` + envPrefix + `_UPLOAD_TOKEN, auth.token.value or upload-token in
+the file (the variable wins; not both keys in the file), never from a flag. Without it, upload
+is disabled (403).`

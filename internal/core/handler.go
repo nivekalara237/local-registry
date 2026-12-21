@@ -37,6 +37,16 @@ type Registry struct {
 	// UploadMu serialises the moves into staging, the publish step and the staging purge,
 	// so a file can never land in a version while (or after) it is published or purged.
 	UploadMu sync.Mutex
+	// Guard, when set, wraps every route: it protects the reads (see endpoints.UploadConfig.ProtectReads).
+	Guard func(http.Handler) http.Handler
+}
+
+// Handler returns the routes, behind Guard when one is set.
+func (reg *Registry) Handler() http.Handler {
+	if reg.Guard == nil {
+		return reg.Mux
+	}
+	return reg.Guard(reg.Mux)
 }
 
 // NewRegistry returns a Registry with no route, serving the asset tree under assetPath.

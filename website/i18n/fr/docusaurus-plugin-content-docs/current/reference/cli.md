@@ -58,6 +58,7 @@ Les options s'écrivent `--port 8077` ou `--port=8077` ; un seul tiret (`-port`)
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Adresse par laquelle les clients joignent le serveur, comme `https://registry.corp.example` (un préfixe de chemin est permis). Rend absolues les URL de téléchargement écrites par le serveur. Vide : URL relatives. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false` : génère un jeton de dépôt aléatoire au démarrage quand aucun n'est configuré. |
 | `--debug` | `LOCAL_REGISTRY_DEBUG` | `false` | Écrit des messages de debug sur la sortie d'erreur : opérations de stockage, progression des uploads et des téléchargements. Jamais dans le journal d'audit. Consultez [Supervision](../operations/monitoring.md#sortie-de-debug). |
+| `--anonymous-read` | `LOCAL_REGISTRY_ANONYMOUS_READ` | `true` | `false` : toutes les routes exigent les identifiants d'un éditeur, sauf `/healthz`, `/livez`, `/capabilities` et `/registry/json-schema`. Consultez [Protéger les lectures](../operations/security.md#protéger-les-lectures). |
 | `--disable-ui` | `LOCAL_REGISTRY_DISABLE_UI` | `false` | `true` : ne démarre pas l'interface web, même dans le build `-ui`. Les autres réglages de l'interface sont uniquement dans le [fichier de configuration](#interface-web-et-cors). |
 | `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Où sont rangées les versions publiées : `disk` (l'asset path) ou `s3` (un bucket). |
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` pour `disk` | Où les fichiers déposés attendent leur publication : `local` (l'asset path) ou `remote` (le stockage de `storage-type`). `remote` exige un stockage objet. |
@@ -70,7 +71,7 @@ Les options s'écrivent `--port 8077` ou `--port=8077` ; un seul tiret (`-port`)
 | `--storage-s3-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_ENDPOINT` | AWS | Endpoint d'un stockage compatible S3, par exemple `http://minio:9000`. |
 | `--storage-s3-public-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_PUBLIC_ENDPOINT` | `storage-s3-endpoint` | Endpoint écrit dans les URLs signées, quand les clients joignent le bucket à une autre adresse que le serveur (`http://minio:9000` dans Docker, `https://files.example.com` à l'extérieur). |
 | `--storage-s3-path-style` | `LOCAL_REGISTRY_STORAGE_S3_PATH_STYLE` | `false` | `true` : adresse le bucket en `<endpoint>/<bucket>` (MinIO et certains stockages compatibles). |
-| *(pas d'option)* | `LOCAL_REGISTRY_UPLOAD_TOKEN` | — | Jeton de dépôt ; clé de configuration `upload-token`. Vide : dépôt désactivé (`403`). |
+| *(pas d'option)* | `LOCAL_REGISTRY_UPLOAD_TOKEN` | — | Jeton de dépôt ; clé de configuration `auth.token.value` (ou `upload-token`). Vide, sans utilisateurs Basic : dépôt désactivé (`403`). |
 
 Les quotas sont expliqués dans [Quotas et staging](../operations/quotas-and-staging.md).
 
@@ -119,7 +120,7 @@ Un binaire serveur seul ignore les réglages `ui.*`, à part la vérification de
 
 ## Fichier de configuration
 
-Les mêmes clés que les options, plus `upload-token`, et les clés imbriquées `ui` et `cors` ci-dessus. Une clé inconnue, comme une faute de frappe, est refusée.
+Les mêmes clés que les options, plus les clés imbriquées `ui`, `cors` et `auth`, et `upload-token`. Une clé inconnue, comme une faute de frappe, est refusée.
 
 ```yaml
 # /etc/local-registry/config.yaml (chmod 600 : il contient le jeton)
@@ -132,21 +133,37 @@ public-url: https://registry.corp.example:8443
 max-version-mb: 4096
 staging-ttl: 48h
 audit-log: /var/log/local-registry/audit.log
-upload-token: change-me
+auth:
+  token:
+    value: change-me
 ui:
   public-url: https://ui.corp.example
   api-url: https://registry.corp.example:8443
 ```
 
+## Authentification
+
+Seul le fichier de configuration contient la section `auth`, à part le jeton, que `LOCAL_REGISTRY_UPLOAD_TOKEN` peut aussi donner.
+
+| Clé | Défaut | Description |
+| --- | --- | --- |
+| `auth.type` | `token` | `token` : le jeton de dépôt seul. `basic` : les utilisateurs ci-dessous, plus le jeton s'il est défini. `jwt`, `oidc` et `ldap` ne sont pas encore implémentés. |
+| `auth.token.value` | — | Le jeton de dépôt. Recommandé plutôt que `upload-token`, qui reste un raccourci et pourra être déprécié. |
+| `auth.basic.users` | — | Liste de `username`, `password` (base64, voir ci-dessous) et `scopes` (une liste, ou `read,publish`). `${VAR}` est développé dans `password`. |
+| `auth.basic.file` | — | Fichier d'utilisateurs : `.csv` (`username,password,scopes`), `.json` ou `.yaml`. `${VAR}` est développé. |
+| `auth.jwt`, `auth.oidc`, `auth.ldap` | — | Acceptées, pas lues : préparées pour plus tard. |
+
+Un mot de passe Basic est stocké **encodé en base64, pas hashé** : `printf '%s' 'le-mot-de-passe' | base64`. Consultez [Utilisateurs (authentification Basic)](../operations/security.md#utilisateurs-authentification-basic).
+
 ## Jeton de dépôt
 
-Le jeton est lu dans `LOCAL_REGISTRY_UPLOAD_TOKEN`, sinon dans la clé `upload-token`. Il n'y a pas d'option `--upload-token` : elle apparaîtrait dans la liste des processus.
+Le jeton est lu dans `LOCAL_REGISTRY_UPLOAD_TOKEN`, sinon dans `auth.token.value`, sinon dans la clé `upload-token`. Il n'y a pas d'option `--upload-token` : elle apparaîtrait dans la liste des processus.
 
 | Situation | Effet |
 | --- | --- |
-| Pas de jeton | Les routes de dépôt répondent `403`. Le démarrage affiche `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled` sur stderr. |
-| Jeton dans un fichier lisible par d'autres utilisateurs | Le démarrage avertit `warning: <file> holds the upload token but is readable by other users (mode <mode>): chmod 600 <file>`. |
-| Jeton défini, serveur à l'écoute sur une adresse autre que loopback, sans TLS | Le démarrage avertit `warning: upload is enabled on <address> without TLS: the token travels in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)` et démarre quand même, pour un reverse proxy TLS. |
+| Ni jeton, ni utilisateurs Basic | Les routes de dépôt répondent `403`. Le démarrage affiche `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled` sur stderr. |
+| Jeton ou mots de passe dans un fichier lisible par d'autres utilisateurs | Le démarrage avertit `warning: <file> holds the upload token or passwords but is readable by other users (mode <mode>): chmod 600 <file>` (`holds passwords` pour un fichier d'utilisateurs). |
+| Jeton ou utilisateurs définis, serveur à l'écoute sur une adresse autre que loopback, sans TLS | Le démarrage avertit `warning: upload is enabled on <address> without TLS: the token or the passwords travel in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)` et démarre quand même, pour un reverse proxy TLS. |
 
 Le jeton n'est jamais affiché ni journalisé. Les journaux et le journal d'audit montrent son `token_id` : les 12 premiers chiffres hexadécimaux de son sha256.
 
@@ -197,6 +214,7 @@ public-url              https://registry.corp.example        config file
 disable-generate-token  true                                default
 upload-token            set (token_id e2186dbdb1bb)         config file
 debug                   false                               default
+anonymous-read          true                                default
 storage-type            disk                                default
 storage-staging         local                               default
 storage-bucket          -                                   default
@@ -216,10 +234,11 @@ ui.base-path            /                                   default
 ui.public-url           -                                   default
 ui.api-url              -                                   default
 cors.allowed-origins    -                                   default
+auth.type               token                               default
 mode                    server-only                         this binary holds no web interface
 ```
 
-`-` signifie vide. La dernière ligne, `mode`, indique si l'interface web démarre (`with-ui`) ou non (`server-only`), et pourquoi. Dans le build `-ui`, `ui.public-url`, `ui.api-url` et `cors.allowed-origins` affichent les valeurs calculées à partir des défauts. `upload-token` vaut `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only` ou `set (token_id …); generation skipped`. Le jeton lui-même n'est jamais affiché.
+`-` signifie vide. La dernière ligne, `mode`, indique si l'interface web démarre (`with-ui`) ou non (`server-only`), et pourquoi. Dans le build `-ui`, `ui.public-url`, `ui.api-url` et `cors.allowed-origins` affichent les valeurs calculées à partir des défauts. `upload-token` vaut `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only` ou `set (token_id …); generation skipped`. Le jeton lui-même n'est jamais affiché. Sa source peut valoir `config file (auth.token.value)`. Avec `auth.type: basic`, `auth.basic.users` liste les noms d'utilisateurs (`2: alice, bob`) et `auth.basic.file` le fichier d'utilisateurs ; une section `auth.jwt`, `auth.oidc` ou `auth.ldap` affiche `set, not read: not implemented yet`. Aucun mot de passe n'est affiché.
 
 ## Erreurs de configuration
 
@@ -257,6 +276,9 @@ Toute erreur arrête le programme avant son démarrage, avec le code de sortie `
 | `ui.api-url "<url>" must be an http or https URL with no user, query or fragment, …` | Adresse de l'API invalide. |
 | `cors.allowed-origins: "<origin>" must be an origin such as https://ui.example.com: …` | `*`, un chemin, ou un schéma manquant. |
 | `config file <file>: unknown setting "<key>"` | Clé inconnue dans le fichier. |
+| `upload-token and auth.token.value are both set in the configuration file: keep auth.token.value` | Deux jetons dans le même fichier. |
+| `auth: <raison>` | Une section `auth` invalide : une clé inconnue (comme `password_hash` dans un utilisateur), `auth.type "<x>"` inconnu ou `not implemented yet`, `basic: no user configured`, `user "<nom>" is defined twice`, `username "<nom>" contains ':'`, `the password of user "<nom>" is not standard base64`, ou un fichier d'utilisateurs absent, illisible ou d'extension inconnue. |
+| `anonymous-read=false needs credentials to read with: …` | Personne ne pourrait lire : définissez un jeton ou des utilisateurs Basic. |
 | `config file <file>: <reason>` | Fichier absent, illisible ou YAML invalide. |
 | `unknown flag: --<x>`, `unexpected argument "<x>" for "local-registry serve"`, `unknown command "<x>" for "local-registry"` | Erreur de ligne de commande. |
 

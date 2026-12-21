@@ -24,7 +24,8 @@ Par défaut, le serveur écoute sur `http://localhost:8077` (`--address`, `--por
 | `GET` | `/{product}/artifacts/{version}` | — | `artifacts.json` d'une version | [Artifacts](./artifacts.md) |
 | `GET` | `/artifacts/metadatas/{product}` | — | `metadata.json` d'une version (par défaut : la dernière) | [Artifacts](./artifacts.md) |
 | `GET` | `/artifacts/all` | — | Fichiers bruts du catalogue, pour chaque répertoire | [Artifacts](./artifacts.md) |
-| `GET` | `/healthz` | — | Sonde de vivacité | [Artifacts](./artifacts.md) |
+| `GET` | `/healthz`, `/livez` | — | Sonde de vivacité | [Artifacts](./artifacts.md) |
+| `GET` | `/whoami` | toujours | L'appelant authentifié | [Qui suis-je](#qui-suis-je) |
 | `GET` | `/{product}/artifacts/{version}/files/{name}` | — | Un fichier d'une version publiée | [Téléchargements](./downloads.md) |
 | `GET` | `/assets/binary/{filePath}` | — | Un fichier public, par son chemin | [Téléchargements](./downloads.md) |
 | `GET` | `/assets/checksum/{filename}` | — | Identique à `/assets/binary` | [Téléchargements](./downloads.md) |
@@ -39,7 +40,7 @@ Par défaut, le serveur écoute sur `http://localhost:8077` (`--address`, `--por
 | `POST` | `/releases/{product}/{version}` | — | Fichiers d'une version avec leur URL de téléchargement | [Historique](./legacy.md) |
 | `POST` | `/releases/{version}` | — | Dépréciée : `/releases/gitlab/{version}` | [Historique](./legacy.md) |
 
-Les routes de lecture ne demandent aucune authentification. Seules les routes de dépôt exigent le jeton de dépôt.
+Par défaut, les routes de lecture ne demandent aucune authentification. Les routes de dépôt et `/whoami` exigent des identifiants : le jeton de dépôt (`Authorization: Bearer`) ou, avec `auth.type: basic`, un utilisateur (`Authorization: Basic`). Avec `--anonymous-read=false`, toutes les routes les exigent, sauf `/healthz`, `/livez`, `/capabilities` et `/registry/json-schema`. Consultez [Sécurité](../../operations/security.md#méthodes-dauthentification).
 
 ## Noms
 
@@ -47,10 +48,34 @@ Les routes de lecture ne demandent aucune authentification. Seules les routes de
 
 - Un nom refusé donne `404` sur les routes de lecture et `400` sur les routes de dépôt.
 - `latest` est une version valide **en lecture** : la dernière version du produit (voir [Dernière version](../../concepts/latest.md)). Ce n'est pas une version de dépôt.
-- Le nom de produit `products` est réservé.
+- Les noms de produit `products`, `capabilities` et `whoami` sont réservés.
 - Les noms de version `artifacts.json`, `artifacts.goreleaser.json`, `release.json` et `index.json` sont réservés : leur répertoire prendrait la place d'un fichier du produit.
 
 Chaque variable de chemin est **un seul segment**. Dans `/assets/binary/{filePath}`, encodez `/` en `%2F`. Les noms sont décodés une seule fois : `%252F` reste `%2F`. Un `..` ou un `//` littéral dans l'URL reçoit une redirection `301` vers le chemin nettoyé.
+
+## Qui suis-je
+
+`GET /whoami` renvoie l'appelant que le serveur a authentifié. La route exige toujours des identifiants, quel que soit `--anonymous-read`, et ne modifie rien : un client vérifie ses identifiants avec elle avant de les garder.
+
+```sh
+curl -u alice:le-mot-de-passe https://registry.corp.example/whoami
+```
+
+```json
+{"method": "basic", "name": "alice", "subject": "basic:alice", "scopes": ["read", "publish"]}
+```
+
+Avec le jeton de dépôt : `{"method": "token", "name": "upload-token", "subject": "token:4ae3c36ce073", "tokenId": "4ae3c36ce073"}`.
+
+| Champ | Contenu |
+| --- | --- |
+| `method` | `token` ou `basic`. |
+| `name` | Le nom d'utilisateur, ou `upload-token`. |
+| `subject` | Le nom de l'appelant dans le journal d'audit et `publishedBy` : `basic:<utilisateur>`, ou `token:<token_id>` (`publishedBy` ne contient que le `token_id`). |
+| `scopes` | Les scopes d'un utilisateur Basic, s'ils sont configurés. |
+| `tokenId` | Le `token_id` du jeton de dépôt (méthode `token` seulement). |
+
+Aucun secret n'est jamais renvoyé. La réponse porte `Cache-Control: no-store`. `401` si les identifiants sont absents ou faux, `403` si le serveur n'a aucune authentification. Un serveur antérieur à cette route répond `404`.
 
 ## Méthodes
 
@@ -86,7 +111,7 @@ Le message `error` est destiné aux humains et aux scripts. Pour un `500`, il va
 
 ## Authentification
 
-`PUT` et `publish` exigent `Authorization: Bearer <token>`, comparé en temps constant avant toute autre chose. Consultez [Dépôt](./upload.md).
+Les routes de dépôt exigent `Authorization: Bearer <token>`, ou `Authorization: Basic …` pour un utilisateur de `auth.type: basic`, comparés en temps constant avant toute autre chose. Un `401` porte un en-tête `WWW-Authenticate` par schéma accepté. Consultez [Dépôt](./upload.md) et [Sécurité](../../operations/security.md#méthodes-dauthentification).
 
 Passez l'en-tête à curl sur son entrée standard, pour que le jeton n'apparaisse jamais dans la liste des processus :
 

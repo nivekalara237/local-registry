@@ -91,15 +91,15 @@ func serveRegistry(a arguments, stderr io.Writer) error {
 	if args.debug {
 		slog.SetLogLoggerLevel(slog.LevelDebug)
 	}
-	if args.uploadToken == "" {
+	if args.uploadToken == "" && !hasUsers(args) {
 		fmt.Fprintf(stderr, "%s is not set: upload is disabled\n", envName(tokenKey))
 	}
 	server, err := newServer()
 	if err != nil {
 		return err
 	}
-	if args.uploadToken != "" && !server.TLSEnabled() && !isLoopback(args.addr) {
-		fmt.Fprintf(stderr, "warning: upload is enabled on %s without TLS: the token travels in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)\n", args.addr)
+	if (args.uploadToken != "" || hasUsers(args)) && !server.TLSEnabled() && !isLoopback(args.addr) {
+		fmt.Fprintf(stderr, "warning: upload is enabled on %s without TLS: the token or the passwords travel in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)\n", args.addr)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -135,6 +135,7 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 	}
 	server.AddUploadRoutes(localregistry.UploadConfig{
 		Token:              args.uploadToken,
+		Auth:               &args.auth,
 		MaxFileSize:        args.maxUploadMB << 20,
 		MaxVersionSize:     limit(args.maxVersionMB << 20),
 		MaxVersionFiles:    limit(args.maxVersionFiles),
@@ -146,7 +147,14 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 		MaxOpenSessions:    args.maxUploadSessions,
 		SessionTTL:         args.uploadSessionTTL, // 0: as StagingTTL
 		PublicURL:          args.publicURL,
+		ProtectReads:       args.protectReads,
 	})
+	if args.protectReads {
+		slog.Info("reads need credentials (anonymous-read=false)", "public", localregistry.PublicPaths)
+		if args.ui.active {
+			slog.Warn("anonymous-read=false: the web interface cannot read the API, it sends no credentials yet")
+		}
+	}
 
 	// curl --request GET localhost:8077/assets/binary/vcs-gitlab-latest -o  bitlab.bin
 	server.AddFileRoute("/assets/binary/{filePath}", "GET", "filePath")
@@ -156,6 +164,8 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 	server.AddProductSchema()
 	// Liveness probe (Docker HEALTH CHECK, load balancers): answers as soon as the server serves.
 	server.AddRoute("/healthz", "GET", func(ctx context.Context, s ...string) any { return map[string]string{"status": "ok"} })
+	// Same answer, under the name Kubernetes uses for a liveness probe.
+	server.AddRoute("/livez", "GET", func(ctx context.Context, s ...string) any { return map[string]string{"status": "ok"} })
 	server.AddRouteE("/{product}/artifacts", "GET", fnGetArtifacts(l))
 	server.AddRouteE("/{product}/artifacts/{version}", "GET", fnGetArtifacts(l))
 	server.AddRouteE("/artifacts/all", "GET", fnGetAllArtifacts(l))

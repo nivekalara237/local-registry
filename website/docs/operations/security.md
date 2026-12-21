@@ -1,6 +1,6 @@
 ---
 title: Security
-description: The security model of Local Registry, what is public, how the upload token works, and how to deploy behind HTTPS.
+description: The security model of Local Registry, what is public, how the upload token and Basic users work, how to protect the reads, and how to deploy behind HTTPS.
 ---
 
 This page describes what Local Registry protects, what it leaves open on purpose, and how to deploy it safely. Read it before you expose the server beyond `localhost`.
@@ -9,20 +9,33 @@ This page describes what Local Registry protects, what it leaves open on purpose
 
 | Action | Who can do it | Protection |
 | --- | --- | --- |
-| Read the catalogue, `release.json`, `index.json` | Anyone who reaches the server | None: reads are public. |
-| Download a published file | Anyone who reaches the server | None. Integrity comes from sha256 checksums. See [Integrity](../concepts/integrity.md). |
-| Upload files, publish a version | Holders of the upload token | `Authorization: Bearer <token>`, compared in constant time. |
+| Read the catalogue, `release.json`, `index.json` | Anyone who reaches the server, by default | None by default. With `--anonymous-read=false`, the same credentials as for publishing. See [Protect the reads](#protect-the-reads). |
+| Download a published file | Same as reading | Integrity comes from sha256 checksums. See [Integrity](../concepts/integrity.md). |
+| Upload files, publish a version | Holders of the upload token, and the users of `auth.type: basic` | `Authorization: Bearer <token>` or `Authorization: Basic …`, compared in constant time. |
 | Change or delete a published version | Nobody through the API | Published versions are immutable (`409`). Only a person with access to the disk can change them. |
 | Read the audit log, the staging area | Nobody through the API | Never served. |
 
 > [!IMPORTANT]
-> Local Registry has no read authentication. Put it on a private network, or behind a proxy that authenticates readers, if your releases are confidential.
+> By default, reads are public. If your releases are confidential, start the server with `--anonymous-read=false`, and keep it on a private network.
+
+## Authentication methods
+
+The `auth` section of the [configuration file](configuration.md#configuration-file) chooses one method with `auth.type`:
+
+| `auth.type` | Who publishes | Header |
+| --- | --- | --- |
+| `token` (default) | Holders of the upload token | `Authorization: Bearer <token>` |
+| `basic` | The configured users; also the upload token, when one is set (handy for CI) | `Authorization: Basic base64(user:password)`, or `Bearer <token>` |
+
+The server picks the method from the scheme of the `Authorization` header. A `401` answer carries one `WWW-Authenticate` header per accepted scheme, so a client knows what to send.
+
+`jwt`, `oidc` and `ldap` are planned. Their sections are accepted in the file but not read, and `auth.type: jwt` (or `oidc`, `ldap`) stops the server with `not implemented yet`.
 
 ## The upload token
 
 There is one upload token per server: a shared secret that every publisher presents.
 
-- **Where it comes from**: `LOCAL_REGISTRY_UPLOAD_TOKEN`, else the `upload-token` key of the configuration file. There is no flag, because flags show in `ps`.
+- **Where it comes from**: `LOCAL_REGISTRY_UPLOAD_TOKEN`, else `auth.token.value` in the configuration file, else its `upload-token` key. Prefer `auth.token.value`: `upload-token` stays as a shortcut but may be deprecated. Both keys in the same file stop the server. There is no flag, because flags show in `ps`.
 - **Without a token**, upload is disabled: the upload routes answer `403 upload is disabled: no token configured`, and startup prints `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled`. This is the right setting for a read-only mirror.
 - **A wrong or missing token** gets `401 invalid or missing bearer token` with `WWW-Authenticate: Bearer`. The attempt is written to the [audit log](audit-log.md) as `auth_failed`.
 - **The token is never printed or logged.** Logs, the audit log and `local-registry config` show its `token_id` instead: the first 12 hex digits of its sha256. Compute it yourself to match a log line with a token:
@@ -31,7 +44,7 @@ There is one upload token per server: a shared secret that every publisher prese
   printf %s "$LOCAL_REGISTRY_UPLOAD_TOKEN" | shasum -a 256 | cut -c1-12
   ```
 
-  `release.json` records the `token_id` that published each version, as `publishedBy`.
+  `release.json` records the `token_id` that published each version, as `publishedBy`. A version published by a user records `basic:<user name>` instead.
 
 ### Create and store the token
 
@@ -65,6 +78,59 @@ The new `token_id` appears in the logs from the restart on, so you can tell vers
 
 > [!WARNING]
 > `--disable-generate-token=false` prints a generated token on standard output. systemd, Docker, Kubernetes and CI often keep that output. Use a fixed token anywhere logs are retained.
+
+## Users (Basic authentication)
+
+With `auth.type: basic`, each publisher has a user name and a password.
+
+> [!WARNING]
+> The configuration stores each password **encoded in base64, not hashed**. Anyone who can read the file can decode the passwords. Keep the configuration file and the users file in mode `0600`, owned by the service user, and use HTTPS: Basic sends the password with every request.
+
+Encode a password with `printf` (`echo` adds a newline, which changes the result):
+
+```sh
+printf '%s' 'the-password' | base64
+```
+
+On Windows: `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('the-password'))`.
+
+Declare the users in the file, in a separate users file, or both:
+
+```yaml
+auth:
+  type: basic
+  basic:
+    users:
+      - username: alice
+        password: ${ALICE_PASSWORD}   # the base64 value, from the environment
+        scopes: [read, publish]
+    file: /etc/local-registry/users.csv
+```
+
+- `${VAR}` is replaced by the variable's value in `password` and `file`. An unset variable stops the server.
+- The users file is chosen by its extension: `.csv` (`username,password,scopes`, an optional header line, scopes in quotes: `alice,cGFzcw==,"read,publish"`), `.json` or `.yaml` (a list of users, with the same keys).
+- A user name is unique and has no `:`. A password that is not valid base64 stops the server.
+- `scopes` are recorded but not enforced yet: every user may publish and read.
+- `local-registry config` lists the user names, never a password.
+
+Clients send the plain password, in the standard header: `curl -u alice:the-password …`. The server encodes it and compares it with the stored value.
+
+The audit log and `publishedBy` record a user as `basic:<user name>`.
+
+## Protect the reads
+
+By default, anyone who reaches the server can read and download. With `--anonymous-read=false` (or `LOCAL_REGISTRY_ANONYMOUS_READ=false`, or `anonymous-read: false` in the file), every route needs the same credentials as publishing, except:
+
+| Path | Why it stays public |
+| --- | --- |
+| `/healthz`, `/livez` | Health checks of Docker, Kubernetes and load balancers send no credentials. |
+| `/capabilities` | Tells a client how to upload and authenticate. |
+| `/registry/json-schema` | The JSON schema of the standard. |
+
+- Every authenticated caller may read, whatever its `scopes`.
+- A refused read gets `401` and an `auth_failed` event in the [audit log](audit-log.md).
+- The server refuses to start with `--anonymous-read=false` and no credentials at all (no token, no user).
+- The web interface sends no credentials yet: with `--anonymous-read=false`, it cannot read the API. The server already allows the `Authorization` header for its origin (CORS).
 
 ## HTTPS
 
@@ -102,7 +168,7 @@ The server logs the `X-Forwarded-For` header it receives, as `forwarded_for`, bu
 
 ## CORS
 
-By default, a web page of another origin cannot read the API. The server sends the CORS headers to the origins of `cors.allowed-origins` (configuration file), or, in the `-ui` build, to its own web interface. Only reads (`GET`, `HEAD`) are allowed, without cookies: the upload and publish routes never get these headers, so a web page cannot publish, even if it holds a token. `*` is refused. See [Web interface](./web-interface.md#cors).
+By default, a web page of another origin cannot read the API. The server sends the CORS headers to the origins of `cors.allowed-origins` (configuration file), or, in the `-ui` build, to its own web interface. Only reads (`GET`, `HEAD`) are allowed, without cookies, with an `Authorization` header when reads are protected: the upload and publish routes never get these headers, so a web page cannot publish, even if it holds a token. `*` is refused. See [Web interface](./web-interface.md#cors).
 
 ## What is public on disk
 
@@ -129,7 +195,8 @@ Grant write access to the asset path to the service user only. Anyone who can wr
 - [ ] HTTPS, in the server or in a reverse proxy; `public-url` set to the HTTPS address.
 - [ ] The service runs as a dedicated, unprivileged user (`registry`, uid `10001` in the image).
 - [ ] The asset path and the configuration file belong to that user only; the file is mode `0600`.
-- [ ] Read access is restricted at the network level if releases are confidential.
+- [ ] Confidential releases: `--anonymous-read=false`, and read access restricted at the network level.
+- [ ] With `auth.type: basic`: the configuration and users files are mode `0600`, and HTTPS is on.
 - [ ] The audit log is collected and retained. See [Audit log](audit-log.md).
 - [ ] Container images are pinned to an exact version and their signature is verified. See [Install](install.md).
 - [ ] One server per asset path.

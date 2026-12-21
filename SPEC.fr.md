@@ -199,7 +199,7 @@ Chaque clé **DOIT** être présente. Une valeur inconnue vaut `null`, jamais un
 | `tag`, `previousTag`, `commit`, `builtAt` | chaîne ou null | `tag`, `previous_tag`, `commit` et `date` de `metadata.json` ; `null` sans lui ou s'ils sont vides |
 | `prerelease` | booléen | `version` est une version sémantique avec une partie pré-version (`v1.5.0-rc.1`) |
 | `publishedAt` | chaîne | heure de publication, UTC, RFC 3339 |
-| `publishedBy` | chaîne | `token_id` du token d'upload : les 12 premiers chiffres hexadécimaux de son sha256. Jamais le token. |
+| `publishedBy` | chaîne | Qui a publié la version. Avec le token d'upload : son `token_id`, les 12 premiers chiffres hexadécimaux de son sha256, jamais le token. Avec un utilisateur : `<méthode>:<nom d'utilisateur>`, par exemple `basic:alice`. |
 | `deprecated` | booléen ou chaîne | `deprecated` de `registry.yaml` |
 | `securityUpdates` | booléen | `true` si une note de `changes` est de type `security` |
 | `changes[]` | `{kind, description}` | issu de `CHANGELOG.md` (section 4) ; `kind` vaut `added`, `changed`, `deprecated`, `removed`, `fixed` ou `security` |

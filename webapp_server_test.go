@@ -34,7 +34,8 @@ func TestCORSAllowedOrigin(t *testing.T) {
 	h := corsHandler()
 	rec := corsRequest(h, "GET", "/products", "Origin", "https://ui.corp.example")
 	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != "https://ui.corp.example" ||
-		!strings.Contains(rec.Header().Get("Access-Control-Expose-Headers"), "Link") || rec.Header().Get("Vary") != "Origin" ||
+		!strings.Contains(rec.Header().Get("Access-Control-Expose-Headers"), "Link") ||
+		!strings.Contains(rec.Header().Get("Access-Control-Expose-Headers"), "WWW-Authenticate") || rec.Header().Get("Vary") != "Origin" ||
 		rec.Header().Get("Access-Control-Allow-Credentials") != "" {
 		t.Fatalf("GET: %d %v", rec.Code, rec.Header())
 	}
@@ -68,6 +69,7 @@ func TestCORSPreflight(t *testing.T) {
 		"Access-Control-Request-Method", "GET", "Access-Control-Request-Headers", "range")
 	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "https://ui.corp.example" ||
 		rec.Header().Get("Access-Control-Allow-Methods") != "GET, HEAD" || !strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Range") ||
+		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Authorization") ||
 		rec.Header().Get("Access-Control-Max-Age") != "600" {
 		t.Fatalf("preflight GET: %d %v", rec.Code, rec.Header())
 	}

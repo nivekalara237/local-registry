@@ -47,7 +47,7 @@ Streams one file into the staging area of `<product>/<version>`. Nothing is visi
 
 | Parameter | In | Description |
 | --- | --- | --- |
-| `product` | path | Product name. `products` and `capabilities` are reserved. |
+| `product` | path | Product name. `products`, `capabilities` and `whoami` are reserved. |
 | `version` | path | Version name. `latest`, `artifacts.json`, `artifacts.goreleaser.json`, `release.json` and `index.json` are refused. |
 | `name` | path | Published file name. `artifacts.goreleaser.json`, `release.json` and `index.json` are reserved: the server writes them. |
 | `Authorization` | header | `Bearer <token>`. |

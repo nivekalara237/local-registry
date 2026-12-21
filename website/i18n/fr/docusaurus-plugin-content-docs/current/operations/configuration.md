@@ -22,11 +22,11 @@ flowchart LR
 > [!IMPORTANT]
 > Une variable `LOCAL_REGISTRY_*` oubliée l'emporte sans bruit sur le fichier. L'image conteneur règle `LOCAL_REGISTRY_ASSET_PATH`, `LOCAL_REGISTRY_ADDRESS` et `LOCAL_REGISTRY_PORT` : dans un conteneur, réglez ces trois-là par l'environnement, pas par le fichier.
 
-Le token d'upload est le seul réglage sans flag, car un flag afficherait le secret dans `ps`. Il vient de `LOCAL_REGISTRY_UPLOAD_TOKEN`, sinon de la clé `upload-token` du fichier.
+Le token d'upload est le seul réglage sans flag, car un flag afficherait le secret dans `ps`. Il vient de `LOCAL_REGISTRY_UPLOAD_TOKEN`, sinon de `auth.token.value` dans le fichier, sinon de sa clé `upload-token`. Préférez `auth.token.value` : `upload-token` pourra être déprécié.
 
 ## Fichier de configuration
 
-Le fichier est en YAML, avec les mêmes clés que les flags, plus `upload-token`. Le serveur ne lit aucun fichier sans `--config` ou `LOCAL_REGISTRY_CONFIG`.
+Le fichier est en YAML, avec les mêmes clés que les flags, plus les sections `auth`, `ui` et `cors`, et `upload-token`. Le serveur ne lit aucun fichier sans `--config` ou `LOCAL_REGISTRY_CONFIG`.
 
 ```yaml
 # /etc/local-registry/config.yaml (mode 0600 : il contient le token)
@@ -39,13 +39,19 @@ public-url: https://registry.corp.example:8443
 max-version-mb: 4096
 staging-ttl: 48h
 audit-log: /var/log/local-registry/audit.log
-upload-token: replace-with-the-output-of-openssl-rand-hex-32
+auth:
+  type: token                 # ou basic : voir Sécurité
+  token:
+    value: replace-with-the-output-of-openssl-rand-hex-32
 ```
+
+Seul le fichier contient la section `auth` : la méthode d'authentification (`auth.type`), le token, et les utilisateurs de l'authentification Basic. Consultez [Méthodes d'authentification](security.md#méthodes-dauthentification) et [Utilisateurs (authentification Basic)](security.md#utilisateurs-authentification-basic).
 
 Le fichier est contrôlé strictement :
 
 - **Les clés inconnues sont refusées**, avec le code de sortie `2` : une faute de frappe comme `max-verion-mb` arrête le serveur au lieu d'être ignorée. Les clés imbriquées aussi.
-- **Un token dans un fichier lisible par d'autres utilisateurs** déclenche un avertissement au démarrage : `warning: <file> holds the upload token but is readable by other users (mode -rw-r--r--): chmod 600 <file>`.
+- **Un token ou des mots de passe dans un fichier lisible par d'autres utilisateurs** déclenchent un avertissement au démarrage : `warning: <file> holds the upload token or passwords but is readable by other users (mode -rw-r--r--): chmod 600 <file>`. De même pour un fichier d'utilisateurs (`holds passwords`).
+- **`upload-token` et `auth.token.value` dans le même fichier** arrêtent le serveur : gardez `auth.token.value`.
 - **Les valeurs sont typées.** `port: abc` ou `staging-ttl: 2 days` arrêtent le serveur avec un message clair, au lieu de devenir `0`.
 
 ### Chemins
@@ -108,7 +114,9 @@ storage-s3-path-style   false                               default
 | `port` | `8077` | `0` choisit un port libre : utile en test seulement. |
 | `tls-cert`, `tls-key` | aucun | Les deux ou aucun. Avec eux, le serveur ne parle que HTTPS. Sans eux, placez un reverse proxy TLS devant. Consultez [Sécurité](security.md). |
 | `public-url` | aucun | L'adresse qu'utilisent les clients, par exemple `https://registry.corp.example`. Elle rend les URL de téléchargement absolues. Réglez-la dès que le serveur est derrière un proxy ou un autre nom d'hôte. `artifacts.json` et `release.json` sont écrits à la publication : ils ne changent que pour les versions publiées ensuite ; `POST /releases/…` l'utilise tout de suite. |
-| `upload-token` | aucun | Sans lui, le registre est en lecture seule : les routes d'upload répondent `403`. |
+| `auth.token.value` (ou `upload-token`) | aucun | Sans lui, et sans utilisateurs Basic, le registre est en lecture seule : les routes d'upload répondent `403`. |
+| `auth.type` | `token` | `basic` ajoute des utilisateurs avec mot de passe. Consultez [Sécurité](security.md#utilisateurs-authentification-basic). |
+| `anonymous-read` | `true` | `false` impose des identifiants pour toute lecture. À régler pour des releases confidentielles. Consultez [Protéger les lectures](security.md#protéger-les-lectures). |
 | `audit-log` | `<asset-path>/bin.local/audit.log` | Déplacez-le vers votre volume de logs si vous les collectez là. Il ne peut pas être dans une arborescence publique. Consultez [Journal d'audit](audit-log.md). |
 | Quotas et `staging-ttl` | voir [Quotas et staging](quotas-and-staging.md) | Protègent le disque des uploads trop gros ou abandonnés. |
 

@@ -405,7 +405,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	r := runCLI(t, "serve", "--help")
-	for _, want := range []string{"--asset-path", "[env LOCAL_REGISTRY_ASSET_PATH]", "--staging-ttl", "LOCAL_REGISTRY_UPLOAD_TOKEN", "Examples:", "upload-token: change-me"} {
+	for _, want := range []string{"--asset-path", "[env LOCAL_REGISTRY_ASSET_PATH]", "--staging-ttl", "LOCAL_REGISTRY_UPLOAD_TOKEN", "Examples:", "auth:", "value: change-me"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("serve --help lacks %q", want)
 		}

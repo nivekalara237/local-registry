@@ -28,8 +28,10 @@ For a message grouped by route, see the [error reference](reference/errors.md).
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `403 upload is disabled: no token configured` | The server has no upload token. Startup printed `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled`. | Set `LOCAL_REGISTRY_UPLOAD_TOKEN` or `upload-token` for the server, then restart. Check with `local-registry config`. |
+| `403 upload is disabled: no token configured` | The server has no upload token. Startup printed `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled`. | Set `LOCAL_REGISTRY_UPLOAD_TOKEN` or `auth.token.value` for the server, then restart. Check with `local-registry config`. |
 | `401 invalid or missing bearer token` | Wrong token, wrong header, or a token changed without a restart. | Send exactly `Authorization: Bearer <token>`, with no extra space or newline. Compare `token_id` values: see [Security](operations/security.md). |
+| `401 invalid or missing credentials: send Basic or Bearer` | `auth.type: basic`: wrong user name or password. Or the stored password is the base64 of another text, often of the password with a newline (`echo` instead of `printf`). | Re-encode the password with `printf '%s' 'the-password' \| base64` and restart. |
+| `401` on a read (`GET`) | The server runs with `--anonymous-read=false`. | Send the same credentials as for publishing. `/healthz`, `/livez`, `/capabilities` and `/registry/json-schema` stay public. |
 | `WARN upload token generation skipped …` | `--disable-generate-token=false` while a token is configured. The configured one stays in use. | Expected. Drop the flag, or unset the configured token to get a generated one. |
 | `curl: (60) SSL certificate problem` | Self-signed or private certificate authority. | `curl --cacert ca.pem`; for `localrectl`, `--server-ca-file ca.pem` or `LOCAL_REGISTRY_CA_FILE=ca.pem`. |
 | `400 Client sent an HTTP request to an HTTPS server.` | Plain HTTP to a server running TLS. | Use `https://`. |

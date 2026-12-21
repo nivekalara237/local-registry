@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/viper"
 
 	localregistry "github.com/nivekalara237/local-registry"
+	"github.com/nivekalara237/local-registry/internal/auth"
 )
 
 // envPrefix prefixes every environment variable: --max-upload-mb is LOCAL_REGISTRY_MAX_UPLOAD_MB.
@@ -50,12 +51,15 @@ type arguments struct {
 	uploadSessionTTL   time.Duration // 0: staging-ttl
 	publicURL          string
 
+	protectReads  bool   // --anonymous-read=false: every read needs credentials (zero value: anonymous reads)
 	generateToken bool   // --disable-generate-token=false
 	tokenSource   string // where a configured token comes from, for the warning
 	debug         bool   // debug messages on stderr: storage operations, transfer progress
 
 	storage storageArguments
 	ui      uiArguments
+	// auth is the auth section of the configuration file; its token is uploadToken.
+	auth auth.AuthConfig
 	// corsOrigins are the browser origins allowed to read the API: cors.allowed-origins, else
 	// the web interface's own origin when it runs, else none.
 	corsOrigins []string
@@ -153,6 +157,7 @@ func addFlags(fs *pflag.FlagSet) {
 	fs.String("public-url", "", "address clients reach the server at, e.g. https://registry.example.com: published artifacts.json paths become absolute URLs under it (default: relative paths)")
 	fs.Bool("disable-generate-token", true, "with =false, generate a random upload token at startup and print it on stdout only, unless a token is configured")
 	fs.Bool("debug", false, "write debug messages on stderr: storage operations, upload and download progress (never in the audit log)")
+	fs.Bool("anonymous-read", true, "let anyone read the registry; false: every route but /healthz, /livez, /capabilities and /registry/json-schema needs the credentials of a writer")
 	fs.Bool("disable-ui", false, "do not start the web interface, even when this binary holds it (its settings are ui.* in the config file)")
 
 	fs.String("storage-type", "disk", "where published versions are stored: disk (the asset path) or s3 (a bucket)")
@@ -218,14 +223,8 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 		}
 		known := fileKeys(fs)
 		for _, k := range v.AllKeys() {
-			if v.InConfig(k) && !slices.Contains(known, k) {
+			if v.InConfig(k) && !slices.Contains(known, k) && !isAuthFileKey(k) {
 				return a, usagef("config file %s: unknown setting %q", file, k)
-			}
-		}
-		if v.InConfig(tokenKey) {
-			if info, err := os.Stat(file); err == nil && info.Mode().Perm()&0o077 != 0 {
-				fmt.Fprintf(stderr, "warning: %s holds the upload token but is readable by other users (mode %v): chmod 600 %s\n",
-					file, info.Mode().Perm(), file)
 			}
 		}
 	}
@@ -278,12 +277,20 @@ func loadConfig(v *viper.Viper, fs *pflag.FlagSet, stderr io.Writer) (arguments,
 	if a.uploadToken != "" {
 		a.tokenSource = source(v, fs, tokenKey)
 	}
+	if a.auth, err = loadAuth(v); err != nil {
+		return a, err
+	}
+	if a.uploadToken, a.tokenSource, err = resolveAuthToken(v, a.uploadToken, a.tokenSource, a.auth); err != nil {
+		return a, err
+	}
+	warnReadableSecrets(v, a, stderr)
 	disableGen, err := cast.ToBoolE(v.Get("disable-generate-token"))
 	if err != nil {
 		errs = append(errs, fmt.Errorf("disable-generate-token: %q is not true or false", v.Get("disable-generate-token")))
 	}
 	a.generateToken = !disableGen
 	a.debug = boolean("debug")
+	a.protectReads = !boolean("anonymous-read")
 	ttl, err := cast.ToDurationE(v.Get("staging-ttl"))
 	if err != nil {
 		errs = append(errs, fmt.Errorf("staging-ttl: %q is not a duration such as 90m or 24h", v.Get("staging-ttl")))
@@ -444,7 +451,10 @@ func validate(a *arguments) error {
 	if rel, err := filepath.Rel(a.absAsset, a.auditLog); err == nil && localregistry.IsPublicFile(filepath.ToSlash(rel)) {
 		return usagef("audit-log %s would be downloadable: put it outside bin.local/assets and assets", a.auditLog)
 	}
-	return validateStorage(&a.storage)
+	if err := validateStorage(&a.storage); err != nil {
+		return err
+	}
+	return validateAuth(a)
 }
 
 // validateStorage checks storage-type and storage-staging, and fills their defaults.

@@ -5,6 +5,23 @@ description: Changes of local-registry that affect operators, publishers and cli
 
 This page lists the changes of local-registry that matter to the people who run it, publish to it, or read from it. Versions follow [semantic versioning](https://semver.org). Before `1.0.0`, pre-releases may still change behaviour.
 
+## Unreleased
+
+### Added
+
+- **Basic authentication**: `auth.type: basic` lets users with a password publish, next to the upload token. Passwords are stored encoded in base64 (not hashed), inline in the configuration file or in a CSV, JSON or YAML users file, with `${VAR}` expanded. See [Users (Basic authentication)](operations/security.md#users-basic-authentication).
+- **The `auth` section** of the configuration file: `auth.type`, `auth.token.value`, `auth.basic.*`. The `jwt`, `oidc` and `ldap` sections are accepted but not read yet. See [Authentication](reference/cli.md#authentication).
+- **`--anonymous-read=false`**: every read needs credentials, except `/healthz`, `/livez`, `/capabilities` and `/registry/json-schema`. Reads stay public by default. See [Protect the reads](operations/security.md#protect-the-reads).
+- **`GET /livez`**: the liveness probe under its Kubernetes name, same answer as `/healthz`.
+- **CORS**: a page of an allowed origin may send `Authorization` on reads, and read `WWW-Authenticate`. It still cannot upload.
+- **`GET /whoami`**: the authenticated caller (`method`, `name`, `subject`), always behind credentials and without effect; clients check credentials with it. `whoami` is a reserved product name. See [Who am I](reference/api/index.md#who-am-i).
+
+### Changed
+
+- **`auth.token.value` is the recommended place of the upload token.** `upload-token` still works as a shortcut, but may be deprecated; both in the same file stop the server. `LOCAL_REGISTRY_UPLOAD_TOKEN` is unchanged and wins over the file.
+- **The `Bearer` scheme is case-insensitive**: `bearer <token>` is accepted.
+- **`publishedBy` and the audit log name the caller**: the `token_id` of the upload token as before, or `basic:<user name>` for a user (audit field `principal`).
+
 ## 1.4.1
 
 ### Added

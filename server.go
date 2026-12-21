@@ -104,7 +104,7 @@ func (s *LocalRegistryServer) Layout() Layout {
 
 // Handler returns the routes registered so far, without logging or listening.
 func (s *LocalRegistryServer) Handler() http.Handler {
-	return s.reg.Mux
+	return s.reg.Handler()
 }
 
 // SetAuditLog sends audit events to a. Without one, they go to the standard log (slog) only.
@@ -198,8 +198,12 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
 }
 
-// healthPath is the liveness probe: orchestrators call it every few seconds.
-const healthPath = "/healthz"
+// healthPath is the liveness probe: orchestrators call it every few seconds. livePath is the
+// same probe under the Kubernetes name.
+const (
+	healthPath = "/healthz"
+	livePath   = "/livez"
+)
 
 // logMiddleware logs every request at the info level, except a successful liveness probe,
 // logged at the debug level only: a probe every second would flood the logs.
@@ -209,7 +213,7 @@ func logMiddleware(next http.Handler) http.Handler {
 
 // quietHealthProbe reports a successful liveness probe.
 func quietHealthProbe(r *http.Request, status int) bool {
-	return r.URL.Path == healthPath && status < http.StatusBadRequest
+	return (r.URL.Path == healthPath || r.URL.Path == livePath) && status < http.StatusBadRequest
 }
 
 // quietWebApp reports a request of the web interface that went well: a page loads a dozen
@@ -268,7 +272,9 @@ func (s *LocalRegistryServer) Serve() {
 
 // corsMiddleware lets the browsers of origins read the API. Only GET and HEAD get the CORS
 // headers, and a preflight (OPTIONS) is answered here, before the routes, for them only: a
-// page can never upload, even with a token. Requests from other origins pass unchanged.
+// page can never upload, even with a token. A page may send Authorization, to read a server
+// with --anonymous-read=false or call /whoami, and read WWW-Authenticate on a 401. Requests
+// from other origins pass unchanged.
 func corsMiddleware(origins []string, next http.Handler) http.Handler {
 	if len(origins) == 0 {
 		return next
@@ -296,7 +302,7 @@ func corsMiddleware(origins []string, next http.Handler) http.Handler {
 			case http.MethodGet, http.MethodHead:
 				h.Set("Access-Control-Allow-Origin", origin)
 				h.Set("Access-Control-Allow-Methods", "GET, HEAD")
-				h.Set("Access-Control-Allow-Headers", "Range, If-None-Match, If-Modified-Since")
+				h.Set("Access-Control-Allow-Headers", "Authorization, Range, If-None-Match, If-Modified-Since")
 				h.Set("Access-Control-Max-Age", "600")
 			}
 			// Without Access-Control-Allow-Origin, the browser refuses the request.
@@ -305,7 +311,7 @@ func corsMiddleware(origins []string, next http.Handler) http.Handler {
 		}
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			h.Set("Access-Control-Allow-Origin", origin)
-			h.Set("Access-Control-Expose-Headers", "Link, Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified")
+			h.Set("Access-Control-Expose-Headers", "Link, Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified, WWW-Authenticate")
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -329,7 +335,7 @@ func (s *LocalRegistryServer) ServeContext(ctx context.Context) error {
 	servers := []endpoint{{
 		name: "api",
 		server: &http.Server{
-			Handler:           logMiddleware(corsMiddleware(s.corsOrigins, s.reg.Mux)),
+			Handler:           logMiddleware(corsMiddleware(s.corsOrigins, s.reg.Handler())),
 			ReadHeaderTimeout: 5 * time.Second,
 			// No ReadTimeout nor WriteTimeout: logMiddleware sets a write deadline per request,
 			// and the upload routes move both deadlines for their 30 min.
