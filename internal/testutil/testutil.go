@@ -42,7 +42,7 @@ func NewUploadServer(t *testing.T, cfg endpoints.UploadConfig) (string, http.Han
 	t.Helper()
 	root, reg := NewRegistry(t)
 	endpoints.AddUploadRoutes(reg, cfg)
-	return root, reg.Mux
+	return root, reg.Handler()
 }
 
 // StubFreeSpace makes the free-space check see free bytes (known: false, an unknown amount).

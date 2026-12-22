@@ -125,7 +125,7 @@ Une page ne peut lire une API d'une autre origine que si l'API l'autorise. Le se
 - **Serveur seul, sans `cors.allowed-origins` :** aucune origine n'est autorisée.
 - **Avec `cors.allowed-origins` :** exactement ces origines. Ajoutez l'origine de l'interface elle-même à la liste si elle doit continuer à fonctionner. `allowed-origins: []` n'en autorise aucune.
 
-Seules les lectures sont autorisées depuis un navigateur : `GET` et `HEAD`, sans cookies. Les routes d'upload et de publication ne reçoivent jamais les en-têtes CORS : une page web ne peut donc pas publier, même avec un token. `*` est refusé : chaque origine est écrite en entier, comme `https://ui.corp.example`, sans chemin.
+Seules les lectures sont autorisées depuis un navigateur : `GET` et `HEAD`, sans cookies. Une page peut envoyer un en-tête `Authorization`, pour lire un serveur lancé avec `--anonymous-read=false` ou appeler `/whoami`, et lire `WWW-Authenticate` sur un `401`. Les routes d'upload et de publication ne reçoivent jamais les en-têtes CORS : une page web ne peut donc pas publier, même avec un token. `*` est refusé : chaque origine est écrite en entier, comme `https://ui.corp.example`, sans chemin.
 
 **Une interface déployée ailleurs**, pour un build serveur seul :
 

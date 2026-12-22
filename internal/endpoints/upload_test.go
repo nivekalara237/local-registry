@@ -109,6 +109,9 @@ func TestUploadAuth(t *testing.T) {
 		{"wrong token", h, testutil.Call{Method: "PUT", Target: put, Body: "x", Token: "s3cre"}, http.StatusUnauthorized},
 		{"basic auth", h, testutil.Call{Method: "PUT", Target: put, Body: "x", Header: map[string]string{"Authorization": "Basic " + testutil.TestToken}}, http.StatusUnauthorized},
 		{"publish no token", h, testutil.Call{Method: "POST", Target: "/gitlab/artifacts/v0.1.0/publish"}, http.StatusUnauthorized},
+		{"empty bearer", h, testutil.Call{Method: "PUT", Target: put, Body: "x", Header: map[string]string{"Authorization": "Bearer "}}, http.StatusUnauthorized},
+		{"session no token", h, testutil.Call{Method: "POST", Target: "/gitlab/artifacts/v0.1.0/uploads", Body: "{}"}, http.StatusUnauthorized},
+		{"session disabled", disabled, testutil.Call{Method: "POST", Target: "/gitlab/artifacts/v0.1.0/uploads", Body: "{}", Token: "anything"}, http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		rec, res := testutil.Do(t, tt.h, tt.c)
@@ -118,6 +121,16 @@ func TestUploadAuth(t *testing.T) {
 		if tt.status == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != "Bearer" {
 			t.Fatalf("%s: no WWW-Authenticate header", tt.name)
 		}
+	}
+}
+
+// The scheme is case-insensitive (RFC 9110): "bearer <token>" is accepted, like "Bearer <token>".
+func TestUploadAuthSchemeIsCaseInsensitive(t *testing.T) {
+	_, h := testutil.NewUploadServer(t, endpoints.UploadConfig{Token: testutil.TestToken})
+	rec, _ := testutil.Do(t, h, testutil.Call{Method: "PUT", Target: "/gitlab/artifacts/v0.1.0/files/a.bin", Body: "x",
+		Header: map[string]string{"Authorization": "bearer " + testutil.TestToken}})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("lowercase bearer: status = %d, body = %s", rec.Code, rec.Body)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,7 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nivekalara237/local-registry/internal/audit"
+	"github.com/nivekalara237/local-registry/internal/auth"
+	"github.com/nivekalara237/local-registry/internal/auth/provider"
 	"github.com/nivekalara237/local-registry/internal/core"
 	regfs "github.com/nivekalara237/local-registry/internal/fs"
 	"github.com/nivekalara237/local-registry/internal/progress"
@@ -40,8 +40,14 @@ const (
 // limits are in internal/fs.
 type UploadConfig struct {
 	// Token is the shared secret expected as "Authorization: Bearer <token>".
-	// Empty disables uploads: the routes answer 403.
+	// Empty disables uploads (the routes answer 403), unless Auth configures users.
 	Token string
+	// Auth, when set, configures the other authentication methods, such as Basic users. Its
+	// token is ignored: Token is the upload token. A pointer keeps UploadConfig comparable.
+	Auth *auth.AuthConfig
+	// ProtectReads makes every route but PublicPaths need credentials, like the writes. By
+	// default the reads are anonymous. Any authenticated caller may read.
+	ProtectReads bool
 	// MaxFileSize caps one file in bytes; 0 or less means DefaultMaxFileSize.
 	MaxFileSize int64
 	// MaxVersionSize caps the bytes staged for one version (413 beyond).
@@ -130,8 +136,9 @@ func (cfg UploadConfig) limits() regfs.Limits {
 type uploader struct {
 	reg      *core.Registry
 	cfg      UploadConfig
-	tid      string // token_id of cfg.Token, recorded as publishedBy
 	sessions *sessionRegistry
+	// authChain authenticates the write routes; empty, they answer 403.
+	authChain auth.Chain
 }
 
 // AddUploadRoutes registers the two-step upload of a release, and the download of its files:
@@ -149,11 +156,7 @@ type uploader struct {
 // It returns cfg with its defaults applied.
 func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 	cfg = cfg.WithDefaults()
-	tid := ""
-	if cfg.Token != "" {
-		tid = audit.TokenID(cfg.Token)
-	}
-	zuploader := &uploader{reg: reg, cfg: cfg, tid: tid, sessions: newSessionRegistry()}
+	zuploader := &uploader{reg: reg, cfg: cfg, sessions: newSessionRegistry(), authChain: newAuthChain(cfg)}
 	// refusedWith audits and answers a request that failed after authentication; extra adds
 	// or replaces fields of the audit event.
 	refusedWith := func(w http.ResponseWriter, r *http.Request, event string, err error, extra map[string]any) {
@@ -163,23 +166,26 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 		}
 		fields := map[string]any{
 			"product": r.PathValue("product"), "version": r.PathValue("version"), "name": r.PathValue("name"),
-			"status": status, "error": msg, "token_id": tid,
+			"status": status, "error": msg,
 		}
 		for k, v := range extra {
 			fields[k] = v
 		}
-		zuploader.reg.Audit.Record(r, event, fields)
+		zuploader.record(r, event, fields)
 		core.WriteError(w, r, err)
 	}
 	refused := func(w http.ResponseWriter, r *http.Request, event string, err error) {
 		refusedWith(w, r, event, err, nil)
 	}
 	zuploader.addSessionRoutes(refusedWith)
+	zuploader.addWhoAmIRoute()
+	if cfg.ProtectReads {
+		reg.Guard = zuploader.protectReads
+	}
 
 	reg.Mux.HandleFunc("PUT /{product}/artifacts/{version}/files/{name}", func(w http.ResponseWriter, r *http.Request) {
-		if err := authorize(cfg, r); err != nil {
-			zuploader.auditAuthFailure(r, err)
-			writeAuthError(w, r, err)
+		r, ok := zuploader.authenticate(w, r)
+		if !ok {
 			return
 		}
 		res, err := zuploader.putFile(w, r)
@@ -187,16 +193,15 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 			refused(w, r, "upload_refused", err)
 			return
 		}
-		zuploader.reg.Audit.Record(r, "upload", map[string]any{
+		zuploader.record(r, "upload", map[string]any{
 			"product": r.PathValue("product"), "version": r.PathValue("version"), "name": res.Name,
-			"size": res.Size, "sha256": res.Sha256, "replaced": res.replaced, "token_id": tid,
+			"size": res.Size, "sha256": res.Sha256, "replaced": res.replaced,
 		})
 		core.WriteJSON(w, http.StatusCreated, res)
 	})
 	reg.Mux.HandleFunc("POST /{product}/artifacts/{version}/publish", func(w http.ResponseWriter, r *http.Request) {
-		if err := authorize(cfg, r); err != nil {
-			zuploader.auditAuthFailure(r, err)
-			writeAuthError(w, r, err)
+		r, ok := zuploader.authenticate(w, r)
+		if !ok {
 			return
 		}
 		res, err := zuploader.publish(w, r)
@@ -204,8 +209,8 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 			refused(w, r, "publish_refused", err)
 			return
 		}
-		zuploader.reg.Audit.Record(r, "publish", map[string]any{
-			"product": res.Product, "version": res.Version, "latest": res.Latest, "files": res.records, "token_id": tid,
+		zuploader.record(r, "publish", map[string]any{
+			"product": res.Product, "version": res.Version, "latest": res.Latest, "files": res.records,
 		})
 		core.WriteJSON(w, http.StatusOK, res)
 	})
@@ -222,22 +227,108 @@ func (s *uploader) auditAuthFailure(r *http.Request, err error) {
 	})
 }
 
-func authorize(cfg UploadConfig, r *http.Request) error {
-	if cfg.Token == "" {
-		return core.Errorf(http.StatusForbidden, "upload is disabled: no token configured")
+// newAuthChain returns the authenticators of the write routes: those of cfg.Auth, with
+// cfg.Token as the upload token.
+func newAuthChain(cfg UploadConfig) auth.Chain {
+	var authConfig auth.AuthConfig
+	if cfg.Auth != nil {
+		authConfig = *cfg.Auth
 	}
-	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-
-	if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(cfg.Token)) != 1 {
-		return core.Errorf(http.StatusUnauthorized, "invalid or missing bearer token")
+	authConfig.Token.Value = cfg.Token
+	chain, err := provider.New(authConfig)
+	if err != nil {
+		// The command line validates the configuration first; fail closed: the writes answer 403.
+		slog.Error("authentication disabled: upload refused", "error", err)
+		return nil
 	}
-	return nil
+	return chain
 }
 
-func writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
+// authenticate checks the caller of a write request. It returns r with the caller in its
+// context, or answers 403 (no authentication configured) or 401 (bad or missing credentials),
+// records the refusal in the audit log, and returns false.
+func (s *uploader) authenticate(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	principal, err := s.authorize(r)
+	if err != nil {
+		s.auditAuthFailure(r, err)
+		s.writeAuthError(w, r, err)
+		return r, false
+	}
+	return r.WithContext(auth.WithPrincipal(r.Context(), principal)), true
+}
+
+// authorize returns the caller of a write request, or the HTTP error that stops it.
+func (s *uploader) authorize(r *http.Request) (*auth.Principal, error) {
+	if !s.authChain.Enabled() {
+		return nil, core.Errorf(http.StatusForbidden, "upload is disabled: no token configured")
+	}
+	principal, err := s.authChain.Authenticate(r.Context(), r)
+	if err != nil {
+		return nil, core.Errorf(http.StatusUnauthorized, "%s", s.unauthorizedMessage())
+	}
+	return principal, nil
+}
+
+// unauthorizedMessage is the 401 message: the historical one when only the token is accepted.
+func (s *uploader) unauthorizedMessage() string {
+	if len(s.authChain) == 1 && s.authChain[0].Scheme() == "Bearer" {
+		return "invalid or missing bearer token"
+	}
+	return "invalid or missing credentials: send " + strings.Join(s.schemes(), " or ")
+}
+
+// schemes lists the accepted Authorization schemes, such as Basic and Bearer.
+func (s *uploader) schemes() []string {
+	schemes := make([]string, 0, len(s.authChain))
+	for _, authenticator := range s.authChain {
+		schemes = append(schemes, authenticator.Scheme())
+	}
+	return schemes
+}
+
+// record writes an audit event of an authenticated request, with the caller (see callerFields).
+func (s *uploader) record(r *http.Request, event string, fields map[string]any) {
+	for key, value := range callerFields(r) {
+		fields[key] = value
+	}
+	s.reg.Audit.Record(r, event, fields)
+}
+
+// callerFields names the caller of r in the audit log: token_id for the upload token, as
+// before; principal ("basic:alice") for a user. Never a secret.
+func callerFields(r *http.Request) map[string]any {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		return nil
+	}
+	if principal.Method == auth.AuthMethodToken {
+		return map[string]any{"token_id": principal.TokenID}
+	}
+	return map[string]any{"principal": principal.Subject}
+}
+
+// publishedBy is the publishedBy of release.json: the token_id of the upload token, or the
+// subject of a user ("basic:alice").
+func publishedBy(r *http.Request) string {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	switch {
+	case !ok:
+		return ""
+	case principal.Method == auth.AuthMethodToken:
+		return principal.TokenID
+	default:
+		return principal.Subject
+	}
+}
+
+// writeAuthError answers a refused authentication, with one WWW-Authenticate challenge per
+// accepted scheme on a 401.
+func (s *uploader) writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
 	var he *core.HTTPError
 	if errors.As(err, &he) && he.Status == http.StatusUnauthorized {
-		w.Header().Set("WWW-Authenticate", "Bearer")
+		for _, challenge := range s.authChain.Challenges() {
+			w.Header().Add("WWW-Authenticate", challenge)
+		}
 	}
 	core.WriteError(w, r, err)
 }
@@ -553,7 +644,7 @@ func (s *uploader) publish(w http.ResponseWriter, r *http.Request) (*publishResu
 	if !slices.ContainsFunc(arts, func(a artifact) bool { return artifactKinds[a.Type] != "" }) {
 		return nil, unprocessable("no artifact to publish: upload at least one file besides %s", productFile)
 	}
-	if files, err = s.writeRelease(contx, stagingStore, staging, product, version, arts, files, sums); err != nil {
+	if files, err = s.writeRelease(contx, stagingStore, staging, product, version, publishedBy(r), arts, files, sums); err != nil {
 		return nil, err
 	}
 	if generated != nil {
@@ -810,11 +901,11 @@ func hexSha256(data []byte) string {
 
 // writeRelease writes release.json into staging, from the staged files and the published
 // entries (of artifacts.json, or inferred). It returns the staged file names and updates sums to match.
-func (s *uploader) writeRelease(ctx context.Context, b storage.AbstractBackend, staging, product, version string, published []artifact, files []string, sums map[string]string) ([]string, error) {
+func (s *uploader) writeRelease(ctx context.Context, b storage.AbstractBackend, staging, product, version, publisher string, published []artifact, files []string, sums map[string]string) ([]string, error) {
 	doc, err := buildRelease(ctx, releaseInput{
 		dir: staging, product: product, version: version,
 		filesURL: releaseFilesURL(s.cfg.PublicURL, product, version),
-		tokenID:  s.tid, now: time.Now(), published: published, sums: sums,
+		tokenID:  publisher, now: time.Now(), published: published, sums: sums,
 		store: b,
 	})
 	if err != nil {

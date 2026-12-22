@@ -12,8 +12,10 @@ Upload routes only (`PUT …/files/{name}`, `POST …/publish`, and the routes o
 
 | Status | Message | Cause | Fix |
 | --- | --- | --- | --- |
-| `403` | `upload is disabled: no token configured` | The server runs without `LOCAL_REGISTRY_UPLOAD_TOKEN` nor `upload-token`. | Configure a token on the server and restart it. See [Security](../operations/security.md). |
-| `401` | `invalid or missing bearer token` | No `Authorization` header, another scheme than `Bearer`, or a wrong token. | Send `Authorization: Bearer <token>` with the server's token. Compare `token_id`s with `local-registry config`. |
+| `403` | `upload is disabled: no token configured` | The server runs without a token (`LOCAL_REGISTRY_UPLOAD_TOKEN`, `auth.token.value`, `upload-token`) nor Basic users. | Configure a token on the server and restart it. See [Security](../operations/security.md). |
+| `401` | `invalid or missing bearer token` | Token only (`auth.type: token`): no `Authorization` header, another scheme than `Bearer`, or a wrong token. | Send `Authorization: Bearer <token>` with the server's token. Compare `token_id`s with `local-registry config`. |
+| `401` | `invalid or missing credentials: send Basic or Bearer` | `auth.type: basic`: no `Authorization` header, a wrong user name or password, or a wrong token. The `WWW-Authenticate` headers list the accepted schemes. | Send `curl -u <user>:<password>`, or the token. See [Users (Basic authentication)](../operations/security.md#users-basic-authentication). |
+| `401` | either message above, on a read | The server runs with `--anonymous-read=false`: reads need credentials too. | Send the same credentials as for publishing. See [Protect the reads](../operations/security.md#protect-the-reads). |
 
 ## Names
 

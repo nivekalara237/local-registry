@@ -53,7 +53,7 @@ type ProductFile struct {
 // reservedProduct reports a product name a route of the server would make ambiguous:
 // GET /products and GET /capabilities.
 func reservedProduct(name string) bool {
-	return name == "products" || name == "capabilities"
+	return name == "products" || name == "capabilities" || name == "whoami"
 }
 
 // reservedFile reports a name the server writes: no upload, nor artifacts.json entry, may use it.

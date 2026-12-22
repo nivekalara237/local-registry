@@ -428,3 +428,14 @@ func TestLogStorage(t *testing.T) {
 		t.Fatalf("logs:\n%s", buf.String())
 	}
 }
+
+func TestLivez(t *testing.T) {
+	_, h := setup(t)
+	for _, target := range []string{"/healthz", "/livez"} {
+		var body map[string]string
+		get(t, h, "GET", target, &body)
+		if body["status"] != "ok" {
+			t.Errorf("%s = %v", target, body)
+		}
+	}
+}

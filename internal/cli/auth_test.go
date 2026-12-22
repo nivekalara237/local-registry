@@ -1,0 +1,196 @@
+package cli
+
+import (
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/spf13/viper"
+
+	"github.com/nivekalara237/local-registry/internal/auth"
+)
+
+// writeSecretFile writes a configuration file only its owner can read.
+func writeSecretFile(t *testing.T, path, content string) {
+	t.Helper()
+	writeFile(t, path, content)
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func encodedPassword(password string) string {
+	return base64.StdEncoding.EncodeToString([]byte(password))
+}
+
+func TestAuthTokenValue(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	writeSecretFile(t, cfg, "asset-path: "+dir+"\nauth:\n  type: token\n  token:\n    value: from-auth\n")
+
+	r := runCLI(t, "serve", "--config", cfg)
+	if r.code != 0 || r.served.uploadToken != "from-auth" || r.served.tokenSource != "config file (auth.token.value)" {
+		t.Fatalf("auth.token.value: %+v", r)
+	}
+
+	// The variable wins over the file, as for every setting.
+	t.Setenv("LOCAL_REGISTRY_UPLOAD_TOKEN", "from-env")
+	if r := runCLI(t, "serve", "--config", cfg); r.code != 0 || r.served.uploadToken != "from-env" {
+		t.Fatalf("env over auth.token.value: %+v", r)
+	}
+	os.Unsetenv("LOCAL_REGISTRY_UPLOAD_TOKEN")
+
+	// Both keys in the same file: one must go.
+	writeSecretFile(t, cfg, "asset-path: "+dir+"\nupload-token: legacy\nauth:\n  token:\n    value: from-auth\n")
+	if r := runCLI(t, "serve", "--config", cfg); r.code != 2 || !strings.Contains(r.stderr, "both set") {
+		t.Fatalf("upload-token and auth.token.value: %+v", r)
+	}
+}
+
+func TestAuthBasicConfig(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	users := filepath.Join(dir, "users.csv")
+	writeSecretFile(t, users, "username,password,scopes\nbob,"+encodedPassword("pw-b")+",read\n")
+	t.Setenv("ALICE_PASSWORD", encodedPassword("pw-a"))
+	cfg := filepath.Join(dir, "config.yaml")
+	writeSecretFile(t, cfg, "asset-path: "+dir+`
+auth:
+  type: basic
+  basic:
+    file: `+users+`
+    users:
+      - username: alice
+        password: ${ALICE_PASSWORD}
+        scopes: read,publish, delete
+  jwt:
+    issuer: https://identity.example.com
+  oidc:
+    client_id: local-registry
+`)
+
+	r := runCLI(t, "config", "--config", cfg)
+	if r.code != 0 {
+		t.Fatalf("config: code %d, stderr %s", r.code, r.stderr)
+	}
+	for _, want := range []string{"auth.type", "basic", "auth.basic.users", "1: alice", "auth.basic.file", users,
+		"auth.jwt", "not implemented yet", "auth.oidc"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("config output lacks %q:\n%s", want, r.stdout)
+		}
+	}
+	if strings.Contains(r.stdout, encodedPassword("pw-a")) || strings.Contains(r.stdout, encodedPassword("pw-b")) {
+		t.Fatal("config printed a password")
+	}
+
+	// The users and the scopes are loaded as written.
+	a, err := loadAuthFile(t, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice := a.Basic.Users[0]
+	if alice.Password != encodedPassword("pw-a") || strings.Join(alice.Scopes, ",") != "read,publish,delete" {
+		t.Errorf("alice = %+v", alice)
+	}
+
+	// serve applies basic: the users reach the upload routes, and upload is not disabled.
+	r = runCLI(t, "serve", "--config", cfg)
+	if r.code != 0 || r.served.auth.Type != auth.AuthMethodBasic || len(r.served.auth.Basic.Users) != 1 ||
+		strings.Contains(r.stderr, "upload is disabled") {
+		t.Fatalf("serve with basic: %+v", r)
+	}
+}
+
+// loadAuthFile reads the auth section of the configuration file cfg, as loadConfig does.
+func loadAuthFile(t *testing.T, cfg string) (auth.AuthConfig, error) {
+	t.Helper()
+	v := viper.New()
+	v.SetConfigFile(cfg)
+	v.SetConfigType("yaml")
+	if err := v.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	return loadAuth(v)
+}
+
+func TestAuthConfigErrors(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	const secret = "c2VjcmV0" // never in an error message
+	cases := map[string]struct{ auth, wantErr string }{
+		"unknown method":      {"  type: kerberos\n", "kerberos"},
+		"jwt not implemented": {"  type: jwt\n", "not implemented yet"},
+		"basic without users": {"  type: basic\n", "no user configured"},
+		"old password key":    {"  type: basic\n  basic:\n    users:\n      - {username: a, password_hash: " + secret + "}\n", "password_hash"},
+		"not base64":          {"  type: basic\n  basic:\n    users:\n      - {username: a, password: not-base64!}\n", "not standard base64"},
+		"unset variable":      {"  type: basic\n  basic:\n    users:\n      - {username: a, password: \"${NOT_SET_ANYWHERE}\"}\n", "NOT_SET_ANYWHERE is not set"},
+		"unknown auth key":    {"  tpye: basic\n", "unknown setting"},
+		"missing users file":  {"  type: basic\n  basic:\n    file: " + filepath.Join(dir, "absent.csv") + "\n", "users file"},
+	}
+	for name, tc := range cases {
+		writeSecretFile(t, cfg, "asset-path: "+dir+"\nauth:\n"+tc.auth)
+		r := runCLI(t, "config", "--config", cfg)
+		if r.code != 2 || !strings.Contains(r.stderr, tc.wantErr) {
+			t.Errorf("%s: code %d, stderr %q, want %q", name, r.code, r.stderr, tc.wantErr)
+		}
+		if strings.Contains(r.stderr, secret) {
+			t.Errorf("%s: the error reveals the password: %s", name, r.stderr)
+		}
+	}
+}
+
+func TestAuthSecretsFilesWarning(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	users := filepath.Join(dir, "users.yaml")
+	writeFile(t, users, "- {username: bob, password: "+encodedPassword("pw")+"}\n")
+	if err := os.Chmod(users, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "config.yaml")
+	writeFile(t, cfg, "asset-path: "+dir+"\nauth:\n  type: basic\n  basic:\n    file: "+users+"\n    users:\n      - {username: alice, password: "+encodedPassword("pw")+"}\n")
+	if err := os.Chmod(cfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := runCLI(t, "config", "--config", cfg)
+	if r.code != 0 || strings.Count(r.stderr, "chmod 600") != 2 {
+		t.Fatalf("want a warning for each readable file: code %d, stderr %s", r.code, r.stderr)
+	}
+}
+
+func TestAnonymousRead(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+
+	// Default: anonymous reads, as before.
+	r := runCLI(t, "serve", "--asset-path", dir)
+	if r.code != 0 || r.served.protectReads {
+		t.Fatalf("default: %+v", r)
+	}
+
+	// Nobody could read without any credentials configured.
+	if r := runCLI(t, "serve", "--asset-path", dir, "--anonymous-read=false"); r.code != 2 || !strings.Contains(r.stderr, "anonymous-read=false needs credentials") {
+		t.Fatalf("no credentials: %+v", r)
+	}
+
+	// A token, configured or generated, is enough.
+	t.Setenv("LOCAL_REGISTRY_UPLOAD_TOKEN", "from-env")
+	if r := runCLI(t, "serve", "--asset-path", dir, "--anonymous-read=false"); r.code != 0 || !r.served.protectReads {
+		t.Fatalf("with a token: %+v", r)
+	}
+	os.Unsetenv("LOCAL_REGISTRY_UPLOAD_TOKEN")
+	if r := runCLI(t, "serve", "--asset-path", dir, "--anonymous-read=false", "--disable-generate-token=false"); r.code != 0 || !r.served.protectReads {
+		t.Fatalf("with a generated token: %+v", r)
+	}
+
+	t.Setenv("LOCAL_REGISTRY_ANONYMOUS_READ", "false")
+	t.Setenv("LOCAL_REGISTRY_UPLOAD_TOKEN", "from-env")
+	r = runCLI(t, "config", "--asset-path", dir)
+	if r.code != 0 || !strings.Contains(r.stdout, "anonymous-read") || !strings.Contains(r.stdout, "env LOCAL_REGISTRY_ANONYMOUS_READ") {
+		t.Fatalf("config: %+v", r)
+	}
+}

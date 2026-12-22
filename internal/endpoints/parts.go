@@ -723,7 +723,7 @@ func (s *uploader) capabilities() map[string]any {
 	}
 	return map[string]any{
 		"uploads": map[string]any{
-			"sessions":             s.cfg.Token != "",
+			"sessions":             s.authChain.Enabled(),
 			"part_size":            s.cfg.PartSize,
 			"max_parts":            maxPartsPerSession,
 			"max_file_size":        s.cfg.MaxChunkedFileSize,
@@ -737,14 +737,6 @@ func (s *uploader) capabilities() map[string]any {
 // audits and answers a request that failed after authentication.
 func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.Request, event string, err error, extra map[string]any)) {
 	mux := s.reg.Mux
-	authorized := func(w http.ResponseWriter, r *http.Request) bool {
-		if err := authorize(s.cfg, r); err != nil {
-			s.auditAuthFailure(r, err)
-			writeAuthError(w, r, err)
-			return false
-		}
-		return true
-	}
 	sessionFields := func(r *http.Request, session *uploadSession) map[string]any {
 		fields := map[string]any{"upload_id": r.PathValue("id")}
 		if session != nil {
@@ -757,7 +749,8 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 		core.WriteJSON(w, http.StatusOK, s.capabilities())
 	})
 	mux.HandleFunc("POST /{product}/artifacts/{version}/uploads", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(w, r) {
+		r, ok := s.authenticate(w, r)
+		if !ok {
 			return
 		}
 		response, session, err := s.openSession(w, r)
@@ -765,14 +758,15 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			refused(w, r, "upload_session_refused", err, nil)
 			return
 		}
-		s.reg.Audit.Record(r, "upload_session_created", map[string]any{
+		s.record(r, "upload_session_created", map[string]any{
 			"product": session.Product, "version": session.Version, "name": session.FileName, "size": session.FileSize,
-			"parts_count": session.PartsCount, "upload_id": session.UploadID, "token_id": s.tid,
+			"parts_count": session.PartsCount, "upload_id": session.UploadID,
 		})
 		core.WriteJSON(w, http.StatusCreated, response)
 	})
 	mux.HandleFunc("PUT /{product}/artifacts/{version}/uploads/{id}/parts/{number}", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(w, r) {
+		r, ok := s.authenticate(w, r)
+		if !ok {
 			return
 		}
 		part, err := s.putPart(w, r)
@@ -783,7 +777,8 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 		core.WriteJSON(w, http.StatusOK, part)
 	})
 	mux.HandleFunc("GET /{product}/artifacts/{version}/uploads/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(w, r) {
+		r, ok := s.authenticate(w, r)
+		if !ok {
 			return
 		}
 		response, err := s.sessionStatus(r)
@@ -794,7 +789,8 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 		core.WriteJSON(w, http.StatusOK, response)
 	})
 	mux.HandleFunc("POST /{product}/artifacts/{version}/uploads/{id}/complete", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(w, r) {
+		r, ok := s.authenticate(w, r)
+		if !ok {
 			return
 		}
 		result, session, err := s.completeSession(w, r)
@@ -802,15 +798,16 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			refused(w, r, "upload_refused", err, sessionFields(r, session))
 			return
 		}
-		s.reg.Audit.Record(r, "upload", map[string]any{
+		s.record(r, "upload", map[string]any{
 			"product": session.Product, "version": session.Version, "name": result.Name, "size": result.Size,
-			"sha256": result.Sha256, "replaced": result.replaced, "token_id": s.tid,
+			"sha256": result.Sha256, "replaced": result.replaced,
 			"chunked": true, "parts_count": session.PartsCount, "upload_id": session.UploadID,
 		})
 		core.WriteJSON(w, http.StatusCreated, result)
 	})
 	mux.HandleFunc("DELETE /{product}/artifacts/{version}/uploads/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(w, r) {
+		r, ok := s.authenticate(w, r)
+		if !ok {
 			return
 		}
 		session, err := s.abortSession(r)
@@ -818,9 +815,9 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			refused(w, r, "upload_session_refused", err, sessionFields(r, session))
 			return
 		}
-		s.reg.Audit.Record(r, "upload_session_aborted", map[string]any{
+		s.record(r, "upload_session_aborted", map[string]any{
 			"product": session.Product, "version": session.Version, "name": session.FileName,
-			"upload_id": session.UploadID, "token_id": s.tid,
+			"upload_id": session.UploadID,
 		})
 		w.WriteHeader(http.StatusNoContent)
 	})

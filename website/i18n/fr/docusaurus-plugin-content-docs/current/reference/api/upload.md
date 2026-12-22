@@ -47,7 +47,7 @@ Envoie un fichier en flux dans la zone de staging de `<product>/<version>`. Rien
 
 | Paramètre | Où | Description |
 | --- | --- | --- |
-| `product` | chemin | Nom du produit. `products` et `capabilities` sont réservés. |
+| `product` | chemin | Nom du produit. `products`, `capabilities` et `whoami` sont réservés. |
 | `version` | chemin | Nom de version. `latest`, `artifacts.json`, `artifacts.goreleaser.json`, `release.json` et `index.json` sont refusés. |
 | `name` | chemin | Nom du fichier publié. `artifacts.goreleaser.json`, `release.json` et `index.json` sont réservés : le serveur les écrit. |
 | `Authorization` | en-tête | `Bearer <token>`. |

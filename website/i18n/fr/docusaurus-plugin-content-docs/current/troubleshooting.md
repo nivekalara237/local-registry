@@ -28,8 +28,10 @@ Pour retrouver un message par route, consultez la [référence des erreurs](refe
 
 | Symptôme | Cause | Correction |
 | --- | --- | --- |
-| `403 upload is disabled: no token configured` | Le serveur n'a pas de token d'upload. Le démarrage a affiché `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled`. | Réglez `LOCAL_REGISTRY_UPLOAD_TOKEN` ou `upload-token` pour le serveur, puis redémarrez. Vérifiez avec `local-registry config`. |
+| `403 upload is disabled: no token configured` | Le serveur n'a pas de token d'upload. Le démarrage a affiché `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled`. | Réglez `LOCAL_REGISTRY_UPLOAD_TOKEN` ou `auth.token.value` pour le serveur, puis redémarrez. Vérifiez avec `local-registry config`. |
 | `401 invalid or missing bearer token` | Token faux, en-tête faux, ou token changé sans redémarrage. | Envoyez exactement `Authorization: Bearer <token>`, sans espace ni retour à la ligne en trop. Comparez les `token_id` : voir [Sécurité](operations/security.md). |
+| `401 invalid or missing credentials: send Basic or Bearer` | `auth.type: basic` : mauvais nom d'utilisateur ou mot de passe. Ou le mot de passe stocké est le base64 d'un autre texte, souvent du mot de passe suivi d'un saut de ligne (`echo` au lieu de `printf`). | Réencodez le mot de passe avec `printf '%s' 'le-mot-de-passe' \| base64` et redémarrez. |
+| `401` sur une lecture (`GET`) | Le serveur tourne avec `--anonymous-read=false`. | Envoyez les mêmes identifiants que pour publier. `/healthz`, `/livez`, `/capabilities` et `/registry/json-schema` restent publics. |
 | `WARN upload token generation skipped …` | `--disable-generate-token=false` alors qu'un token est configuré. Le token configuré reste utilisé. | Normal. Retirez le flag, ou retirez le token configuré pour en obtenir un généré. |
 | `curl: (60) SSL certificate problem` | Certificat auto-signé ou autorité de certification privée. | `curl --cacert ca.pem` ; pour `localrectl`, `--server-ca-file ca.pem` ou `LOCAL_REGISTRY_CA_FILE=ca.pem`. |
 | `400 Client sent an HTTP request to an HTTPS server.` | Du HTTP simple vers un serveur en TLS. | Utilisez `https://`. |

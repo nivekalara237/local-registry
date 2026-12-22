@@ -24,7 +24,8 @@ The server listens on `http://localhost:8077` by default (`--address`, `--port`)
 | `GET` | `/{product}/artifacts/{version}` | — | `artifacts.json` of a version | [Artifacts](./artifacts.md) |
 | `GET` | `/artifacts/metadatas/{product}` | — | `metadata.json` of a version (default: latest) | [Artifacts](./artifacts.md) |
 | `GET` | `/artifacts/all` | — | Raw catalogue files of every directory | [Artifacts](./artifacts.md) |
-| `GET` | `/healthz` | — | Liveness probe | [Artifacts](./artifacts.md) |
+| `GET` | `/healthz`, `/livez` | — | Liveness probe | [Artifacts](./artifacts.md) |
+| `GET` | `/whoami` | always | The authenticated caller | [Who am I](#who-am-i) |
 | `GET` | `/{product}/artifacts/{version}/files/{name}` | — | A file of a published version | [Downloads](./downloads.md) |
 | `GET` | `/assets/binary/{filePath}` | — | A public file, by its path | [Downloads](./downloads.md) |
 | `GET` | `/assets/checksum/{filename}` | — | Same as `/assets/binary` | [Downloads](./downloads.md) |
@@ -39,7 +40,7 @@ The server listens on `http://localhost:8077` by default (`--address`, `--port`)
 | `POST` | `/releases/{product}/{version}` | — | Files of a version with their download URL | [Legacy](./legacy.md) |
 | `POST` | `/releases/{version}` | — | Deprecated: `/releases/gitlab/{version}` | [Legacy](./legacy.md) |
 
-Read routes need no authentication. Only the upload routes need the upload token.
+Read routes need no authentication by default. The upload routes and `/whoami` need credentials: the upload token (`Authorization: Bearer`) or, with `auth.type: basic`, a user (`Authorization: Basic`). With `--anonymous-read=false`, every route needs them, except `/healthz`, `/livez`, `/capabilities` and `/registry/json-schema`. See [Security](../../operations/security.md#authentication-methods).
 
 ## Names
 
@@ -47,10 +48,34 @@ Read routes need no authentication. Only the upload routes need the upload token
 
 - A refused name gives `404` on read routes and `400` on upload routes.
 - `latest` is a valid **read** version: the latest version of the product (see [Latest](../../concepts/latest.md)). It is not an upload version.
-- The product name `products` is reserved.
+- The product names `products`, `capabilities` and `whoami` are reserved.
 - The version names `artifacts.json`, `artifacts.goreleaser.json`, `release.json` and `index.json` are reserved: their directory would take the place of a product file.
 
 Each path variable is **one segment**. In `/assets/binary/{filePath}`, encode `/` as `%2F`. Names are decoded once: `%252F` stays `%2F`. A literal `..` or `//` in the URL gets a `301` redirect to the cleaned path.
+
+## Who am I
+
+`GET /whoami` returns the caller the server authenticated. It always needs credentials, whatever `--anonymous-read`, and changes nothing: a client checks its credentials with it before keeping them.
+
+```sh
+curl -u alice:the-password https://registry.corp.example/whoami
+```
+
+```json
+{"method": "basic", "name": "alice", "subject": "basic:alice", "scopes": ["read", "publish"]}
+```
+
+With the upload token: `{"method": "token", "name": "upload-token", "subject": "token:4ae3c36ce073", "tokenId": "4ae3c36ce073"}`.
+
+| Field | Content |
+| --- | --- |
+| `method` | `token` or `basic`. |
+| `name` | The user name, or `upload-token`. |
+| `subject` | How the audit log and `publishedBy` name the caller: `basic:<user>`, or `token:<token_id>` (`publishedBy` holds the `token_id` alone). |
+| `scopes` | The scopes of a Basic user, when configured. |
+| `tokenId` | The `token_id` of the upload token (method `token` only). |
+
+No secret is ever returned. The answer carries `Cache-Control: no-store`. `401` with bad or missing credentials, `403` when the server has no authentication. A server older than this route answers `404`.
 
 ## Methods
 
@@ -86,7 +111,7 @@ The `error` message is meant for humans and scripts. For a `500`, it is always `
 
 ## Authentication
 
-`PUT` and `publish` require `Authorization: Bearer <token>`, compared in constant time before anything else. See [Upload](./upload.md).
+The upload routes require `Authorization: Bearer <token>`, or `Authorization: Basic …` for a user of `auth.type: basic`, compared in constant time before anything else. A `401` carries one `WWW-Authenticate` header per accepted scheme. See [Upload](./upload.md) and [Security](../../operations/security.md#authentication-methods).
 
 Send the header to curl on its standard input, so the token never appears in the process list:
 

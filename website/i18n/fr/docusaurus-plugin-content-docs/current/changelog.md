@@ -6,6 +6,23 @@ description: Les changements de local-registry qui concernent les exploitants, l
 
 Cette page liste les changements de local-registry qui comptent pour ceux qui l'exploitent, y publient ou y lisent. Les versions suivent le [versionnage sémantique](https://semver.org). Avant `1.0.0`, les pré-releases peuvent encore changer de comportement.
 
+## Non publié
+
+### Ajouté
+
+- **Authentification Basic** : `auth.type: basic` permet à des utilisateurs avec mot de passe de publier, à côté du token d'upload. Les mots de passe sont stockés encodés en base64 (pas hashés), dans le fichier de configuration ou dans un fichier d'utilisateurs CSV, JSON ou YAML, avec `${VAR}` développé. Consultez [Utilisateurs (authentification Basic)](operations/security.md#utilisateurs-authentification-basic).
+- **La section `auth`** du fichier de configuration : `auth.type`, `auth.token.value`, `auth.basic.*`. Les sections `jwt`, `oidc` et `ldap` sont acceptées mais pas encore lues. Consultez [Authentification](reference/cli.md#authentification).
+- **`--anonymous-read=false`** : toute lecture exige des identifiants, sauf `/healthz`, `/livez`, `/capabilities` et `/registry/json-schema`. Les lectures restent publiques par défaut. Consultez [Protéger les lectures](operations/security.md#protéger-les-lectures).
+- **`GET /livez`** : la sonde de vie sous son nom Kubernetes, même réponse que `/healthz`.
+- **CORS** : une page d'une origine autorisée peut envoyer `Authorization` sur les lectures, et lire `WWW-Authenticate`. Elle ne peut toujours pas envoyer de fichiers.
+- **`GET /whoami`** : l'appelant authentifié (`method`, `name`, `subject`), toujours derrière des identifiants et sans effet ; les clients y vérifient leurs identifiants. `whoami` est un nom de produit réservé. Consultez [Qui suis-je](reference/api/index.md#qui-suis-je).
+
+### Modifié
+
+- **`auth.token.value` est l'emplacement recommandé du token d'upload.** `upload-token` fonctionne toujours comme raccourci, mais pourra être déprécié ; les deux dans le même fichier arrêtent le serveur. `LOCAL_REGISTRY_UPLOAD_TOKEN` ne change pas et l'emporte sur le fichier.
+- **Le schéma `Bearer` est insensible à la casse** : `bearer <token>` est accepté.
+- **`publishedBy` et le journal d'audit nomment l'appelant** : le `token_id` du token d'upload comme avant, ou `basic:<nom d'utilisateur>` pour un utilisateur (champ d'audit `principal`).
+
 ## 1.4.1
 
 ### Ajouté

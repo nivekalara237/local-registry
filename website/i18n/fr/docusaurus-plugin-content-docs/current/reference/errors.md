@@ -12,8 +12,10 @@ Routes de dépôt uniquement (`PUT …/files/{name}`, `POST …/publish`, et les
 
 | Statut | Message | Cause | Correction |
 | --- | --- | --- | --- |
-| `403` | `upload is disabled: no token configured` | Le serveur tourne sans `LOCAL_REGISTRY_UPLOAD_TOKEN` ni `upload-token`. | Configurez un jeton sur le serveur et redémarrez-le. Consultez [Sécurité](../operations/security.md). |
-| `401` | `invalid or missing bearer token` | Pas d'en-tête `Authorization`, autre schéma que `Bearer`, ou mauvais jeton. | Envoyez `Authorization: Bearer <token>` avec le jeton du serveur. Comparez les `token_id` avec `local-registry config`. |
+| `403` | `upload is disabled: no token configured` | Le serveur tourne sans jeton (`LOCAL_REGISTRY_UPLOAD_TOKEN`, `auth.token.value`, `upload-token`) ni utilisateurs Basic. | Configurez un jeton sur le serveur et redémarrez-le. Consultez [Sécurité](../operations/security.md). |
+| `401` | `invalid or missing bearer token` | Jeton seul (`auth.type: token`) : pas d'en-tête `Authorization`, autre schéma que `Bearer`, ou mauvais jeton. | Envoyez `Authorization: Bearer <token>` avec le jeton du serveur. Comparez les `token_id` avec `local-registry config`. |
+| `401` | `invalid or missing credentials: send Basic or Bearer` | `auth.type: basic` : pas d'en-tête `Authorization`, mauvais nom d'utilisateur ou mot de passe, ou mauvais jeton. Les en-têtes `WWW-Authenticate` listent les schémas acceptés. | Envoyez `curl -u <utilisateur>:<mot-de-passe>`, ou le jeton. Consultez [Utilisateurs (authentification Basic)](../operations/security.md#utilisateurs-authentification-basic). |
+| `401` | l'un des messages ci-dessus, sur une lecture | Le serveur tourne avec `--anonymous-read=false` : les lectures exigent aussi des identifiants. | Envoyez les mêmes identifiants que pour publier. Consultez [Protéger les lectures](../operations/security.md#protéger-les-lectures). |
 
 ## Noms
 

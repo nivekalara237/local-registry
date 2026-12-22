@@ -40,18 +40,19 @@ Events:
 
 | `event` | When | Other fields |
 | --- | --- | --- |
-| `auth_failed` | `401` or `403` on an upload route | `method`, `path`, `status`, `error`, `authorization_sent` |
-| `upload` | A file is accepted into staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, `token_id` |
-| `upload_refused` | A file is refused after authentication | `product`, `version`, `name`, `status`, `error`, `token_id` |
-| `publish` | A version is published | `product`, `version`, `latest`, `files`, `token_id` |
-| `publish_refused` | A publish is refused after authentication | `product`, `version`, `status`, `error`, `token_id` |
+| `auth_failed` | `401` or `403` on an upload route, or on a read with `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent` |
+| `upload` | A file is accepted into staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, caller |
+| `upload_refused` | A file is refused after authentication | `product`, `version`, `name`, `status`, `error`, caller |
+| `publish` | A version is published | `product`, `version`, `latest`, `files`, caller |
+| `publish_refused` | A publish is refused after authentication | `product`, `version`, `status`, `error`, caller |
 | `staging_purged` | The purge removed a staged version | `product`, `version`, `files`, `bytes`, `idle` |
 | `tmp_purged` | The purge removed temporary files: local ones, and the upload parts of a bucket | `files` |
 | `orphan_purged` | The purge removed, from an object storage, the files of a publication interrupted before its `release.json` | `product`, `version`, `files`, `bytes`, `idle` |
 
 - `files` of a `publish` event lists `{name, size, sha256}` for every published file, including the files the server writes: the rewritten `artifacts.json`, `artifacts.goreleaser.json`, `release.json` and a generated `checksums.txt`.
 - For a `500`, `error` holds the real cause. The client only received `internal error`.
-- `authorization_sent` tells a missing header apart from a wrong token.
+- `authorization_sent` tells a missing header apart from wrong credentials.
+- The caller is `token_id` for the upload token (the first 12 hex digits of its sha256), or `principal` for a user of `auth.type: basic`, such as `"principal":"basic:alice"`. Never a secret.
 
 Example lines:
 
@@ -67,7 +68,7 @@ Example lines:
 LOG=/srv/registry/bin.local/audit.log
 
 # Every publication: when, what, from where
-jq -r 'select(.event=="publish") | "\(.time) \(.product)/\(.version) latest=\(.latest) by \(.token_id) from \(.remote)"' $LOG
+jq -r 'select(.event=="publish") | "\(.time) \(.product)/\(.version) latest=\(.latest) by \(.principal // .token_id) from \(.remote)"' $LOG
 
 # Failed authentications, by source address
 jq -r 'select(.event=="auth_failed") | .forwarded_for // .remote' $LOG | sort | uniq -c | sort -rn

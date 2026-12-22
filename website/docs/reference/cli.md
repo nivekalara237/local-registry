@@ -58,6 +58,7 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Address clients reach the server at, such as `https://registry.corp.example` (a path prefix is allowed). Makes the download URLs the server writes absolute. Empty: relative URLs. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false`: generate a random upload token at startup when none is configured. |
 | `--debug` | `LOCAL_REGISTRY_DEBUG` | `false` | Write debug messages on standard error: storage operations, upload and download progress. Never in the audit log. See [Monitoring](../operations/monitoring.md#debug-output). |
+| `--anonymous-read` | `LOCAL_REGISTRY_ANONYMOUS_READ` | `true` | `false`: every route needs the credentials of a publisher, except `/healthz`, `/livez`, `/capabilities` and `/registry/json-schema`. See [Protect the reads](../operations/security.md#protect-the-reads). |
 | `--disable-ui` | `LOCAL_REGISTRY_DISABLE_UI` | `false` | `true`: do not start the web interface, even in the `-ui` build. The other interface settings are only in the [configuration file](#web-interface-and-cors). |
 | `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Where the published versions are stored: `disk` (the asset path) or `s3` (a bucket). |
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` for `disk` | Where uploads wait for their publication: `local` (the asset path) or `remote` (the storage of `storage-type`). `remote` needs an object storage. |
@@ -70,7 +71,7 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 | `--storage-s3-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_ENDPOINT` | AWS | Endpoint of an S3-compatible store, such as `http://minio:9000`. |
 | `--storage-s3-public-endpoint` | `LOCAL_REGISTRY_STORAGE_S3_PUBLIC_ENDPOINT` | `storage-s3-endpoint` | Endpoint written in signed URLs, when clients reach the bucket at another address than the server (`http://minio:9000` inside Docker, `https://files.example.com` outside). |
 | `--storage-s3-path-style` | `LOCAL_REGISTRY_STORAGE_S3_PATH_STYLE` | `false` | `true`: address the bucket as `<endpoint>/<bucket>` (MinIO and some compatible stores). |
-| *(no flag)* | `LOCAL_REGISTRY_UPLOAD_TOKEN` | — | Upload token; config key `upload-token`. Empty: upload is disabled (`403`). |
+| *(no flag)* | `LOCAL_REGISTRY_UPLOAD_TOKEN` | — | Upload token; config key `auth.token.value` (or `upload-token`). Empty, without Basic users: upload is disabled (`403`). |
 
 The quotas are explained in [Quotas and staging](../operations/quotas-and-staging.md).
 
@@ -119,7 +120,7 @@ A server-only binary ignores the `ui.*` settings, apart from checking their form
 
 ## Configuration file
 
-The same keys as the flags, plus `upload-token`, and the nested `ui` and `cors` keys above. An unknown key, such as a typo, is refused.
+The same keys as the flags, plus the nested `ui`, `cors` and `auth` keys, and `upload-token`. An unknown key, such as a typo, is refused.
 
 ```yaml
 # /etc/local-registry/config.yaml (chmod 600: it holds the token)
@@ -132,21 +133,37 @@ public-url: https://registry.corp.example:8443
 max-version-mb: 4096
 staging-ttl: 48h
 audit-log: /var/log/local-registry/audit.log
-upload-token: change-me
+auth:
+  token:
+    value: change-me
 ui:
   public-url: https://ui.corp.example
   api-url: https://registry.corp.example:8443
 ```
 
+## Authentication
+
+Only the configuration file holds the `auth` section, apart from the token, which `LOCAL_REGISTRY_UPLOAD_TOKEN` may also give.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `auth.type` | `token` | `token`: the upload token only. `basic`: the users below, plus the token when one is set. `jwt`, `oidc` and `ldap` are not implemented yet. |
+| `auth.token.value` | — | The upload token. Recommended over `upload-token`, which stays as a shortcut and may be deprecated. |
+| `auth.basic.users` | — | List of `username`, `password` (base64, see below) and `scopes` (a list, or `read,publish`). `${VAR}` is expanded in `password`. |
+| `auth.basic.file` | — | Users file: `.csv` (`username,password,scopes`), `.json` or `.yaml`. `${VAR}` is expanded. |
+| `auth.jwt`, `auth.oidc`, `auth.ldap` | — | Accepted, not read: prepared for later. |
+
+A Basic password is stored **encoded in base64, not hashed**: `printf '%s' 'the-password' | base64`. See [Users (Basic authentication)](../operations/security.md#users-basic-authentication).
+
 ## Upload token
 
-The token is read from `LOCAL_REGISTRY_UPLOAD_TOKEN`, else from the `upload-token` key. There is no `--upload-token` flag: it would show in the process list.
+The token is read from `LOCAL_REGISTRY_UPLOAD_TOKEN`, else from `auth.token.value`, else from the `upload-token` key. There is no `--upload-token` flag: it would show in the process list.
 
 | Situation | Effect |
 | --- | --- |
-| No token | Upload routes answer `403`. Startup prints `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled` on stderr. |
-| Token in a file other users can read | Startup warns `warning: <file> holds the upload token but is readable by other users (mode <mode>): chmod 600 <file>`. |
-| Token set, server listening on a non-loopback address without TLS | Startup warns `warning: upload is enabled on <address> without TLS: the token travels in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)` and starts anyway, for a TLS reverse proxy. |
+| No token, no Basic users | Upload routes answer `403`. Startup prints `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled` on stderr. |
+| Token or passwords in a file other users can read | Startup warns `warning: <file> holds the upload token or passwords but is readable by other users (mode <mode>): chmod 600 <file>` (`holds passwords` for a users file). |
+| Token or users set, server listening on a non-loopback address without TLS | Startup warns `warning: upload is enabled on <address> without TLS: the token or the passwords travel in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)` and starts anyway, for a TLS reverse proxy. |
 
 The token is never printed nor logged. Logs and the audit log show its `token_id`: the first 12 hex digits of its sha256.
 
@@ -197,6 +214,7 @@ public-url              https://registry.corp.example        config file
 disable-generate-token  true                                default
 upload-token            set (token_id e2186dbdb1bb)         config file
 debug                   false                               default
+anonymous-read          true                                default
 storage-type            disk                                default
 storage-staging         local                               default
 storage-bucket          -                                   default
@@ -216,10 +234,11 @@ ui.base-path            /                                   default
 ui.public-url           -                                   default
 ui.api-url              -                                   default
 cors.allowed-origins    -                                   default
+auth.type               token                               default
 mode                    server-only                         this binary holds no web interface
 ```
 
-`-` means empty. The last line, `mode`, says whether the web interface starts (`with-ui`) or not (`server-only`), and why. In the `-ui` build, `ui.public-url`, `ui.api-url` and `cors.allowed-origins` show the values computed from the defaults. `upload-token` reads `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only`, or `set (token_id …); generation skipped`. The token itself is never printed.
+`-` means empty. The last line, `mode`, says whether the web interface starts (`with-ui`) or not (`server-only`), and why. In the `-ui` build, `ui.public-url`, `ui.api-url` and `cors.allowed-origins` show the values computed from the defaults. `upload-token` reads `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only`, or `set (token_id …); generation skipped`. The token itself is never printed. Its source may read `config file (auth.token.value)`. With `auth.type: basic`, `auth.basic.users` lists the user names (`2: alice, bob`) and `auth.basic.file` the users file; a section `auth.jwt`, `auth.oidc` or `auth.ldap` shows `set, not read: not implemented yet`. No password is printed.
 
 ## Configuration errors
 
@@ -257,6 +276,9 @@ Any error stops the program before it starts, with exit code `2`, `Error: <messa
 | `ui.api-url "<url>" must be an http or https URL with no user, query or fragment, …` | Invalid API address. |
 | `cors.allowed-origins: "<origin>" must be an origin such as https://ui.example.com: …` | `*`, a path, or a missing scheme. |
 | `config file <file>: unknown setting "<key>"` | Unknown key in the file. |
+| `upload-token and auth.token.value are both set in the configuration file: keep auth.token.value` | Two tokens in the same file. |
+| `auth: <reason>` | An invalid `auth` section: an unknown key (such as `password_hash` in a user), `auth.type "<x>"` unknown or `not implemented yet`, `basic: no user configured`, `user "<name>" is defined twice`, `username "<name>" contains ':'`, `the password of user "<name>" is not standard base64`, or a users file missing, unreadable or of unknown extension. |
+| `anonymous-read=false needs credentials to read with: …` | Nobody could read: set a token or Basic users. |
 | `config file <file>: <reason>` | File missing, unreadable, or invalid YAML. |
 | `unknown flag: --<x>`, `unexpected argument "<x>" for "local-registry serve"`, `unknown command "<x>" for "local-registry"` | Command-line error. |
 

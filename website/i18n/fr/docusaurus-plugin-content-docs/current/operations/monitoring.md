@@ -17,7 +17,7 @@ curl -fsS http://localhost:8077/healthz
 {"status":"ok"}
 ```
 
-`/healthz` répond `200` dès que le serveur accepte des requêtes. Il ne demande pas de token et ne lit rien sur le disque. Utilisez-le comme sonde de vie et de disponibilité, comme `HEALTHCHECK` Docker (intégré à l'image), ou comme contrôle du load balancer. L'[interface web](./web-interface.md) a son propre `/healthz` sur son port (`3000`) ; une requête réussie de l'interface (ses fichiers, sa sonde) n'est journalisée qu'au niveau debug.
+`/healthz` répond `200` dès que le serveur accepte des requêtes. Il ne demande pas de token, même avec `--anonymous-read=false`, et ne lit rien sur le disque. `/livez` donne la même réponse, sous le nom qu'utilise Kubernetes. Utilisez-le comme sonde de vie et de disponibilité, comme `HEALTHCHECK` Docker (intégré à l'image), ou comme contrôle du load balancer. L'[interface web](./web-interface.md) a son propre `/healthz` sur son port (`3000`) ; une requête réussie de l'interface (ses fichiers, sa sonde) n'est journalisée qu'au niveau debug.
 
 Une sonde réussie n'écrit pas de ligne de log de requête : une sonde chaque seconde n'inonde pas les logs. Elle apparaît avec `--debug`, et une sonde en échec est toujours loguée.
 

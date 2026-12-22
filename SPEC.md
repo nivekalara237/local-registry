@@ -199,7 +199,7 @@ Every key **MUST** be present. A value that is unknown is `null`, never a missin
 | `tag`, `previousTag`, `commit`, `builtAt` | string or null | `tag`, `previous_tag`, `commit` and `date` of `metadata.json`; `null` without it or when empty |
 | `prerelease` | boolean | `version` is a semantic version with a pre-release part (`v1.5.0-rc.1`) |
 | `publishedAt` | string | time of publication, UTC, RFC 3339 |
-| `publishedBy` | string | `token_id` of the upload token: the first 12 hex digits of its sha256. Never the token. |
+| `publishedBy` | string | Who published the version. With the upload token: its `token_id`, the first 12 hex digits of its sha256, never the token. With a user: `<method>:<user name>`, such as `basic:alice`. |
 | `deprecated` | boolean or string | `deprecated` of `registry.yaml` |
 | `securityUpdates` | boolean | `true` when a note of `changes` has kind `security` |
 | `changes[]` | `{kind, description}` | from `CHANGELOG.md` (section 4); `kind` is `added`, `changed`, `deprecated`, `removed`, `fixed` or `security` |

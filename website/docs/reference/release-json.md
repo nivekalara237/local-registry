@@ -90,7 +90,7 @@ To find a file, look in `artifacts`. Each entry describes a file and gives its d
 | `commit` | string or null | `commit` of `metadata.json`. |
 | `builtAt` | string or null | `date` of `metadata.json`, as GoReleaser wrote it. |
 | `publishedAt` | string | Server clock at publish, UTC, RFC 3339. |
-| `publishedBy` | string | `token_id` of the upload token: the first 12 hex digits of its sha256, never the token. |
+| `publishedBy` | string | Who published the version. With the upload token: its `token_id`, the first 12 hex digits of its sha256, never the token. With a user: `<method>:<user name>`, such as `basic:alice`. |
 | `deprecated` | boolean or string | `deprecated` of `registry.yaml`: `false`, `true` or a message. |
 | `securityUpdates` | boolean | `true` when one of `changes` has kind `security`. |
 | `changes` | list | Release notes from `CHANGELOG.md`, in order; `[]` without it. See [CHANGELOG.md](./changelog-format.md). |

@@ -55,6 +55,9 @@ type (
 // ErrNotFound makes an AddRouteE handler answer 404.
 var ErrNotFound = core.ErrNotFound
 
+// PublicPaths answer without credentials even when UploadConfig.ProtectReads is set.
+var PublicPaths = endpoints.PublicPaths
+
 // APIVersion versions every document of the standard.
 const APIVersion = endpoints.APIVersion
 

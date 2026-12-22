@@ -22,11 +22,11 @@ flowchart LR
 > [!IMPORTANT]
 > A forgotten `LOCAL_REGISTRY_*` variable silently wins over the file. The container image sets `LOCAL_REGISTRY_ASSET_PATH`, `LOCAL_REGISTRY_ADDRESS` and `LOCAL_REGISTRY_PORT`: in a container, set those three through the environment, not the file.
 
-The upload token is the only setting with no flag, because a flag would show the secret in `ps`. It comes from `LOCAL_REGISTRY_UPLOAD_TOKEN`, else from the `upload-token` key of the file.
+The upload token is the only setting with no flag, because a flag would show the secret in `ps`. It comes from `LOCAL_REGISTRY_UPLOAD_TOKEN`, else from `auth.token.value` in the file, else from its `upload-token` key. Prefer `auth.token.value`: `upload-token` may be deprecated.
 
 ## Configuration file
 
-The file is YAML, with the same keys as the flags, plus `upload-token`. The server reads no file unless you pass `--config` or `LOCAL_REGISTRY_CONFIG`.
+The file is YAML, with the same keys as the flags, plus the `auth`, `ui` and `cors` sections, and `upload-token`. The server reads no file unless you pass `--config` or `LOCAL_REGISTRY_CONFIG`.
 
 ```yaml
 # /etc/local-registry/config.yaml (mode 0600: it holds the token)
@@ -39,13 +39,19 @@ public-url: https://registry.corp.example:8443
 max-version-mb: 4096
 staging-ttl: 48h
 audit-log: /var/log/local-registry/audit.log
-upload-token: replace-with-the-output-of-openssl-rand-hex-32
+auth:
+  type: token                 # or basic: see Security
+  token:
+    value: replace-with-the-output-of-openssl-rand-hex-32
 ```
+
+Only the file holds the `auth` section: the authentication method (`auth.type`), the token, and the users of Basic authentication. See [Authentication methods](security.md#authentication-methods) and [Users (Basic authentication)](security.md#users-basic-authentication).
 
 The file is checked strictly:
 
 - **Unknown keys are refused**, with the exit code `2`: a typo such as `max-verion-mb` stops the server instead of being ignored. Nested keys are refused too.
-- **A token in a file other users can read** starts the server with a warning: `warning: <file> holds the upload token but is readable by other users (mode -rw-r--r--): chmod 600 <file>`.
+- **A token or passwords in a file other users can read** start the server with a warning: `warning: <file> holds the upload token or passwords but is readable by other users (mode -rw-r--r--): chmod 600 <file>`. The same goes for a users file (`holds passwords`).
+- **`upload-token` and `auth.token.value` in the same file** stop the server: keep `auth.token.value`.
 - **Values are typed.** `port: abc` or `staging-ttl: 2 days` stop the server with a clear message, instead of becoming `0`.
 
 ### Paths
@@ -108,7 +114,9 @@ storage-s3-path-style   false                               default
 | `port` | `8077` | `0` picks a free port: useful in tests only. |
 | `tls-cert`, `tls-key` | none | Both or neither. With them, the server speaks HTTPS only. Without them, put a TLS reverse proxy in front. See [Security](security.md). |
 | `public-url` | none | The address clients use, such as `https://registry.corp.example`. It makes download URLs absolute. Set it whenever the server sits behind a proxy or another host name. `artifacts.json` and `release.json` are written at publish time, so they change only for versions published after you set it; `POST /releases/…` uses it at once. |
-| `upload-token` | none | Without it, the registry is read-only: upload routes answer `403`. |
+| `auth.token.value` (or `upload-token`) | none | Without it, and without Basic users, the registry is read-only: upload routes answer `403`. |
+| `auth.type` | `token` | `basic` adds users with a password. See [Security](security.md#users-basic-authentication). |
+| `anonymous-read` | `true` | `false` makes every read need credentials. Set it for confidential releases. See [Protect the reads](security.md#protect-the-reads). |
 | `audit-log` | `<asset-path>/bin.local/audit.log` | Move it to your log volume if you collect logs there. It cannot be placed in a public tree. See [Audit log](audit-log.md). |
 | Quotas and `staging-ttl` | see [Quotas and staging](quotas-and-staging.md) | Protect the disk from oversized or abandoned uploads. |
 

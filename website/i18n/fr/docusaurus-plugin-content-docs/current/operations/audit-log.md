@@ -40,17 +40,18 @@ Chaque ligne a ces champs :
 
 | `event` | Quand | Autres champs |
 | --- | --- | --- |
-| `auth_failed` | `401` ou `403` sur une route d'upload | `method`, `path`, `status`, `error`, `authorization_sent` |
-| `upload` | Un fichier est accepté en staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, `token_id` |
-| `upload_refused` | Un fichier est refusé après authentification | `product`, `version`, `name`, `status`, `error`, `token_id` |
-| `publish` | Une version est publiée | `product`, `version`, `latest`, `files`, `token_id` |
-| `publish_refused` | Une publication est refusée après authentification | `product`, `version`, `status`, `error`, `token_id` |
+| `auth_failed` | `401` ou `403` sur une route d'upload, ou sur une lecture avec `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent` |
+| `upload` | Un fichier est accepté en staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, appelant |
+| `upload_refused` | Un fichier est refusé après authentification | `product`, `version`, `name`, `status`, `error`, appelant |
+| `publish` | Une version est publiée | `product`, `version`, `latest`, `files`, appelant |
+| `publish_refused` | Une publication est refusée après authentification | `product`, `version`, `status`, `error`, appelant |
 | `staging_purged` | La purge a retiré une version en staging | `product`, `version`, `files`, `bytes`, `idle` |
 | `tmp_purged` | La purge a retiré des fichiers temporaires : les fichiers locaux, et les envois partiels d'un bucket | `files` |
 | `orphan_purged` | La purge a retiré, d'un stockage objet, les fichiers d'une publication interrompue avant son `release.json` | `product`, `version`, `files`, `bytes`, `idle` |
 
 - `files` d'un événement `publish` liste `{name, size, sha256}` pour chaque fichier publié, y compris ceux qu'écrit le serveur : le `artifacts.json` réécrit, `artifacts.goreleaser.json`, `release.json` et un `checksums.txt` généré.
 - Pour un `500`, `error` contient la vraie cause. Le client n'a reçu que `internal error`.
+- L'appelant est `token_id` pour le token d'upload (les 12 premiers chiffres hexadécimaux de son sha256), ou `principal` pour un utilisateur de `auth.type: basic`, par exemple `"principal":"basic:alice"`. Jamais un secret.
 - `authorization_sent` distingue un en-tête absent d'un token faux.
 
 Exemples de lignes :
@@ -67,7 +68,7 @@ Exemples de lignes :
 LOG=/srv/registry/bin.local/audit.log
 
 # Chaque publication : quand, quoi, d'où
-jq -r 'select(.event=="publish") | "\(.time) \(.product)/\(.version) latest=\(.latest) by \(.token_id) from \(.remote)"' $LOG
+jq -r 'select(.event=="publish") | "\(.time) \(.product)/\(.version) latest=\(.latest) by \(.principal // .token_id) from \(.remote)"' $LOG
 
 # Authentifications échouées, par adresse source
 jq -r 'select(.event=="auth_failed") | .forwarded_for // .remote' $LOG | sort | uniq -c | sort -rn

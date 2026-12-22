@@ -91,7 +91,7 @@ Pour retrouver un fichier, cherchez-le dans `artifacts`. Chaque entrée décrit 
 | `commit` | chaîne ou null | `commit` de `metadata.json`. |
 | `builtAt` | chaîne ou null | `date` de `metadata.json`, telle que GoReleaser l'a écrite. |
 | `publishedAt` | chaîne | Horloge du serveur à la publication, UTC, RFC 3339. |
-| `publishedBy` | chaîne | `token_id` du jeton de dépôt : les 12 premiers chiffres hexadécimaux de son sha256, jamais le jeton. |
+| `publishedBy` | chaîne | Qui a publié la version. Avec le jeton de dépôt : son `token_id`, les 12 premiers chiffres hexadécimaux de son sha256, jamais le jeton. Avec un utilisateur : `<méthode>:<nom d'utilisateur>`, par exemple `basic:alice`. |
 | `deprecated` | booléen ou chaîne | `deprecated` de `registry.yaml` : `false`, `true` ou un message. |
 | `securityUpdates` | booléen | `true` quand une des `changes` est de type `security`. |
 | `changes` | liste | Notes de version tirées de `CHANGELOG.md`, dans l'ordre ; `[]` sans lui. Consultez [CHANGELOG.md](./changelog-format.md). |
