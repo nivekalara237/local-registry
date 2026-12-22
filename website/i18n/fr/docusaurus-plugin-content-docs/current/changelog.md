@@ -15,6 +15,7 @@ Cette page liste les changements de local-registry qui comptent pour ceux qui l'
 - **`--anonymous-read=false`** : toute lecture exige des identifiants, sauf `/healthz`, `/livez`, `/capabilities` et `/registry/json-schema`. Les lectures restent publiques par défaut. Consultez [Protéger les lectures](operations/security.md#protéger-les-lectures).
 - **`GET /livez`** : la sonde de vie sous son nom Kubernetes, même réponse que `/healthz`.
 - **CORS** : une page d'une origine autorisée peut envoyer `Authorization` sur les lectures, et lire `WWW-Authenticate`. Elle ne peut toujours pas envoyer de fichiers.
+- **Sessions de connexion** (`auth.session.enable`, désactivées par défaut) : l'interface web se connecte une fois sur `POST /auth/session` et lit avec un cookie `HttpOnly` ; `DELETE /auth/session` déconnecte. Le cookie n'authentifie jamais une écriture. Les sessions sont gardées en mémoire. `GET /capabilities` gagne `auth.schemes` et `auth.session`. Consultez [Sessions de connexion](operations/security.md#sessions-de-connexion).
 - **`GET /whoami`** : l'appelant authentifié (`method`, `name`, `subject`), toujours derrière des identifiants et sans effet ; les clients y vérifient leurs identifiants. `whoami` est un nom de produit réservé. Consultez [Qui suis-je](reference/api/index.md#qui-suis-je).
 
 ### Modifié

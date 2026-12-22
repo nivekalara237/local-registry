@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -14,11 +15,47 @@ type AuthConfig struct {
 	Type  AuthMethod  `json:"type,omitempty" yaml:"type,omitempty"`
 	Token TokenConfig `json:"token,omitzero" yaml:"token,omitempty"`
 	Basic BasicConfig `json:"basic,omitzero" yaml:"basic,omitempty"`
+	// Session lets a browser log in once and read with a cookie (off by default).
+	Session SessionConfig `json:"session,omitzero" yaml:"session,omitempty"`
 	// The settings of the methods not implemented yet are accepted, so a configuration can be
 	// prepared in advance, but they are not read.
 	JWT  map[string]any `json:"jwt,omitempty" yaml:"jwt,omitempty"`
 	OIDC map[string]any `json:"oidc,omitempty" yaml:"oidc,omitempty"`
 	LDAP map[string]any `json:"ldap,omitempty" yaml:"ldap,omitempty"`
+}
+
+// Default limits of the login sessions, when SessionConfig leaves them at zero.
+const (
+	DefaultSessionIdleTimeout     = time.Hour
+	DefaultSessionAbsoluteTimeout = 24 * time.Hour
+	DefaultSessionMaxPerUser      = 10
+)
+
+// SessionConfig is auth.session: login sessions of the web interface. A browser logs in once
+// with its credentials and then reads with an HttpOnly cookie; the cookie never authenticates
+// a write. The sessions are kept in memory: a restart logs everybody out.
+type SessionConfig struct {
+	Enable bool `json:"enable,omitempty" yaml:"enable,omitempty"`
+	// IdleTimeout ends a session unused for that long.
+	IdleTimeout time.Duration `json:"idle-timeout,omitempty" yaml:"idle-timeout,omitempty"`
+	// AbsoluteTimeout ends a session that long after the login, however active.
+	AbsoluteTimeout time.Duration `json:"absolute-timeout,omitempty" yaml:"absolute-timeout,omitempty"`
+	// MaxPerUser caps the sessions of one caller; a new login drops the oldest beyond it.
+	MaxPerUser int `json:"max-per-user,omitempty" yaml:"max-per-user,omitempty"`
+}
+
+// WithDefaults replaces the zero limits by their defaults.
+func (cfg SessionConfig) WithDefaults() SessionConfig {
+	if cfg.IdleTimeout <= 0 {
+		cfg.IdleTimeout = DefaultSessionIdleTimeout
+	}
+	if cfg.AbsoluteTimeout <= 0 {
+		cfg.AbsoluteTimeout = DefaultSessionAbsoluteTimeout
+	}
+	if cfg.MaxPerUser <= 0 {
+		cfg.MaxPerUser = DefaultSessionMaxPerUser
+	}
+	return cfg
 }
 
 // TokenConfig holds the upload token (auth.type token, or alongside basic).

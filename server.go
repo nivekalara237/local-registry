@@ -275,18 +275,36 @@ func (s *LocalRegistryServer) Serve() {
 // page can never upload, even with a token. A page may send Authorization, to read a server
 // with --anonymous-read=false or call /whoami, and read WWW-Authenticate on a 401. Requests
 // from other origins pass unchanged.
-func corsMiddleware(origins []string, next http.Handler) http.Handler {
-	if len(origins) == 0 {
+//
+// With loginSessions (auth.session.enable), the allowed origins may also send cookies
+// (Access-Control-Allow-Credentials) and X-Requested-With, log in and out on
+// endpoints.SessionPath, and read Retry-After. A login or logout from any other origin, and not
+// from the server's own, is refused with 403 (login CSRF). Without loginSessions, nothing changes.
+func corsMiddleware(origins []string, loginSessions bool, next http.Handler) http.Handler {
+	if len(origins) == 0 && !loginSessions {
 		return next
 	}
 	allowed := make(map[string]bool, len(origins))
 	for _, o := range origins {
 		allowed[o] = true
 	}
+	allowHeaders, exposeHeaders := "Authorization, Range, If-None-Match, If-Modified-Since", "Link, Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified, WWW-Authenticate"
+	if loginSessions {
+		allowHeaders += ", " + endpoints.UIRequestHeader
+		exposeHeaders += ", Retry-After"
+	}
+	// isSessionRoute reports whether a request of method to path logs in or out.
+	isSessionRoute := func(method, path string) bool {
+		return loginSessions && path == endpoints.SessionPath && (method == http.MethodPost || method == http.MethodDelete)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if origin == "" {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if isSessionRoute(r.Method, r.URL.Path) && !allowed[origin] && origin != ownOrigin(r) {
+			core.WriteError(w, r, core.Errorf(http.StatusForbidden, "origin %s may not log in: add it to cors.allowed-origins", origin))
 			return
 		}
 		h := w.Header()
@@ -298,23 +316,45 @@ func corsMiddleware(origins []string, next http.Handler) http.Handler {
 		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 			h.Add("Vary", "Access-Control-Request-Method")
 			h.Add("Vary", "Access-Control-Request-Headers")
-			switch r.Header.Get("Access-Control-Request-Method") {
-			case http.MethodGet, http.MethodHead:
+			switch requested := r.Header.Get("Access-Control-Request-Method"); {
+			case requested == http.MethodGet || requested == http.MethodHead:
 				h.Set("Access-Control-Allow-Origin", origin)
 				h.Set("Access-Control-Allow-Methods", "GET, HEAD")
-				h.Set("Access-Control-Allow-Headers", "Authorization, Range, If-None-Match, If-Modified-Since")
+				h.Set("Access-Control-Allow-Headers", allowHeaders)
 				h.Set("Access-Control-Max-Age", "600")
+				if loginSessions {
+					h.Set("Access-Control-Allow-Credentials", "true")
+				}
+			case isSessionRoute(requested, r.URL.Path):
+				h.Set("Access-Control-Allow-Origin", origin)
+				h.Set("Access-Control-Allow-Methods", "POST, DELETE")
+				h.Set("Access-Control-Allow-Headers", "Authorization, "+endpoints.UIRequestHeader)
+				h.Set("Access-Control-Max-Age", "600")
+				h.Set("Access-Control-Allow-Credentials", "true")
 			}
 			// Without Access-Control-Allow-Origin, the browser refuses the request.
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || isSessionRoute(r.Method, r.URL.Path) {
 			h.Set("Access-Control-Allow-Origin", origin)
-			h.Set("Access-Control-Expose-Headers", "Link, Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified, WWW-Authenticate")
+			h.Set("Access-Control-Expose-Headers", exposeHeaders)
+			if loginSessions {
+				h.Set("Access-Control-Allow-Credentials", "true")
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// ownOrigin is the origin of the server as r reached it, such as http://localhost:8077: the
+// web interface served by the API itself logs in from there.
+func ownOrigin(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
 }
 
 // endpoint is one HTTP server and the address it is bound to.
@@ -335,7 +375,7 @@ func (s *LocalRegistryServer) ServeContext(ctx context.Context) error {
 	servers := []endpoint{{
 		name: "api",
 		server: &http.Server{
-			Handler:           logMiddleware(corsMiddleware(s.corsOrigins, s.reg.Handler())),
+			Handler:           logMiddleware(corsMiddleware(s.corsOrigins, s.uploadCfg != nil && s.uploadCfg.LoginSessionsEnabled(), s.reg.Handler())),
 			ReadHeaderTimeout: 5 * time.Second,
 			// No ReadTimeout nor WriteTimeout: logMiddleware sets a write deadline per request,
 			// and the upload routes move both deadlines for their 30 min.
@@ -379,6 +419,8 @@ func (s *LocalRegistryServer) ServeContext(ctx context.Context) error {
 		fmt.Printf("Web UI      : %s://%s\n", scheme, servers[1].ln.Addr())
 	}
 	fmt.Println("Start At    : " + time.Now().String())
+	fmt.Println("Storage : " + strings.ToUpper(s.reg.Layout.Store().Name()))
+	fmt.Println("Storage staging : " + strings.ToUpper(s.reg.Layout.Staging().Name()))
 	fmt.Println("Assets Path : " + s.reg.Layout.Root())
 	fmt.Println()
 
@@ -386,6 +428,13 @@ func (s *LocalRegistryServer) ServeContext(ctx context.Context) error {
 		purgeCtx, stopPurge := context.WithCancel(ctx)
 		defer stopPurge()
 		go regfs.RunPurger(purgeCtx, s.reg, s.uploadCfg.StagingTTL, s.uploadCfg.SessionTTL)
+	}
+	if len(s.reg.Background) > 0 {
+		backgroundCtx, stopBackground := context.WithCancel(ctx)
+		defer stopBackground()
+		for _, task := range s.reg.Background {
+			go task(backgroundCtx)
+		}
 	}
 	return serveAll(ctx, servers, s.tlsConfig != nil)
 }

@@ -78,6 +78,8 @@ type AbstractBackend interface {
 
 	// Caps tells what the backend supports natively.
 	Caps() Capabilities
+
+	Name() string
 }
 
 // Described is an Object that carries the Info of its key, read when it was opened: serving it

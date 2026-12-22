@@ -20,7 +20,8 @@ const authTokenKey = "auth.token.value"
 
 // authFileKeys are the auth settings: only a configuration file holds them, apart from the
 // upload token, which LOCAL_REGISTRY_UPLOAD_TOKEN may also give.
-var authFileKeys = []string{"auth.type", authTokenKey, "auth.basic.users", "auth.basic.file"}
+var authFileKeys = []string{"auth.type", authTokenKey, "auth.basic.users", "auth.basic.file",
+	"auth.session.enable", "auth.session.idle-timeout", "auth.session.absolute-timeout", "auth.session.max-per-user"}
 
 // authPreparedMethods are the methods not implemented yet: their sections are accepted, with any
 // key, so a configuration can be written in advance, but they are not read.
@@ -97,9 +98,18 @@ func validateAuth(a *arguments) error {
 	if _, err := provider.New(cfg); err != nil {
 		return usagef("auth: %v", err)
 	}
+	hasCredentials := a.uploadToken != "" || a.generateToken || hasUsers(*a)
 	// Nobody could read: a token, generated or not, or users must exist.
-	if a.protectReads && a.uploadToken == "" && !a.generateToken && !hasUsers(*a) {
+	if a.protectReads && !hasCredentials {
 		return usagef("anonymous-read=false needs credentials to read with: set %s (or auth.token.value), or auth.type basic",
+			envName(tokenKey))
+	}
+	session := a.auth.Session
+	switch {
+	case session.IdleTimeout < 0 || session.AbsoluteTimeout < 0 || session.MaxPerUser < 0:
+		return usagef("auth.session: idle-timeout, absolute-timeout and max-per-user cannot be negative")
+	case session.Enable && !hasCredentials:
+		return usagef("auth.session.enable needs credentials to log in with: set %s (or auth.token.value), or auth.type basic",
 			envName(tokenKey))
 	}
 	return nil
@@ -154,6 +164,14 @@ func authRows(v *viper.Viper, a arguments) [][3]string {
 		rows = append(rows,
 			[3]string{"auth.basic.users", users, fileOrDefault("auth.basic.users")},
 			[3]string{"auth.basic.file", a.auth.Basic.File, fileOrDefault("auth.basic.file")})
+	}
+	if a.auth.Session.Enable {
+		session := a.auth.Session.WithDefaults()
+		rows = append(rows,
+			[3]string{"auth.session.enable", "true", fileOrDefault("auth.session.enable")},
+			[3]string{"auth.session.idle-timeout", session.IdleTimeout.String(), fileOrDefault("auth.session.idle-timeout")},
+			[3]string{"auth.session.absolute-timeout", session.AbsoluteTimeout.String(), fileOrDefault("auth.session.absolute-timeout")},
+			[3]string{"auth.session.max-per-user", fmt.Sprint(session.MaxPerUser), fileOrDefault("auth.session.max-per-user")})
 	}
 	for _, method := range authPreparedMethods {
 		if v.InConfig("auth." + method) {

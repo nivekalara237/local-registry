@@ -23,7 +23,7 @@ Une version publiée sans `--latest` est disponible par son numéro, mais ne cha
 
 ## Ensuite : sur le serveur
 
-Après publication, le changement se fait sur le serveur. L’API ne propose pas encore de route pour cette opération.
+Après publication, le changement se fait sur le serveur. <Soon /> L’API ne propose pas encore de route pour cette opération.
 
 La personne qui exploite le serveur copie les fichiers de la version choisie dans le dossier du produit.
 

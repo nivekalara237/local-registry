@@ -139,6 +139,8 @@ type uploader struct {
 	sessions *sessionRegistry
 	// authChain authenticates the write routes; empty, they answer 403.
 	authChain auth.Chain
+	// loginSessions are the login sessions of the web interface; nil when disabled.
+	loginSessions *loginSessions
 }
 
 // AddUploadRoutes registers the two-step upload of a release, and the download of its files:
@@ -156,7 +158,7 @@ type uploader struct {
 // It returns cfg with its defaults applied.
 func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 	cfg = cfg.WithDefaults()
-	zuploader := &uploader{reg: reg, cfg: cfg, sessions: newSessionRegistry(), authChain: newAuthChain(cfg)}
+	zuploader := &uploader{reg: reg, cfg: cfg, sessions: newSessionRegistry(), authChain: newAuthChain(cfg), loginSessions: newLoginSessions(cfg)}
 	// refusedWith audits and answers a request that failed after authentication; extra adds
 	// or replaces fields of the audit event.
 	refusedWith := func(w http.ResponseWriter, r *http.Request, event string, err error, extra map[string]any) {
@@ -179,15 +181,12 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 	}
 	zuploader.addSessionRoutes(refusedWith)
 	zuploader.addWhoAmIRoute()
+	zuploader.addLoginSessionRoutes()
 	if cfg.ProtectReads {
 		reg.Guard = zuploader.protectReads
 	}
 
-	reg.Mux.HandleFunc("PUT /{product}/artifacts/{version}/files/{name}", func(w http.ResponseWriter, r *http.Request) {
-		r, ok := zuploader.authenticate(w, r)
-		if !ok {
-			return
-		}
+	reg.Mux.HandleFunc("PUT /{product}/artifacts/{version}/files/{name}", zuploader.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		res, err := zuploader.putFile(w, r)
 		if err != nil {
 			refused(w, r, "upload_refused", err)
@@ -198,12 +197,8 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 			"size": res.Size, "sha256": res.Sha256, "replaced": res.replaced,
 		})
 		core.WriteJSON(w, http.StatusCreated, res)
-	})
-	reg.Mux.HandleFunc("POST /{product}/artifacts/{version}/publish", func(w http.ResponseWriter, r *http.Request) {
-		r, ok := zuploader.authenticate(w, r)
-		if !ok {
-			return
-		}
+	}))
+	reg.Mux.HandleFunc("POST /{product}/artifacts/{version}/publish", zuploader.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		res, err := zuploader.publish(w, r)
 		if err != nil {
 			refused(w, r, "publish_refused", err)
@@ -213,7 +208,7 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 			"product": res.Product, "version": res.Version, "latest": res.Latest, "files": res.records,
 		})
 		core.WriteJSON(w, http.StatusOK, res)
-	})
+	}))
 	reg.Mux.HandleFunc("GET /{product}/artifacts/{version}/files/{name}", serveReleaseFile(reg.Layout))
 	return cfg
 }
@@ -234,7 +229,10 @@ func newAuthChain(cfg UploadConfig) auth.Chain {
 	if cfg.Auth != nil {
 		authConfig = *cfg.Auth
 	}
+	// if cfg.Token != "" {
+	// 	authConfig.Type = "token"
 	authConfig.Token.Value = cfg.Token
+	// }
 	chain, err := provider.New(authConfig)
 	if err != nil {
 		// The command line validates the configuration first; fail closed: the writes answer 403.
@@ -242,6 +240,20 @@ func newAuthChain(cfg UploadConfig) auth.Chain {
 		return nil
 	}
 	return chain
+}
+
+// requireAuth runs next only for an authenticated caller, with the caller in the request
+// context; it answers 401 or 403 otherwise (see authenticate). Only the Authorization header is
+// accepted: a session cookie never authenticates a write, so a page of another site cannot
+// make the browser upload or publish (CSRF).
+func (s *uploader) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r, ok := s.authenticate(w, r)
+		if !ok {
+			return
+		}
+		next(w, r)
+	}
 }
 
 // authenticate checks the caller of a write request. It returns r with the caller in its
@@ -322,10 +334,16 @@ func publishedBy(r *http.Request) string {
 }
 
 // writeAuthError answers a refused authentication, with one WWW-Authenticate challenge per
-// accepted scheme on a 401.
+// accepted scheme on a 401. To the web interface in session mode, the only challenge is
+// Session: a Basic challenge would make the browser show its own login window.
 func (s *uploader) writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
 	var he *core.HTTPError
 	if errors.As(err, &he) && he.Status == http.StatusUnauthorized {
+		if s.loginSessions != nil && r.Header.Get(UIRequestHeader) == UIRequestValue {
+			w.Header().Set("WWW-Authenticate", sessionChallenge)
+			core.WriteError(w, r, err)
+			return
+		}
 		for _, challenge := range s.authChain.Challenges() {
 			w.Header().Add("WWW-Authenticate", challenge)
 		}

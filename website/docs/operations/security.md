@@ -29,7 +29,7 @@ The `auth` section of the [configuration file](configuration.md#configuration-fi
 
 The server picks the method from the scheme of the `Authorization` header. A `401` answer carries one `WWW-Authenticate` header per accepted scheme, so a client knows what to send.
 
-`jwt`, `oidc` and `ldap` are planned. Their sections are accepted in the file but not read, and `auth.type: jwt` (or `oidc`, `ldap`) stops the server with `not implemented yet`.
+<Soon /> `jwt`, `oidc` and `ldap` are planned. Their sections are accepted in the file but not read, and `auth.type: jwt` (or `oidc`, `ldap`) stops the server with `not implemented yet`.
 
 ## The upload token
 
@@ -110,7 +110,7 @@ auth:
 - `${VAR}` is replaced by the variable's value in `password` and `file`. An unset variable stops the server.
 - The users file is chosen by its extension: `.csv` (`username,password,scopes`, an optional header line, scopes in quotes: `alice,cGFzcw==,"read,publish"`), `.json` or `.yaml` (a list of users, with the same keys).
 - A user name is unique and has no `:`. A password that is not valid base64 stops the server.
-- `scopes` are recorded but not enforced yet: every user may publish and read.
+- <Soon /> `scopes` are recorded but not enforced yet: every user may publish and read.
 - `local-registry config` lists the user names, never a password.
 
 Clients send the plain password, in the standard header: `curl -u alice:the-password …`. The server encodes it and compares it with the stored value.
@@ -130,7 +130,33 @@ By default, anyone who reaches the server can read and download. With `--anonymo
 - Every authenticated caller may read, whatever its `scopes`.
 - A refused read gets `401` and an `auth_failed` event in the [audit log](audit-log.md).
 - The server refuses to start with `--anonymous-read=false` and no credentials at all (no token, no user).
-- The web interface sends no credentials yet: with `--anonymous-read=false`, it cannot read the API. The server already allows the `Authorization` header for its origin (CORS).
+- The web interface asks for credentials after a `401` and sends them on every request. With [login sessions](#login-sessions), it logs in once and reads with a cookie.
+
+## Login sessions
+
+With `auth.session.enable: true`, a browser logs in once on `POST /auth/session` and then reads with a cookie, instead of sending `Authorization` on every request. curl, localrectl and CI keep sending the header. Off by default: without it, nothing changes.
+
+```yaml
+auth:
+  type: basic
+  basic:
+    file: /etc/local-registry/users.yaml
+  session:
+    enable: true
+    idle-timeout: 1h        # ends a session unused for that long
+    absolute-timeout: 24h   # ends a session that long after the login, however active
+    max-per-user: 10        # a new login drops the oldest session beyond it
+```
+
+- **The cookie reads, never writes.** It authenticates `GET` and `HEAD` only, and the logout. Uploading and publishing always need the `Authorization` header, so a page of another site cannot make a browser publish.
+- **The cookie**: `__Host-lr_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, valid for `absolute-timeout`. A page script cannot read it. Each login gets a new random id (256 bits); the server keeps only its SHA-256.
+- **In memory**: a restart logs everybody out. Changing a password or the token also needs a restart, which ends every session.
+- **HTTPS required**: a login over plain http is refused (`400 sessions need https`), except on `localhost` and loopback addresses. Behind a TLS reverse proxy, the proxy must send `X-Forwarded-Proto: https`. Safari refuses `Secure` cookies on `http://localhost`: test with Chrome or Firefox, or over https.
+- **Password guessing**: after 5 failed logins within a minute from one address for one user, the login answers `429` with `Retry-After`, for 1 minute, then 2, 4… up to 15. Behind a reverse proxy, all clients share its address.
+- **Origins**: a login or logout from a page of another origin than `cors.allowed-origins` and the server's own is refused with `403`. See [CORS](#cors).
+- **Audit**: `session_login`, `session_login_failed`, `session_logout`, `session_expired`, with the `subject` and the `user_agent`; never the cookie. See [Audit log](audit-log.md).
+
+The routes are described in [Login session](../reference/api/index.md#login-session).
 
 ## HTTPS
 
@@ -168,7 +194,7 @@ The server logs the `X-Forwarded-For` header it receives, as `forwarded_for`, bu
 
 ## CORS
 
-By default, a web page of another origin cannot read the API. The server sends the CORS headers to the origins of `cors.allowed-origins` (configuration file), or, in the `-ui` build, to its own web interface. Only reads (`GET`, `HEAD`) are allowed, without cookies, with an `Authorization` header when reads are protected: the upload and publish routes never get these headers, so a web page cannot publish, even if it holds a token. `*` is refused. See [Web interface](./web-interface.md#cors).
+By default, a web page of another origin cannot read the API. The server sends the CORS headers to the origins of `cors.allowed-origins` (configuration file), or, in the `-ui` build, to its own web interface. Only reads (`GET`, `HEAD`) are allowed, without cookies, with an `Authorization` header when reads are protected: the upload and publish routes never get these headers, so a web page cannot publish, even if it holds a token. `*` is refused. With [login sessions](#login-sessions), these origins may also send the session cookie (`Access-Control-Allow-Credentials: true`) and log in and out on `/auth/session`. See [Web interface](./web-interface.md#cors).
 
 ## What is public on disk
 

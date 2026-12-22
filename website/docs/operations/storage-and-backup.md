@@ -11,7 +11,7 @@ This page explains where the files are and how to back them up or restore them. 
 
 ## Supported storage
 
-Published versions are kept on a disk, the default, or in an S3 bucket: `storage-type` chooses. Any store that speaks the S3 API can be used. The stores below are tested; those marked *Planned* are not supported or tested yet.
+Published versions are kept on a disk, the default, or in an S3 bucket: `storage-type` chooses. Any store that speaks the S3 API can be used. The stores below are tested; those marked <Soon /> are not supported or tested yet.
 
 <div className="storage-table">
 
@@ -23,18 +23,18 @@ Published versions are kept on a disk, the default, or in an S3 bucket: `storage
 | ![](../../static/img/storage/minio.svg) | **MinIO** | ![yes](../../static/img/storage/check.svg) | Manually | ![yes](../../static/img/storage/check.svg) |
 | ![](../../static/img/storage/rustfs.svg) | **RustFS** | ![yes](../../static/img/storage/check.svg) | Manually | ![yes](../../static/img/storage/check.svg) |
 | ![](../../static/img/storage/garage.svg) | **Garage** | ![yes](../../static/img/storage/check.svg) | Manually | ![yes](../../static/img/storage/check.svg) |
-| ![](../../static/img/storage/azure.svg) | **Azure Blob Storage** | Planned | | |
-| ![](../../static/img/storage/google-cloud-storage.svg) | **Google Cloud Storage** | Planned | | |
-| ![](../../static/img/storage/oracle.svg) | **Oracle Object Storage** | Planned | | |
-| ![](../../static/img/storage/alibabacloud.svg) | **Alibaba Cloud OSS** | Planned | | |
-| ![](../../static/img/storage/openstack.svg) | **OpenStack Swift** | Planned | | |
-| ![](../../static/img/storage/cloudflare.svg) | **Cloudflare R2** | Planned | | |
-| ![](../../static/img/storage/backblaze.svg) | **Backblaze B2** | Planned | | |
-| ![](../../static/img/storage/wasabi.svg) | **Wasabi** | Planned | | |
-| ![](../../static/img/storage/digitalocean.svg) | **DigitalOcean Spaces** | Planned | | |
-| ![](../../static/img/storage/ovh.svg) | **OVHcloud Object Storage** | Planned | | |
-| ![](../../static/img/storage/scaleway.svg) | **Scaleway Object Storage** | Planned | | |
-| ![](../../static/img/storage/hetzner.svg) | **Hetzner Object Storage** | Planned | | |
+| ![](../../static/img/storage/azure.svg) | **Azure Blob Storage** | <Soon /> | | |
+| ![](../../static/img/storage/google-cloud-storage.svg) | **Google Cloud Storage** | <Soon /> | | |
+| ![](../../static/img/storage/oracle.svg) | **Oracle Object Storage** | <Soon /> | | |
+| ![](../../static/img/storage/alibabacloud.svg) | **Alibaba Cloud OSS** | <Soon /> | | |
+| ![](../../static/img/storage/openstack.svg) | **OpenStack Swift** | <Soon /> | | |
+| ![](../../static/img/storage/cloudflare.svg) | **Cloudflare R2** | <Soon /> | | |
+| ![](../../static/img/storage/backblaze.svg) | **Backblaze B2** | <Soon /> | | |
+| ![](../../static/img/storage/wasabi.svg) | **Wasabi** | <Soon /> | | |
+| ![](../../static/img/storage/digitalocean.svg) | **DigitalOcean Spaces** | <Soon /> | | |
+| ![](../../static/img/storage/ovh.svg) | **OVHcloud Object Storage** | <Soon /> | | |
+| ![](../../static/img/storage/scaleway.svg) | **Scaleway Object Storage** | <Soon /> | | |
+| ![](../../static/img/storage/hetzner.svg) | **Hetzner Object Storage** | <Soon /> | | |
 
 </div>
 

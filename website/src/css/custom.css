@@ -39,3 +39,12 @@
 .storage-table img[alt='oui'] {
   height: 20px;
 }
+
+/* <Soon />: a feature not supported yet. */
+.soon-badge {
+  margin-right: 0.35rem;
+  vertical-align: 0.1em;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}

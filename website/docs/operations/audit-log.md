@@ -41,6 +41,10 @@ Events:
 | `event` | When | Other fields |
 | --- | --- | --- |
 | `auth_failed` | `401` or `403` on an upload route, or on a read with `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent` |
+| `session_login` | A browser logged in (`auth.session.enable`) | `subject`, `user_agent` |
+| `session_login_failed` | A login refused: `400`, `401`, `403`, `429` | `status`, `error`, `user_agent`, `username` (Basic) |
+| `session_logout` | A browser logged out | `subject`, `user_agent` |
+| `session_expired` | A request came with the cookie of an expired session | `subject`, `user_agent` |
 | `upload` | A file is accepted into staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, caller |
 | `upload_refused` | A file is refused after authentication | `product`, `version`, `name`, `status`, `error`, caller |
 | `publish` | A version is published | `product`, `version`, `latest`, `files`, caller |

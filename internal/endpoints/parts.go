@@ -730,7 +730,18 @@ func (s *uploader) capabilities() map[string]any {
 			"max_simple_file_size": s.cfg.MaxFileSize,
 		},
 		"downloads": map[string]any{"ranges": true, "mode": downloadMode},
+		"auth":      map[string]any{"schemes": s.loginSchemes(), "session": s.loginSessions != nil},
 	}
+}
+
+// loginSchemes are the accepted Authorization schemes in lower case, such as basic and bearer;
+// empty without authentication. The web interface builds its login form from them.
+func (s *uploader) loginSchemes() []string {
+	var schemes []string
+	for _, scheme := range s.schemes() {
+		schemes = append(schemes, strings.ToLower(scheme))
+	}
+	return schemes
 }
 
 // addSessionRoutes registers GET /capabilities and the routes of the upload sessions. refused
@@ -748,11 +759,7 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 	mux.HandleFunc("GET /capabilities", func(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, http.StatusOK, s.capabilities())
 	})
-	mux.HandleFunc("POST /{product}/artifacts/{version}/uploads", func(w http.ResponseWriter, r *http.Request) {
-		r, ok := s.authenticate(w, r)
-		if !ok {
-			return
-		}
+	mux.HandleFunc("POST /{product}/artifacts/{version}/uploads", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		response, session, err := s.openSession(w, r)
 		if err != nil {
 			refused(w, r, "upload_session_refused", err, nil)
@@ -763,36 +770,24 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			"parts_count": session.PartsCount, "upload_id": session.UploadID,
 		})
 		core.WriteJSON(w, http.StatusCreated, response)
-	})
-	mux.HandleFunc("PUT /{product}/artifacts/{version}/uploads/{id}/parts/{number}", func(w http.ResponseWriter, r *http.Request) {
-		r, ok := s.authenticate(w, r)
-		if !ok {
-			return
-		}
+	}))
+	mux.HandleFunc("PUT /{product}/artifacts/{version}/uploads/{id}/parts/{number}", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		part, err := s.putPart(w, r)
 		if err != nil {
 			core.WriteError(w, r, err) // no audit per part: there may be thousands
 			return
 		}
 		core.WriteJSON(w, http.StatusOK, part)
-	})
-	mux.HandleFunc("GET /{product}/artifacts/{version}/uploads/{id}", func(w http.ResponseWriter, r *http.Request) {
-		r, ok := s.authenticate(w, r)
-		if !ok {
-			return
-		}
+	}))
+	mux.HandleFunc("GET /{product}/artifacts/{version}/uploads/{id}", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		response, err := s.sessionStatus(r)
 		if err != nil {
 			core.WriteError(w, r, err)
 			return
 		}
 		core.WriteJSON(w, http.StatusOK, response)
-	})
-	mux.HandleFunc("POST /{product}/artifacts/{version}/uploads/{id}/complete", func(w http.ResponseWriter, r *http.Request) {
-		r, ok := s.authenticate(w, r)
-		if !ok {
-			return
-		}
+	}))
+	mux.HandleFunc("POST /{product}/artifacts/{version}/uploads/{id}/complete", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		result, session, err := s.completeSession(w, r)
 		if err != nil {
 			refused(w, r, "upload_refused", err, sessionFields(r, session))
@@ -804,12 +799,8 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			"chunked": true, "parts_count": session.PartsCount, "upload_id": session.UploadID,
 		})
 		core.WriteJSON(w, http.StatusCreated, result)
-	})
-	mux.HandleFunc("DELETE /{product}/artifacts/{version}/uploads/{id}", func(w http.ResponseWriter, r *http.Request) {
-		r, ok := s.authenticate(w, r)
-		if !ok {
-			return
-		}
+	}))
+	mux.HandleFunc("DELETE /{product}/artifacts/{version}/uploads/{id}", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		session, err := s.abortSession(r)
 		if err != nil {
 			refused(w, r, "upload_session_refused", err, sessionFields(r, session))
@@ -820,5 +811,5 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			"upload_id": session.UploadID,
 		})
 		w.WriteHeader(http.StatusNoContent)
-	})
+	}))
 }

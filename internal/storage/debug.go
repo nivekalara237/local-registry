@@ -182,6 +182,10 @@ func (d *debugBackend) Caps() Capabilities {
 	return d.b.Caps()
 }
 
+func (d *debugBackend) Name() string {
+	return "debug"
+}
+
 // Rename is Rename of the wrapped backend, written.
 func (d *debugRenamer) Rename(ctx context.Context, src, dst string) error {
 	start := time.Now()

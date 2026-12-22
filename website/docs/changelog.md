@@ -14,6 +14,7 @@ This page lists the changes of local-registry that matter to the people who run 
 - **`--anonymous-read=false`**: every read needs credentials, except `/healthz`, `/livez`, `/capabilities` and `/registry/json-schema`. Reads stay public by default. See [Protect the reads](operations/security.md#protect-the-reads).
 - **`GET /livez`**: the liveness probe under its Kubernetes name, same answer as `/healthz`.
 - **CORS**: a page of an allowed origin may send `Authorization` on reads, and read `WWW-Authenticate`. It still cannot upload.
+- **Login sessions** (`auth.session.enable`, off by default): the web interface logs in once on `POST /auth/session` and reads with an `HttpOnly` cookie; `DELETE /auth/session` logs out. The cookie never authenticates a write. Sessions are kept in memory. `GET /capabilities` gains `auth.schemes` and `auth.session`. See [Login sessions](operations/security.md#login-sessions).
 - **`GET /whoami`**: the authenticated caller (`method`, `name`, `subject`), always behind credentials and without effect; clients check credentials with it. `whoami` is a reserved product name. See [Who am I](reference/api/index.md#who-am-i).
 
 ### Changed

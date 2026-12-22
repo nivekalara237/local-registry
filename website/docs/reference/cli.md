@@ -147,11 +147,15 @@ Only the configuration file holds the `auth` section, apart from the token, whic
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `auth.type` | `token` | `token`: the upload token only. `basic`: the users below, plus the token when one is set. `jwt`, `oidc` and `ldap` are not implemented yet. |
+| `auth.type` | `token` | `token`: the upload token only. `basic`: the users below, plus the token when one is set. <Soon /> `jwt`, `oidc` and `ldap` are not implemented yet. |
 | `auth.token.value` | — | The upload token. Recommended over `upload-token`, which stays as a shortcut and may be deprecated. |
 | `auth.basic.users` | — | List of `username`, `password` (base64, see below) and `scopes` (a list, or `read,publish`). `${VAR}` is expanded in `password`. |
 | `auth.basic.file` | — | Users file: `.csv` (`username,password,scopes`), `.json` or `.yaml`. `${VAR}` is expanded. |
-| `auth.jwt`, `auth.oidc`, `auth.ldap` | — | Accepted, not read: prepared for later. |
+| `auth.session.enable` | `false` | Login sessions: a browser logs in once and reads with a cookie. See [Login sessions](../operations/security.md#login-sessions). |
+| `auth.session.idle-timeout` | `1h` | Ends a session unused for that long. |
+| `auth.session.absolute-timeout` | `24h` | Ends a session that long after the login, however active. |
+| `auth.session.max-per-user` | `10` | Sessions per caller; a new login drops the oldest beyond it. |
+| `auth.jwt`, `auth.oidc`, `auth.ldap` | — | <Soon /> Accepted, not read: prepared for later. |
 
 A Basic password is stored **encoded in base64, not hashed**: `printf '%s' 'the-password' | base64`. See [Users (Basic authentication)](../operations/security.md#users-basic-authentication).
 

@@ -26,6 +26,7 @@ The server listens on `http://localhost:8077` by default (`--address`, `--port`)
 | `GET` | `/artifacts/all` | — | Raw catalogue files of every directory | [Artifacts](./artifacts.md) |
 | `GET` | `/healthz`, `/livez` | — | Liveness probe | [Artifacts](./artifacts.md) |
 | `GET` | `/whoami` | always | The authenticated caller | [Who am I](#who-am-i) |
+| `POST`, `DELETE` | `/auth/session` | login | Log in and out with a cookie (`auth.session.enable`) | [Login session](#login-session) |
 | `GET` | `/{product}/artifacts/{version}/files/{name}` | — | A file of a published version | [Downloads](./downloads.md) |
 | `GET` | `/assets/binary/{filePath}` | — | A public file, by its path | [Downloads](./downloads.md) |
 | `GET` | `/assets/checksum/{filename}` | — | Same as `/assets/binary` | [Downloads](./downloads.md) |
@@ -76,6 +77,37 @@ With the upload token: `{"method": "token", "name": "upload-token", "subject": "
 | `tokenId` | The `token_id` of the upload token (method `token` only). |
 
 No secret is ever returned. The answer carries `Cache-Control: no-store`. `401` with bad or missing credentials, `403` when the server has no authentication. A server older than this route answers `404`.
+
+With [login sessions](../../operations/security.md#login-sessions), `/whoami` also accepts the session cookie.
+
+## Login session
+
+Only with `auth.session.enable: true`; otherwise these routes answer `404`. For browsers: other clients send `Authorization` on every request.
+
+`POST /auth/session` logs in with the credentials of the `Authorization` header (Basic or Bearer), with an empty body. It answers `200`, the same JSON as `/whoami`, and the cookie:
+
+```
+Set-Cookie: __Host-lr_session=<id>; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Strict
+```
+
+| Status | When |
+| --- | --- |
+| `400 sessions need https` | Plain http to another host than `localhost` or a loopback address. |
+| `401` | Bad or missing credentials, with the usual `WWW-Authenticate` challenges. |
+| `403` | The page's `Origin` is neither in `cors.allowed-origins` nor the server's own. |
+| `429` | 5 failed logins within a minute from this address for this user; `Retry-After` gives the wait in seconds. |
+
+A cookie sent with the login is never reused: its session ends and a new id is issued.
+
+`DELETE /auth/session` ends the session of the cookie and clears it (`Max-Age=0`). It always answers `204`, even without a session.
+
+With the cookie, every `GET` and `HEAD` is authenticated. An unknown or expired cookie answers `401` and clears the cookie. Writes ignore the cookie: they need `Authorization`.
+
+When a request carries `X-Requested-With: localreui`, a `401` announces `WWW-Authenticate: Session` only, so the browser does not show its own login window. `GET /capabilities` tells a client whether sessions are on:
+
+```json
+"auth": {"schemes": ["basic", "bearer"], "session": true}
+```
 
 ## Methods
 

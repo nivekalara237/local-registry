@@ -3,16 +3,21 @@
 #
 #   e2e/hurl/run.sh                     build, start a server on an empty asset path, run every scenario
 #   e2e/hurl/run.sh products.hurl       run only these scenarios (seed/ always runs first)
+#   e2e/hurl/run.sh auth/basic.hurl     run only these auth scenarios (see below)
 #   URL=https://registry.example.com e2e/hurl/run.sh products.hurl
-#                                       run against a running server: no build, no seed
+#                                       run against a running server: no build, no seed, no auth/
+#
+# The scenarios of auth/ need another configuration: once the others have run, the server is
+# restarted on the same data with a configuration file holding the basic user alice, login
+# sessions (auth.session.enable), and --anonymous-read=false.
 #
 # Environment:
 #   PORT          port of the local server (default 18090)
 #   HURL_REPORT   directory for the HTML and JUnit reports (default: none)
 #   HURL_OPTS     extra hurl options, such as --very-verbose
 #
-# The upload token is drawn for the run and handed to hurl through a secrets file:
-# it never appears on a command line nor in the reports.
+# The upload token and alice's password are drawn for the run and handed to hurl through a
+# secrets file: they never appear on a command line nor in the reports.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -36,10 +41,18 @@ trap cleanup EXIT
 command -v hurl >/dev/null || { echo "hurl is not installed: https://hurl.dev/docs/installation.html" >&2; exit 1; }
 
 cd "$here"
+scenarios=()
+authScenarios=()
 if [ "$#" -gt 0 ]; then
-  scenarios=("$@")
+  for scenario in "$@"; do
+    case $scenario in
+      auth/*) authScenarios+=("$scenario") ;;
+      *) scenarios+=("$scenario") ;;
+    esac
+  done
 else
   scenarios=(*.hurl)
+  authScenarios=(auth/*.hurl)
 fi
 
 report=()
@@ -52,7 +65,7 @@ fi
 # typically after an editor reformatted it: the server would only answer 422.
 checkFixtures() {
   local hurl line want file got bad=0
-  for hurl in *.hurl seed/*.hurl; do
+  for hurl in *.hurl seed/*.hurl auth/*.hurl; do
     want=
     while IFS= read -r line; do
       case $line in
@@ -102,16 +115,29 @@ else
   token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   printf 'token=%s\n' "$token" >>"$secrets"
   mkdir -p "$work/data"
-  LOCAL_REGISTRY_UPLOAD_TOKEN=$token "$work/local-registry" serve \
-    --asset-path "$work/data" --address 127.0.0.1 --port "$port" \
-    --public-url "$url" --upload-part-mb 1 >"$work/server.log" 2>&1 &
-  pid=$!
-  unset token
-  for _ in $(seq 50); do
-    curl -fsS -o /dev/null "$url/healthz" 2>/dev/null && break
-    kill -0 "$pid" 2>/dev/null || { cat "$work/server.log" >&2; exit 1; }
-    sleep 0.1
-  done
+
+  # startServer starts local-registry on $work/data with the extra options given, and waits
+  # until it answers.
+  startServer() {
+    LOCAL_REGISTRY_UPLOAD_TOKEN=$token "$work/local-registry" serve \
+      --asset-path "$work/data" --address 127.0.0.1 --port "$port" \
+      --public-url "$url" --upload-part-mb 1 "$@" >"$work/server.log" 2>&1 &
+    pid=$!
+    for _ in $(seq 50); do
+      curl -fsS -o /dev/null "$url/healthz" 2>/dev/null && return 0
+      kill -0 "$pid" 2>/dev/null || { cat "$work/server.log" >&2; exit 1; }
+      sleep 0.1
+    done
+  }
+
+  # stopServer stops the server started by startServer.
+  stopServer() {
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    pid=
+  }
+
+  startServer
   echo "seeding $url"
   hurl --test --jobs 1 --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${HURL_OPTS:-} seed/*.hurl
 fi
@@ -133,10 +159,48 @@ if [ -n "$partSize" ]; then
     --variable "model_sha=$(shasum -a 256 "$generated/model.bin" | cut -d' ' -f1)")
 fi
 
+# printServerLog prints the log of the local server after a failure.
+printServerLog() {
+  if [ -n "$pid" ]; then
+    echo "--- server log" >&2
+    cat "$work/server.log" >&2
+  fi
+}
+
 status=0
-hurl --test --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${sessionVars[@]+"${sessionVars[@]}"} ${report[@]+"${report[@]}"} ${HURL_OPTS:-} "${scenarios[@]}" || status=$?
-if [ "$status" -ne 0 ] && [ -n "$pid" ]; then
-  echo "--- server log" >&2
-  cat "$work/server.log" >&2
+if [ "${#scenarios[@]}" -gt 0 ]; then
+  hurl --test --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${sessionVars[@]+"${sessionVars[@]}"} ${report[@]+"${report[@]}"} ${HURL_OPTS:-} "${scenarios[@]}" || status=$?
+  [ "$status" -eq 0 ] || printServerLog
+fi
+
+if [ "${#authScenarios[@]}" -gt 0 ] && [ "$status" -eq 0 ]; then
+  if [ -n "${URL:-}" ]; then
+    echo "skipping ${authScenarios[*]}: they need a server started by this script" >&2
+  else
+    # The server restarts with the basic user alice, login sessions and protected reads. Her password is stored
+    # in base64, as auth.basic.users expects it.
+    alicePassword=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+    printf 'alice_password=%s\n' "$alicePassword" >>"$secrets"
+    (umask 077 && cat >"$work/config.yaml" <<YAML
+auth:
+  type: basic
+  basic:
+    users:
+      - username: alice
+        password: $(printf '%s' "$alicePassword" | base64)
+  session:
+    enable: true
+YAML
+    )
+    unset alicePassword
+    stopServer
+    startServer --config "$work/config.yaml" --anonymous-read=false
+    authReport=()
+    if [ -n "${HURL_REPORT:-}" ]; then
+      authReport=(--report-html "$HURL_REPORT/html-auth" --report-junit "$HURL_REPORT/junit-auth.xml")
+    fi
+    hurl --test --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${authReport[@]+"${authReport[@]}"} ${HURL_OPTS:-} "${authScenarios[@]}" || status=$?
+    [ "$status" -eq 0 ] || printServerLog
+  fi
 fi
 exit "$status"

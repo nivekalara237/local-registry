@@ -124,6 +124,10 @@ func listEntries(dir string, out *s3.ListObjectsV2Output) []Entry {
 	return entries
 }
 
+func (b *S3Backend) Name() string {
+	return "s3"
+}
+
 // PutFile uploads the local file at localPath to key, then removes localPath.
 func (b *S3Backend) PutFile(ctx context.Context, key, localPath string, opts PutOptions) error {
 	f, err := os.Open(localPath)

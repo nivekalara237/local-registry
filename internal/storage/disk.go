@@ -142,6 +142,10 @@ func (b *DiskBackend) List(_ context.Context, prefix string) ([]Entry, error) {
 	return out, nil
 }
 
+func (b *DiskBackend) Name() string {
+	return "disk"
+}
+
 // Walk calls fn for every regular file under prefix, in lexical order, with its key.
 func (b *DiskBackend) Walk(_ context.Context, prefix string, fn func(key string, e Entry) error) error {
 	r, n, err := b.open(prefix)

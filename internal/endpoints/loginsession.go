@@ -1,0 +1,219 @@
+package endpoints
+
+import (
+	"context"
+	"math"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nivekalara237/local-registry/internal/auth"
+	"github.com/nivekalara237/local-registry/internal/auth/provider"
+	"github.com/nivekalara237/local-registry/internal/auth/session"
+	"github.com/nivekalara237/local-registry/internal/core"
+)
+
+const (
+	// SessionPath is the login route of the web interface: POST logs in, DELETE logs out.
+	SessionPath = "/auth/session"
+	// SessionCookieName is the cookie of a login session. The __Host- prefix makes the browser
+	// refuse it unless it is Secure, has Path=/ and no Domain: no subdomain can set or read it.
+	SessionCookieName = "__Host-lr_session"
+	// UIRequestHeader with the value UIRequestValue, marks a request of the web interface: a
+	// 401 then announces the Session scheme instead of Basic, so the browser shows no login
+	// window of its own.
+	UIRequestHeader = "X-Requested-With"
+	UIRequestValue  = "localreui"
+	// sessionChallenge is the WWW-Authenticate of a 401 to the web interface in session mode.
+	sessionChallenge = "Session"
+)
+
+// loginSessions are the login sessions of the web interface (auth.session.enable).
+type loginSessions struct {
+	store   *session.Store
+	limiter *session.LoginLimiter
+}
+
+// LoginSessionsEnabled reports whether the server opens login sessions: auth.session.enable,
+// and an authentication to log in with.
+func (cfg UploadConfig) LoginSessionsEnabled() bool {
+	if cfg.Auth == nil || !cfg.Auth.Session.Enable {
+		return false
+	}
+	authConfig := *cfg.Auth
+	authConfig.Token.Value = cfg.Token
+	chain, err := provider.New(authConfig)
+	return err == nil && chain.Enabled()
+}
+
+// newLoginSessions returns the login sessions of cfg, nil when they are disabled.
+func newLoginSessions(cfg UploadConfig) *loginSessions {
+	if !cfg.LoginSessionsEnabled() {
+		return nil
+	}
+	return &loginSessions{store: session.NewStore(cfg.Auth.Session), limiter: session.NewLoginLimiter()}
+}
+
+// addLoginSessionRoutes registers the login and the logout of the web interface, and the purge
+// of the expired sessions while the server serves. Without login sessions, nothing: the
+// routes answer 404, as before.
+//
+//	POST   /auth/session   Authorization: Basic or Bearer → 200, Set-Cookie, the caller (as /whoami)
+//	DELETE /auth/session   → 204, the session ended and the cookie cleared
+func (s *uploader) addLoginSessionRoutes() {
+	if s.loginSessions == nil {
+		return
+	}
+	sessions := s.loginSessions
+	s.reg.Background = append(s.reg.Background, func(ctx context.Context) { sessions.store.Run(ctx, sessions.limiter) })
+	s.reg.Mux.HandleFunc("POST "+SessionPath, s.login)
+	s.reg.Mux.HandleFunc("DELETE "+SessionPath, s.logout)
+}
+
+// login opens a session for the credentials of the Authorization header and sets its cookie.
+// It refuses a plain http request to another host than the loopback (the password would travel
+// in clear, and a browser would drop the Secure cookie), and slows down password guessing.
+func (s *uploader) login(w http.ResponseWriter, r *http.Request) {
+	sessions := s.loginSessions
+	w.Header().Set("Cache-Control", "no-store")
+	if !isSecureRequest(r) && !isLoopbackHost(r.Host) {
+		s.recordLoginFailure(r, http.StatusBadRequest, "sessions need https")
+		core.WriteError(w, r, core.Errorf(http.StatusBadRequest, "sessions need https"))
+		return
+	}
+	limiterKey := loginLimiterKey(r)
+	if wait := sessions.limiter.Wait(limiterKey); wait > 0 {
+		s.recordLoginFailure(r, http.StatusTooManyRequests, "too many failed logins")
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		core.WriteError(w, r, core.Errorf(http.StatusTooManyRequests, "too many failed logins: retry later"))
+		return
+	}
+	principal, err := s.authorize(r)
+	if err != nil {
+		status, message := core.ErrorStatus(err)
+		if status == http.StatusUnauthorized {
+			sessions.limiter.Fail(limiterKey)
+		}
+		s.recordLoginFailure(r, status, message)
+		s.writeAuthError(w, r, err)
+		return
+	}
+	sessions.limiter.Succeed(limiterKey)
+
+	// The id is always new: the session of a cookie sent with the login ends (fixation).
+	if previous, err := r.Cookie(SessionCookieName); err == nil {
+		sessions.store.Delete(previous.Value)
+	}
+	id, _, err := sessions.store.Create(*principal)
+	if err != nil {
+		core.WriteError(w, r, core.Errorf(http.StatusInternalServerError, "cannot open a session"))
+		return
+	}
+	setSessionCookie(w, id, sessions.store.Config().AbsoluteTimeout)
+	r = r.WithContext(auth.WithPrincipal(r.Context(), principal))
+	s.reg.Audit.Record(r, "session_login", sessionAuditFields(r, principal))
+	core.WriteJSON(w, http.StatusOK, whoAmIOf(principal))
+}
+
+// logout ends the session of the cookie, if any, and clears the cookie. It always answers 204,
+// so it can be called twice, or after the session expired.
+func (s *uploader) logout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(SessionCookieName); err == nil {
+		if ended := s.loginSessions.store.Delete(cookie.Value); ended != nil {
+			s.reg.Audit.Record(r, "session_logout", sessionAuditFields(r, &ended.Principal))
+		}
+	}
+	clearSessionCookie(w)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// authenticateReader checks the caller of a read (GET or HEAD): the Authorization header first,
+// as authenticate; without it, the session cookie. An unknown or expired cookie answers 401 and
+// clears the cookie. Without a header nor a cookie, it answers as authenticate.
+func (s *uploader) authenticateReader(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	if s.loginSessions == nil || r.Header.Get("Authorization") != "" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		return s.authenticate(w, r)
+	}
+	cookie, err := r.Cookie(SessionCookieName)
+	if err != nil {
+		return s.authenticate(w, r)
+	}
+	found, state := s.loginSessions.store.Lookup(cookie.Value)
+	switch state {
+	case session.Valid:
+		return r.WithContext(auth.WithPrincipal(r.Context(), &found.Principal)), true
+	case session.Expired:
+		s.reg.Audit.Record(r, "session_expired", sessionAuditFields(r, &found.Principal))
+	}
+	clearSessionCookie(w)
+	unauthorized := core.Errorf(http.StatusUnauthorized, "session expired or unknown: log in again")
+	s.auditAuthFailure(r, unauthorized)
+	s.writeAuthError(w, r, unauthorized)
+	return r, false
+}
+
+// recordLoginFailure audits a refused login, with the user name tried but never a secret.
+func (s *uploader) recordLoginFailure(r *http.Request, status int, message string) {
+	fields := map[string]any{"status": status, "error": message, "user_agent": r.UserAgent()}
+	if username, _, ok := r.BasicAuth(); ok {
+		fields["username"] = username
+	}
+	s.reg.Audit.Record(r, "session_login_failed", fields)
+}
+
+// sessionAuditFields name the caller of a session event: subject, and the browser. Never the
+// cookie, the session id, its hash, nor the Authorization header.
+func sessionAuditFields(r *http.Request, principal *auth.Principal) map[string]any {
+	return map[string]any{"subject": principal.Subject, "user_agent": r.UserAgent()}
+}
+
+// loginLimiterKey is the key of the login limiter: the TCP peer and the Basic user name ("" for
+// a token). X-Forwarded-For is not trusted: behind a reverse proxy, all clients share its address.
+func loginLimiterKey(r *http.Request) string {
+	address := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(address); err == nil {
+		address = host
+	}
+	username, _, _ := r.BasicAuth()
+	return address + "\x00" + username
+}
+
+// setSessionCookie sends the cookie of session id, valid for maxAge at most.
+func setSessionCookie(w http.ResponseWriter, id string, maxAge time.Duration) {
+	http.SetCookie(w, &http.Cookie{
+		Name: SessionCookieName, Value: id, Path: "/", MaxAge: int(maxAge.Seconds()),
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+// clearSessionCookie asks the browser to delete the session cookie.
+func clearSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: SessionCookieName, Value: "", Path: "/", MaxAge: -1,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+// isSecureRequest reports whether the client reached the server over https: directly, or
+// through a TLS reverse proxy that says so in X-Forwarded-Proto.
+func isSecureRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+// isLoopbackHost reports whether host (a Host header, with or without port) names this
+// machine: localhost, *.localhost or a loopback address. Browsers accept Secure cookies there
+// over plain http (Safari excepted).
+func isLoopbackHost(host string) bool {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

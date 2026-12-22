@@ -151,9 +151,11 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 	})
 	if args.protectReads {
 		slog.Info("reads need credentials (anonymous-read=false)", "public", localregistry.PublicPaths)
-		if args.ui.active {
-			slog.Warn("anonymous-read=false: the web interface cannot read the API, it sends no credentials yet")
-		}
+	}
+	if args.auth.Session.Enable {
+		session := args.auth.Session.WithDefaults()
+		slog.Info("login sessions on: browsers may read with a cookie, kept in memory (a restart logs everybody out)",
+			"idle-timeout", session.IdleTimeout, "absolute-timeout", session.AbsoluteTimeout, "max-per-user", session.MaxPerUser)
 	}
 
 	// curl --request GET localhost:8077/assets/binary/vcs-gitlab-latest -o  bitlab.bin
