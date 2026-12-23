@@ -26,6 +26,14 @@
 
 Un binaire statique, aucune base de données : tout tient dans un dossier que l'on sauvegarde comme n'importe quel autre.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/web-interface-fr-dark.png" />
+    <img alt="Catalogue de l’interface web : les filtres à gauche, un champ de recherche et une fiche par produit" src="./assets/web-interface-fr-light.png" width="900" />
+  </picture>
+  <br /><sub>L’interface web, incluse dans les versions <code>-ui</code> (données d’exemple).</sub>
+</p>
+
 ## Pourquoi local-registry
 
 - **Jamais de version à moitié publiée.** Une nouvelle version n'apparaît qu'une fois tous ses fichiers arrivés et vérifiés. Vos serveurs ne téléchargent jamais une version incomplète.

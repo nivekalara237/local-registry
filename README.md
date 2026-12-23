@@ -26,6 +26,14 @@
 
 One static binary, no database: everything lives in a directory you can back up like any other.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/web-interface-en-dark.png" />
+    <img alt="Catalog of the web interface: filters on the left, a search box and a card for each product" src="./assets/web-interface-en-light.png" width="900" />
+  </picture>
+  <br /><sub>The web interface, included in the <code>-ui</code> builds (example data).</sub>
+</p>
+
 ## Why local-registry
 
 - **No half-published releases.** A new version only becomes visible once all its files have arrived and been checked. Your servers never download an incomplete release.
