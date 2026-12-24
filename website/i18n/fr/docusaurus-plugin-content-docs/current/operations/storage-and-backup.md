@@ -9,7 +9,7 @@ Cette page explique où se trouvent les fichiers et comment les sauvegarder ou l
 
 ## Stockages supportés
 
-Les versions publiées sont gardées sur un disque, par défaut, ou dans un bucket S3 : `storage-type` choisit. Tout stockage qui parle l'API S3 peut servir. Les stockages ci-dessous sont testés ; ceux marqués *Prévu* ne sont pas encore supportés ni testés.
+Les versions publiées sont gardées sur un disque, par défaut, ou dans un bucket S3 : `storage-type` choisit. Tout stockage qui parle l'API S3 peut servir. Les stockages ci-dessous sont testés ; ceux marqués <Soon /> ne sont pas encore supportés ni testés.
 
 <div className="storage-table">
 
@@ -21,18 +21,18 @@ Les versions publiées sont gardées sur un disque, par défaut, ou dans un buck
 | ![](../../../../../static/img/storage/minio.svg) | **MinIO** | ![oui](../../../../../static/img/storage/check.svg) | Manuellement | ![oui](../../../../../static/img/storage/check.svg) |
 | ![](../../../../../static/img/storage/rustfs.svg) | **RustFS** | ![oui](../../../../../static/img/storage/check.svg) | Manuellement | ![oui](../../../../../static/img/storage/check.svg) |
 | ![](../../../../../static/img/storage/garage.svg) | **Garage** | ![oui](../../../../../static/img/storage/check.svg) | Manuellement | ![oui](../../../../../static/img/storage/check.svg) |
-| ![](../../../../../static/img/storage/azure.svg) | **Azure Blob Storage** | Prévu | | |
-| ![](../../../../../static/img/storage/google-cloud-storage.svg) | **Google Cloud Storage** | Prévu | | |
-| ![](../../../../../static/img/storage/oracle.svg) | **Oracle Object Storage** | Prévu | | |
-| ![](../../../../../static/img/storage/alibabacloud.svg) | **Alibaba Cloud OSS** | Prévu | | |
-| ![](../../../../../static/img/storage/openstack.svg) | **OpenStack Swift** | Prévu | | |
-| ![](../../../../../static/img/storage/cloudflare.svg) | **Cloudflare R2** | Prévu | | |
-| ![](../../../../../static/img/storage/backblaze.svg) | **Backblaze B2** | Prévu | | |
-| ![](../../../../../static/img/storage/wasabi.svg) | **Wasabi** | Prévu | | |
-| ![](../../../../../static/img/storage/digitalocean.svg) | **DigitalOcean Spaces** | Prévu | | |
-| ![](../../../../../static/img/storage/ovh.svg) | **OVHcloud Object Storage** | Prévu | | |
-| ![](../../../../../static/img/storage/scaleway.svg) | **Scaleway Object Storage** | Prévu | | |
-| ![](../../../../../static/img/storage/hetzner.svg) | **Hetzner Object Storage** | Prévu | | |
+| ![](../../../../../static/img/storage/azure.svg) | **Azure Blob Storage** | <Soon /> | | |
+| ![](../../../../../static/img/storage/google-cloud-storage.svg) | **Google Cloud Storage** | <Soon /> | | |
+| ![](../../../../../static/img/storage/oracle.svg) | **Oracle Object Storage** | <Soon /> | | |
+| ![](../../../../../static/img/storage/alibabacloud.svg) | **Alibaba Cloud OSS** | <Soon /> | | |
+| ![](../../../../../static/img/storage/openstack.svg) | **OpenStack Swift** | <Soon /> | | |
+| ![](../../../../../static/img/storage/cloudflare.svg) | **Cloudflare R2** | <Soon /> | | |
+| ![](../../../../../static/img/storage/backblaze.svg) | **Backblaze B2** | <Soon /> | | |
+| ![](../../../../../static/img/storage/wasabi.svg) | **Wasabi** | <Soon /> | | |
+| ![](../../../../../static/img/storage/digitalocean.svg) | **DigitalOcean Spaces** | <Soon /> | | |
+| ![](../../../../../static/img/storage/ovh.svg) | **OVHcloud Object Storage** | <Soon /> | | |
+| ![](../../../../../static/img/storage/scaleway.svg) | **Scaleway Object Storage** | <Soon /> | | |
+| ![](../../../../../static/img/storage/hetzner.svg) | **Hetzner Object Storage** | <Soon /> | | |
 
 </div>
 

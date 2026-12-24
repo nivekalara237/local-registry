@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/viper"
 
@@ -192,5 +193,37 @@ func TestAnonymousRead(t *testing.T) {
 	r = runCLI(t, "config", "--asset-path", dir)
 	if r.code != 0 || !strings.Contains(r.stdout, "anonymous-read") || !strings.Contains(r.stdout, "env LOCAL_REGISTRY_ANONYMOUS_READ") {
 		t.Fatalf("config: %+v", r)
+	}
+}
+
+func TestAuthSession(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	users := "  type: basic\n  basic:\n    users:\n      - {username: alice, password: " + encodedPassword("pw") + "}\n"
+
+	writeSecretFile(t, cfg, "asset-path: "+dir+"\nauth:\n"+users+"  session:\n    enable: true\n    idle-timeout: 30m\n")
+	r := runCLI(t, "config", "--config", cfg)
+	for _, want := range []string{"auth.session.idle-timeout", "30m0s", "auth.session.absolute-timeout", "24h0m0s", "auth.session.max-per-user"} {
+		if r.code != 0 || !strings.Contains(r.stdout, want) {
+			t.Errorf("config: code %d, want %q in\n%s%s", r.code, want, r.stdout, r.stderr)
+		}
+	}
+	r = runCLI(t, "serve", "--config", cfg)
+	if r.code != 0 || !r.served.auth.Session.Enable || r.served.auth.Session.IdleTimeout != 30*time.Minute {
+		t.Fatalf("serve: code %d, session %+v, stderr %s", r.code, r.served.auth.Session, r.stderr)
+	}
+
+	cases := map[string]struct{ auth, wantErr string }{
+		"negative timeout": {users + "  session:\n    enable: true\n    idle-timeout: -1m\n", "cannot be negative"},
+		"no credentials":   {"  session:\n    enable: true\n", "auth.session.enable needs credentials"},
+		"unknown key":      {users + "  session:\n    enabled: true\n", "unknown setting"},
+	}
+	for name, tc := range cases {
+		writeSecretFile(t, cfg, "asset-path: "+dir+"\nauth:\n"+tc.auth)
+		r := runCLI(t, "config", "--config", cfg)
+		if r.code != 2 || !strings.Contains(r.stderr, tc.wantErr) {
+			t.Errorf("%s: code %d, stderr %q, want %q", name, r.code, r.stderr, tc.wantErr)
+		}
 	}
 }

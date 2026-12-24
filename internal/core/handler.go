@@ -39,6 +39,9 @@ type Registry struct {
 	UploadMu sync.Mutex
 	// Guard, when set, wraps every route: it protects the reads (see endpoints.UploadConfig.ProtectReads).
 	Guard func(http.Handler) http.Handler
+	// Background are the tasks to run while the server serves, such as the purge of the login
+	// sessions; each returns when its context is done.
+	Background []func(ctx context.Context)
 }
 
 // Handler returns the routes, behind Guard when one is set.

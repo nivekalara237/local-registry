@@ -1,0 +1,60 @@
+# Basic users for local tests (auth.basic.file: a list of users, the keys of auth.basic.users).
+# Local tests only: the passwords are written here in clear, never use them on a shared server.
+#
+# A password is stored in base64 (standard, with padding) of its UTF-8 bytes; the clear one is
+# in the comment, as the user types it. Scopes are not enforced yet.
+#
+#   auth:
+#     type: basic
+#     basic:
+#       file: e2e/testdata/users.yaml
+
+# maintainer: e5y02Lvu6kCT7hpJ
+- username: kevin.kemta
+  password: ZTV5MDJMdnU2a0NUN2hwSg==
+  scopes: [read, publish, delete]
+
+# release manager: G2K1FJ5LSKVw8hIy
+- username: marie.dupont
+  password: RzJLMUZKNUxTS1Z3OGhJeQ==
+  scopes: [read, publish]
+
+# developer: q6nJqL7RTIOD1MQ1
+- username: thomas.martin
+  password: cTZuSnFMN1JUSU9EMU1RMQ==
+  scopes: [read, publish]
+
+# QA: oIw4h5Xo5u8oQBxL
+- username: sarah.nguyen
+  password: b0l3NGg1WG81dThvUUJ4TA==
+  scopes: [read]
+
+# support: evbcU76S6XbpkHAs
+- username: julien.bernard
+  password: ZXZiY1U3NlM2WGJwa0hBcw==
+  scopes: [read]
+
+# developer: etbCXZAXARbBo6i1
+- username: amina.diallo
+  password: ZXRiQ1haQVhBUmJCbzZpMQ==
+  scopes: [read, publish]
+
+# product owner: xQJy4dWo3PNGc8Vw
+- username: lucas.moreau
+  password: eFFKeTRkV28zUE5HYzhWdw==
+  scopes: [read]
+
+# GitLab CI pipeline: tA3W4yYCdAnbYftw
+- username: ci-gitlab
+  password: dEEzVzR5WUNkQW5iWWZ0dw==
+  scopes: [read, publish]
+
+# release automation: sOGTS7ewnk8kFGsr
+- username: release-bot
+  password: c09HVFM3ZXduazhrRkdzcg==
+  scopes: [publish]
+
+# monitoring probe: iomQep0ivLCC5biG
+- username: ops-monitor
+  password: aW9tUWVwMGl2TENDNWJpRw==
+  scopes: [read]

@@ -41,6 +41,10 @@ Chaque ligne a ces champs :
 | `event` | Quand | Autres champs |
 | --- | --- | --- |
 | `auth_failed` | `401` ou `403` sur une route d'upload, ou sur une lecture avec `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent` |
+| `session_login` | Un navigateur s'est connecté (`auth.session.enable`) | `subject`, `user_agent` |
+| `session_login_failed` | Une connexion refusée : `400`, `401`, `403`, `429` | `status`, `error`, `user_agent`, `username` (Basic) |
+| `session_logout` | Un navigateur s'est déconnecté | `subject`, `user_agent` |
+| `session_expired` | Une requête est arrivée avec le cookie d'une session expirée | `subject`, `user_agent` |
 | `upload` | Un fichier est accepté en staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, appelant |
 | `upload_refused` | Un fichier est refusé après authentification | `product`, `version`, `name`, `status`, `error`, appelant |
 | `publish` | Une version est publiée | `product`, `version`, `latest`, `files`, appelant |

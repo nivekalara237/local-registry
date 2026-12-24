@@ -147,11 +147,15 @@ Seul le fichier de configuration contient la section `auth`, à part le jeton, q
 
 | Clé | Défaut | Description |
 | --- | --- | --- |
-| `auth.type` | `token` | `token` : le jeton de dépôt seul. `basic` : les utilisateurs ci-dessous, plus le jeton s'il est défini. `jwt`, `oidc` et `ldap` ne sont pas encore implémentés. |
+| `auth.type` | `token` | `token` : le jeton de dépôt seul. `basic` : les utilisateurs ci-dessous, plus le jeton s'il est défini. <Soon /> `jwt`, `oidc` et `ldap` ne sont pas encore implémentés. |
 | `auth.token.value` | — | Le jeton de dépôt. Recommandé plutôt que `upload-token`, qui reste un raccourci et pourra être déprécié. |
 | `auth.basic.users` | — | Liste de `username`, `password` (base64, voir ci-dessous) et `scopes` (une liste, ou `read,publish`). `${VAR}` est développé dans `password`. |
 | `auth.basic.file` | — | Fichier d'utilisateurs : `.csv` (`username,password,scopes`), `.json` ou `.yaml`. `${VAR}` est développé. |
-| `auth.jwt`, `auth.oidc`, `auth.ldap` | — | Acceptées, pas lues : préparées pour plus tard. |
+| `auth.session.enable` | `false` | Sessions de connexion : un navigateur se connecte une fois et lit avec un cookie. Consultez [Sessions de connexion](../operations/security.md#sessions-de-connexion). |
+| `auth.session.idle-timeout` | `1h` | Termine une session inutilisée depuis cette durée. |
+| `auth.session.absolute-timeout` | `24h` | Termine une session cette durée après la connexion, même active. |
+| `auth.session.max-per-user` | `10` | Sessions par appelant ; au-delà, une nouvelle connexion supprime la plus ancienne. |
+| `auth.jwt`, `auth.oidc`, `auth.ldap` | — | <Soon /> Acceptées, pas lues : préparées pour plus tard. |
 
 Un mot de passe Basic est stocké **encodé en base64, pas hashé** : `printf '%s' 'le-mot-de-passe' | base64`. Consultez [Utilisateurs (authentification Basic)](../operations/security.md#utilisateurs-authentification-basic).
 

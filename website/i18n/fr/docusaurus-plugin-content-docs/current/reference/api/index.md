@@ -26,6 +26,7 @@ Par défaut, le serveur écoute sur `http://localhost:8077` (`--address`, `--por
 | `GET` | `/artifacts/all` | — | Fichiers bruts du catalogue, pour chaque répertoire | [Artifacts](./artifacts.md) |
 | `GET` | `/healthz`, `/livez` | — | Sonde de vivacité | [Artifacts](./artifacts.md) |
 | `GET` | `/whoami` | toujours | L'appelant authentifié | [Qui suis-je](#qui-suis-je) |
+| `POST`, `DELETE` | `/auth/session` | connexion | Connexion et déconnexion par cookie (`auth.session.enable`) | [Session de connexion](#session-de-connexion) |
 | `GET` | `/{product}/artifacts/{version}/files/{name}` | — | Un fichier d'une version publiée | [Téléchargements](./downloads.md) |
 | `GET` | `/assets/binary/{filePath}` | — | Un fichier public, par son chemin | [Téléchargements](./downloads.md) |
 | `GET` | `/assets/checksum/{filename}` | — | Identique à `/assets/binary` | [Téléchargements](./downloads.md) |
@@ -76,6 +77,37 @@ Avec le jeton de dépôt : `{"method": "token", "name": "upload-token", "subject
 | `tokenId` | Le `token_id` du jeton de dépôt (méthode `token` seulement). |
 
 Aucun secret n'est jamais renvoyé. La réponse porte `Cache-Control: no-store`. `401` si les identifiants sont absents ou faux, `403` si le serveur n'a aucune authentification. Un serveur antérieur à cette route répond `404`.
+
+Avec les [sessions de connexion](../../operations/security.md#sessions-de-connexion), `/whoami` accepte aussi le cookie de session.
+
+## Session de connexion
+
+Seulement avec `auth.session.enable: true` ; sinon ces routes répondent `404`. Pour les navigateurs : les autres clients envoient `Authorization` à chaque requête.
+
+`POST /auth/session` connecte avec les identifiants de l'en-tête `Authorization` (Basic ou Bearer), avec un corps vide. Il répond `200`, le même JSON que `/whoami`, et le cookie :
+
+```
+Set-Cookie: __Host-lr_session=<id>; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Strict
+```
+
+| Statut | Quand |
+| --- | --- |
+| `400 sessions need https` | http simple vers un autre hôte que `localhost` ou une adresse de loopback. |
+| `401` | Identifiants absents ou faux, avec les challenges `WWW-Authenticate` habituels. |
+| `403` | L'`Origin` de la page n'est ni dans `cors.allowed-origins`, ni celle du serveur. |
+| `429` | 5 connexions échouées en une minute depuis cette adresse pour cet utilisateur ; `Retry-After` donne l'attente en secondes. |
+
+Un cookie envoyé avec la connexion n'est jamais réutilisé : sa session se termine et un nouvel identifiant est émis.
+
+`DELETE /auth/session` termine la session du cookie et l'efface (`Max-Age=0`). Il répond toujours `204`, même sans session.
+
+Avec le cookie, chaque `GET` et `HEAD` est authentifié. Un cookie inconnu ou expiré répond `401` et efface le cookie. Les écritures ignorent le cookie : elles exigent `Authorization`.
+
+Quand une requête porte `X-Requested-With: localreui`, un `401` annonce seulement `WWW-Authenticate: Session`, pour que le navigateur n'affiche pas sa propre fenêtre de connexion. `GET /capabilities` indique à un client si les sessions sont actives :
+
+```json
+"auth": {"schemes": ["basic", "bearer"], "session": true}
+```
 
 ## Méthodes
 

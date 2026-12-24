@@ -17,7 +17,7 @@ func corsHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /products", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "[]") })
 	mux.HandleFunc("PUT /p/artifacts/v1/files/a", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusCreated) })
-	return corsMiddleware([]string{"https://ui.corp.example", "http://localhost:3000"}, mux)
+	return corsMiddleware([]string{"https://ui.corp.example", "http://localhost:3000"}, false, mux)
 }
 
 func corsRequest(h http.Handler, method, target string, header ...string) *httptest.ResponseRecorder {
@@ -58,7 +58,7 @@ func TestCORSRefusedOrAbsentOrigin(t *testing.T) {
 		t.Errorf("no origin: %d %v", rec.Code, rec.Header())
 	}
 	// No CORS configured: the handler is unchanged.
-	if rec := corsRequest(corsMiddleware(nil, http.NotFoundHandler()), "GET", "/", "Origin", "https://ui.corp.example"); rec.Header().Get("Vary") != "" {
+	if rec := corsRequest(corsMiddleware(nil, false, http.NotFoundHandler()), "GET", "/", "Origin", "https://ui.corp.example"); rec.Header().Get("Vary") != "" {
 		t.Errorf("no origins: %v", rec.Header())
 	}
 }

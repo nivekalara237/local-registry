@@ -21,22 +21,27 @@ type WhoAmI struct {
 }
 
 // addWhoAmIRoute registers GET /whoami (and HEAD). It always needs credentials, whatever anonymous-read,
-// and changes nothing: a client checks its credentials with it before keeping them. 401 with
+// the Authorization header or the session cookie, and changes nothing: a client checks its credentials with it before keeping them. 401 with
 // bad credentials, 403 when the server has no authentication.
 func (s *uploader) addWhoAmIRoute() {
 	s.reg.Mux.HandleFunc("GET /whoami", func(w http.ResponseWriter, r *http.Request) {
-		r, ok := s.authenticate(w, r)
+		r, ok := s.authenticateReader(w, r)
 		if !ok {
 			return
 		}
 		principal, _ := auth.PrincipalFromContext(r.Context())
 		w.Header().Set("Cache-Control", "no-store") // the answer depends on the credentials
-		core.WriteJSON(w, http.StatusOK, WhoAmI{
-			Method:  string(principal.Method),
-			Name:    principal.Name,
-			Subject: principal.Subject,
-			Scopes:  principal.Scopes,
-			TokenID: principal.TokenID,
-		})
+		core.WriteJSON(w, http.StatusOK, whoAmIOf(principal))
 	})
+}
+
+// whoAmIOf describes principal, as GET /whoami and the login answer it.
+func whoAmIOf(principal *auth.Principal) WhoAmI {
+	return WhoAmI{
+		Method:  string(principal.Method),
+		Name:    principal.Name,
+		Subject: principal.Subject,
+		Scopes:  principal.Scopes,
+		TokenID: principal.TokenID,
+	}
 }

@@ -29,7 +29,7 @@ La section `auth` du [fichier de configuration](configuration.md#fichier-de-conf
 
 Le serveur choisit la méthode selon le schéma de l'en-tête `Authorization`. Une réponse `401` porte un en-tête `WWW-Authenticate` par schéma accepté : le client sait quoi envoyer.
 
-`jwt`, `oidc` et `ldap` sont prévus. Leurs sections sont acceptées dans le fichier mais pas lues, et `auth.type: jwt` (ou `oidc`, `ldap`) arrête le serveur avec `not implemented yet`.
+<Soon /> `jwt`, `oidc` et `ldap` sont prévus. Leurs sections sont acceptées dans le fichier mais pas lues, et `auth.type: jwt` (ou `oidc`, `ldap`) arrête le serveur avec `not implemented yet`.
 
 ## Le token d'upload
 
@@ -110,7 +110,7 @@ auth:
 - `${VAR}` est remplacé par la valeur de la variable dans `password` et `file`. Une variable absente arrête le serveur.
 - Le fichier d'utilisateurs est choisi selon son extension : `.csv` (`username,password,scopes`, une ligne d'en-tête facultative, les scopes entre guillemets : `alice,cGFzcw==,"read,publish"`), `.json` ou `.yaml` (une liste d'utilisateurs, avec les mêmes clés).
 - Un nom d'utilisateur est unique et ne contient pas `:`. Un mot de passe qui n'est pas du base64 valide arrête le serveur.
-- Les `scopes` sont enregistrés mais pas encore appliqués : chaque utilisateur peut publier et lire.
+- <Soon /> Les `scopes` sont enregistrés mais pas encore appliqués : chaque utilisateur peut publier et lire.
 - `local-registry config` liste les noms d'utilisateurs, jamais un mot de passe.
 
 Les clients envoient le mot de passe en clair, dans l'en-tête standard : `curl -u alice:le-mot-de-passe …`. Le serveur l'encode et le compare à la valeur stockée.
@@ -130,7 +130,33 @@ Par défaut, quiconque atteint le serveur peut lire et télécharger. Avec `--an
 - Tout appelant authentifié peut lire, quels que soient ses `scopes`.
 - Une lecture refusée reçoit `401` et un événement `auth_failed` dans le [journal d'audit](audit-log.md).
 - Le serveur refuse de démarrer avec `--anonymous-read=false` sans aucun identifiant (ni token, ni utilisateur).
-- L'interface web n'envoie pas encore d'identifiants : avec `--anonymous-read=false`, elle ne peut pas lire l'API. Le serveur autorise déjà l'en-tête `Authorization` pour son origine (CORS).
+- L'interface web demande des identifiants après un `401` et les envoie sur chaque requête. Avec les [sessions de connexion](#sessions-de-connexion), elle se connecte une fois et lit avec un cookie.
+
+## Sessions de connexion
+
+Avec `auth.session.enable: true`, un navigateur se connecte une fois sur `POST /auth/session`, puis lit avec un cookie au lieu d'envoyer `Authorization` à chaque requête. curl, localrectl et la CI continuent d'envoyer l'en-tête. Désactivé par défaut : sans cette option, rien ne change.
+
+```yaml
+auth:
+  type: basic
+  basic:
+    file: /etc/local-registry/users.yaml
+  session:
+    enable: true
+    idle-timeout: 1h        # termine une session inutilisée depuis cette durée
+    absolute-timeout: 24h   # termine une session cette durée après la connexion, même active
+    max-per-user: 10        # au-delà, une nouvelle connexion supprime la plus ancienne session
+```
+
+- **Le cookie lit, il n'écrit jamais.** Il authentifie seulement `GET`, `HEAD` et la déconnexion. L'upload et la publication exigent toujours l'en-tête `Authorization` : une page d'un autre site ne peut pas faire publier un navigateur.
+- **Le cookie** : `__Host-lr_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, valable `absolute-timeout`. Un script de la page ne peut pas le lire. Chaque connexion reçoit un nouvel identifiant aléatoire (256 bits) ; le serveur n'en garde que le SHA-256.
+- **En mémoire** : un redémarrage déconnecte tout le monde. Changer un mot de passe ou le jeton demande aussi un redémarrage, qui termine toutes les sessions.
+- **HTTPS obligatoire** : une connexion en http simple est refusée (`400 sessions need https`), sauf sur `localhost` et les adresses de loopback. Derrière un reverse proxy TLS, le proxy doit envoyer `X-Forwarded-Proto: https`. Safari refuse les cookies `Secure` sur `http://localhost` : testez avec Chrome ou Firefox, ou en https.
+- **Essais de mots de passe** : après 5 connexions échouées en une minute depuis une adresse pour un utilisateur, la connexion répond `429` avec `Retry-After`, pendant 1 minute, puis 2, 4… jusqu'à 15. Derrière un reverse proxy, tous les clients partagent son adresse.
+- **Origines** : une connexion ou une déconnexion depuis une page d'une autre origine que `cors.allowed-origins` et celle du serveur est refusée avec `403`. Consultez [CORS](#cors).
+- **Audit** : `session_login`, `session_login_failed`, `session_logout`, `session_expired`, avec le `subject` et le `user_agent` ; jamais le cookie. Consultez [Journal d'audit](audit-log.md).
+
+Les routes sont décrites dans [Session de connexion](../reference/api/index.md#session-de-connexion).
 
 ## HTTPS
 
@@ -168,7 +194,7 @@ Le serveur journalise l'en-tête `X-Forwarded-For` qu'il reçoit, dans `forwarde
 
 ## CORS
 
-Par défaut, une page web d'une autre origine ne peut pas lire l'API. Le serveur envoie les en-têtes CORS aux origines de `cors.allowed-origins` (fichier de configuration) ou, dans le build `-ui`, à sa propre interface web. Seules les lectures (`GET`, `HEAD`) sont autorisées, sans cookies, avec un en-tête `Authorization` quand les lectures sont protégées : les routes d'upload et de publication ne reçoivent jamais ces en-têtes, donc une page web ne peut pas publier, même si elle détient un token. `*` est refusé. Consultez [Interface web](./web-interface.md#cors).
+Par défaut, une page web d'une autre origine ne peut pas lire l'API. Le serveur envoie les en-têtes CORS aux origines de `cors.allowed-origins` (fichier de configuration) ou, dans le build `-ui`, à sa propre interface web. Seules les lectures (`GET`, `HEAD`) sont autorisées, sans cookies, avec un en-tête `Authorization` quand les lectures sont protégées : les routes d'upload et de publication ne reçoivent jamais ces en-têtes, donc une page web ne peut pas publier, même si elle détient un token. `*` est refusé. Avec les [sessions de connexion](#sessions-de-connexion), ces origines peuvent aussi envoyer le cookie de session (`Access-Control-Allow-Credentials: true`) et se connecter ou se déconnecter sur `/auth/session`. Consultez [Interface web](./web-interface.md#cors).
 
 ## Ce qui est public sur le disque
 

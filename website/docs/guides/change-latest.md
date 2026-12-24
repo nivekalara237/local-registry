@@ -23,7 +23,7 @@ A version published without `--latest` is available by its number, but does not 
 
 ## Afterwards: on the server
 
-After publication, the change is made on the server. The API does not yet provide a route for it.
+After publication, the change is made on the server. <Soon /> The API does not yet provide a route for it.
 
 The server operator copies the chosen version's files into the product directory.
 

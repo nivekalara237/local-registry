@@ -396,5 +396,13 @@
   "theme.tags.tagsPageTitle": {
     "message": "Tags",
     "description": "The title of the tag list page"
+  },
+  "badge.soon": {
+    "message": "Bientôt",
+    "description": "Badge of a feature not supported yet"
+  },
+  "badge.soon.title": {
+    "message": "Pas encore supporté : prévu pour une prochaine version",
+    "description": "Tooltip of the Soon badge"
   }
 }

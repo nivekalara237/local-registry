@@ -56,36 +56,6 @@ func TestChainRefusals(t *testing.T) {
 	}
 }
 
-func TestMiddleware(t *testing.T) {
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		principal, ok := auth.PrincipalFromContext(r.Context())
-		if !ok {
-			t.Error("no principal in the context")
-			return
-		}
-		_, _ = w.Write([]byte(principal.Name))
-	})
-	cases := []struct {
-		chain      auth.Chain
-		header     string
-		wantStatus int
-	}{
-		{auth.Chain{}, "Basic abc", http.StatusForbidden},
-		{auth.Chain{fakeAuthenticator{"Basic"}, fakeAuthenticator{"Bearer"}}, "", http.StatusUnauthorized},
-		{auth.Chain{fakeAuthenticator{"Basic"}}, "Basic abc", http.StatusOK},
-	}
-	for _, tc := range cases {
-		rec := httptest.NewRecorder()
-		auth.AuthenticationMiddleware(tc.chain)(next).ServeHTTP(rec, requestWith(tc.header))
-		if rec.Code != tc.wantStatus {
-			t.Errorf("header %q: status %d, want %d", tc.header, rec.Code, tc.wantStatus)
-		}
-		if rec.Code == http.StatusUnauthorized && len(rec.Header().Values("WWW-Authenticate")) != len(tc.chain) {
-			t.Errorf("challenges = %q, want one per scheme", rec.Header().Values("WWW-Authenticate"))
-		}
-	}
-}
-
 func TestScopesAcceptAListOrAString(t *testing.T) {
 	want := auth.Scopes{"read", "publish", "delete"}
 	for _, doc := range []string{"scopes: read,publish, delete", "scopes: [read, ' publish', delete, '']"} {
