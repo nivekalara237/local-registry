@@ -38,6 +38,8 @@ For a message grouped by route, see the [error reference](reference/errors.md).
 | `WARN upload token generation skipped …` | `--disable-generate-token=false` while a token is configured. The configured one stays in use. | Expected. Drop the flag, or unset the configured token to get a generated one. |
 | `curl: (60) SSL certificate problem` | Self-signed or private certificate authority. | `curl --cacert ca.pem`; for `localrectl`, `--server-ca-file ca.pem` or `LOCAL_REGISTRY_CA_FILE=ca.pem`. |
 | `400 Client sent an HTTP request to an HTTPS server.` | Plain HTTP to a server running TLS. | Use `https://`. |
+| The web interface comes back with `login_error=expired` after the login page | The browser did not keep the cookie of the login: Safari refuses `Secure` cookies on `http://localhost`, or the login took more than 5 minutes. | Use Chrome or Firefox for a local test, or https; log in again. See [OIDC](operations/authentication.md#oidc). |
+| Logged in with OIDC, but only allowed to read | The provider did not put the roles in the ID token. | For Keycloak, add a *User Realm Role* mapper with *Add to ID token*; check `roles` with `/whoami`. See [Keycloak login](operations/authentication.md#keycloak-login). |
 
 ## Upload and publish
 

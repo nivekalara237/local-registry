@@ -28,6 +28,10 @@ type Session struct {
 	// ExpiresAt is CreatedAt plus the absolute timeout, or the end of the credentials when it
 	// comes first: the session ends then, however active.
 	ExpiresAt time.Time
+	// CSRFToken is the anti-CSRF token of the session: a write authenticated by the cookie must
+	// repeat it in a header. Random, given to the browser at the login and by /whoami, never
+	// in a cookie: a page of another site cannot read it.
+	CSRFToken string
 }
 
 // State is the outcome of Store.Lookup.
@@ -69,8 +73,15 @@ func (s *Store) Create(principal auth.Principal) (string, *Session, error) {
 		return "", nil, err
 	}
 	id := base64.RawURLEncoding.EncodeToString(raw)
+	csrfRaw := make([]byte, idBytes)
+	if _, err := rand.Read(csrfRaw); err != nil {
+		return "", nil, err
+	}
 	now := s.now()
-	created := &Session{Principal: principal, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(s.cfg.AbsoluteTimeout)}
+	created := &Session{
+		Principal: principal, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(s.cfg.AbsoluteTimeout),
+		CSRFToken: base64.RawURLEncoding.EncodeToString(csrfRaw),
+	}
 	// A session never outlives the credentials it was opened with, such as the exp of a JWT.
 	if !principal.ExpiresAt.IsZero() && principal.ExpiresAt.Before(created.ExpiresAt) {
 		created.ExpiresAt = principal.ExpiresAt

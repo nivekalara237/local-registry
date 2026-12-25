@@ -204,7 +204,7 @@ func (s *uploader) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		refuse(returnTo, oidc.LoginErrorOf(err), reason)
 		return
 	}
-	if s.startLoginSession(w, r, principal, auditFields) {
+	if s.startLoginSession(w, r, principal, auditFields) != nil {
 		http.Redirect(w, r, s.uiAddress(returnTo, ""), http.StatusSeeOther)
 	}
 }

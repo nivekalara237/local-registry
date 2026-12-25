@@ -271,15 +271,18 @@ func (s *LocalRegistryServer) Serve() {
 }
 
 // corsMiddleware lets the browsers of origins read the API. Only GET and HEAD get the CORS
-// headers, and a preflight (OPTIONS) is answered here, before the routes, for them only: a
-// page can never upload, even with a token. A page may send Authorization, to read a server
+// headers, and a preflight (OPTIONS) is answered here, before the routes, for them only:
+// without login sessions, a page can never upload, even with a token. A page may send Authorization, to read a server
 // with --anonymous-read=false or call /whoami, and read WWW-Authenticate on a 401. Requests
 // from other origins pass unchanged.
 //
 // With loginSessions (auth.session.enable), the allowed origins may also send cookies
 // (Access-Control-Allow-Credentials) and X-Requested-With, log in and out on
-// endpoints.SessionPath and the self-login routes of the OIDC issuers, and read Retry-After. A login or logout from any other origin, and not
-// from the server's own, is refused with 403 (login CSRF). Without loginSessions, nothing changes.
+// endpoints.SessionPath and the self-login routes of the OIDC issuers, read Retry-After, and
+// write (POST, PUT, DELETE) with the session cookie and its anti-CSRF token
+// (endpoints.CSRFHeader), never with Authorization. A login or logout from any other origin,
+// and not from the server's own, is refused with 403 (login CSRF), as a write that sends the
+// session cookie without Authorization. Without loginSessions, nothing changes.
 func corsMiddleware(origins []string, loginSessions bool, next http.Handler) http.Handler {
 	if len(origins) == 0 && !loginSessions {
 		return next
@@ -302,14 +305,29 @@ func corsMiddleware(origins []string, loginSessions bool, next http.Handler) htt
 		return (path == endpoints.SessionPath && (method == http.MethodPost || method == http.MethodDelete)) ||
 			(endpoints.IsOIDCLoginPath(path) && method == http.MethodPost)
 	}
+	// isCookieWrite reports whether a request of method writes, which a page of an allowed
+	// origin may do with the session cookie.
+	isCookieWrite := func(method string) bool {
+		return loginSessions && (method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete)
+	}
+	// sendsSessionCookie reports whether r would be authenticated by the session cookie.
+	sendsSessionCookie := func(r *http.Request) bool {
+		_, err := r.Cookie(endpoints.SessionCookieName)
+		return err == nil && r.Header.Get("Authorization") == ""
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if origin == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if isSessionRoute(r.Method, r.URL.Path) && !allowed[origin] && origin != ownOrigin(r) {
+		foreign := !allowed[origin] && origin != ownOrigin(r)
+		if isSessionRoute(r.Method, r.URL.Path) && foreign {
 			core.WriteError(w, r, core.Errorf(http.StatusForbidden, "origin %s may not log in: add it to cors.allowed-origins", origin))
+			return
+		}
+		if isCookieWrite(r.Method) && foreign && sendsSessionCookie(r) {
+			core.WriteError(w, r, core.Errorf(http.StatusForbidden, "origin %s may not write with the session cookie: add it to cors.allowed-origins", origin))
 			return
 		}
 		h := w.Header()
@@ -341,12 +359,19 @@ func corsMiddleware(origins []string, loginSessions bool, next http.Handler) htt
 				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, "+endpoints.UIRequestHeader)
 				h.Set("Access-Control-Max-Age", "600")
 				h.Set("Access-Control-Allow-Credentials", "true")
+			case isCookieWrite(requested):
+				// The session cookie and its anti-CSRF token only: no Authorization.
+				h.Set("Access-Control-Allow-Origin", origin)
+				h.Set("Access-Control-Allow-Methods", "POST, PUT, DELETE")
+				h.Set("Access-Control-Allow-Headers", "Content-Type, X-Checksum-Sha256, "+endpoints.CSRFHeader+", "+endpoints.UIRequestHeader)
+				h.Set("Access-Control-Max-Age", "600")
+				h.Set("Access-Control-Allow-Credentials", "true")
 			}
 			// Without Access-Control-Allow-Origin, the browser refuses the request.
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.Method == http.MethodGet || r.Method == http.MethodHead || isSessionRoute(r.Method, r.URL.Path) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || isSessionRoute(r.Method, r.URL.Path) || isCookieWrite(r.Method) {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Access-Control-Expose-Headers", exposeHeaders)
 			if loginSessions {

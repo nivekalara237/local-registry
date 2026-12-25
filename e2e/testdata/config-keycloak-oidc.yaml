@@ -35,6 +35,8 @@ auth:
           # Login form of the web interface: POST /auth/oidc/keycloak/login (password grant,
           # "Direct access grants" of the client).
           self-login: true
-          # The redirect to the Keycloak login page needs "Standard flow" on the client and
-          # public-url (or redirect-url) registered as a redirect URI: off until then.
-          redirect: false
+          # Redirect to the Keycloak login page ("Standard flow" of the client). Keycloak sends
+          # the browser back to redirect-url, registered as is in the redirectUris of the client
+          # (test-lab/authz/kc/realm/main-realm.json).
+          redirect: true
+          redirect-url: http://localhost:8077/auth/oidc/keycloak/callback

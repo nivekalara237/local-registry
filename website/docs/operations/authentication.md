@@ -1,6 +1,6 @@
 ---
 title: Authentication
-description: Who may publish and read on your registry. The upload token, Basic users and OAuth2 tokens from Keycloak, Casdoor, Dex, GitLab CI or GitHub Actions, with ready-to-use configurations.
+description: Who may publish and read on your registry. The upload token, Basic users, OAuth2 tokens from Keycloak, Casdoor, Dex, GitLab CI or GitHub Actions, and the OIDC login of the web interface, with ready-to-use configurations.
 ---
 
 A registry is a place where people come to fetch software, and that makes it a target. This page explains, without jargon, how Local Registry decides **who you are** and **what you may do**, and walks you through each method with a configuration you can copy.
@@ -34,8 +34,8 @@ You choose the method with `auth.type` in the [configuration file](configuration
   *Why:* you want to know *who* published, and give each person their own rights, without running an identity server.
 - **OAuth2** (`auth.type: oauth2`): publishers send a token signed by an identity provider you already run (Keycloak, Casdoor, Dex…) or by your CI (GitLab, GitHub Actions). The registry checks the signature, it never sees a password.
   *Why:* people and machines keep a single account, managed in one place: leave the company, lose access everywhere. CI pipelines get short-lived tokens instead of a long-lived secret.
-- **OIDC** (`auth.type: oidc`) <Soon />: people log in to the web interface by being redirected to your identity provider, like "Sign in with…" buttons.
-  *Why:* the most comfortable option for humans in a browser. Not available yet.
+- **OIDC** (`auth.type: oidc`): OAuth2, plus a login for people in the web interface. They are sent to your identity provider's login page, like "Sign in with…" buttons, and come back logged in.
+  *Why:* the most comfortable option for humans in a browser: single sign-on, multi-factor, no password nor token handled by the registry.
 
 The upload token keeps working next to Basic and OAuth2 when one is set: handy for an old pipeline, or as an emergency key.
 
@@ -56,7 +56,7 @@ Who gets what:
 | --- | --- |
 | Upload token | All of them: it is the administrator's key. |
 | Basic user | Those listed in its `scopes`; **`read` only** when it has none. |
-| OAuth2 token | Those the issuer's `permissions` block grants; **`read` only** without that block. |
+| OAuth2 token, OIDC login | Those the issuer's `permissions` block grants; **`read` only** without that block. An OIDC login reads them in the ID token. |
 
 A few rules that save surprises:
 
@@ -460,7 +460,7 @@ staticClients:
   - id: local-registry
     name: Local Registry
     secret: change-me
-    redirectURIs: ["https://registry.corp.example/callback"]
+    redirectURIs: ["https://registry.corp.example/auth/oidc/dex/callback"]   # for the OIDC login
 ```
 
 ```yaml
@@ -567,11 +567,197 @@ List as many issuers as you need: people through Keycloak, pipelines through Git
 
 `scripts/upload.sh --jwt-token "$TOKEN"` sends any of these tokens; without the option it falls back to the upload token.
 
-## OIDC <Soon />
+## OIDC
 
-OAuth2, as described above, checks tokens that your tools already obtained. **OIDC** will add the other half: the web interface will send people to your identity provider's login page, and bring them back logged in, with no token to copy around.
+OAuth2, as described above, checks tokens that your tools already obtained. **OIDC** adds the other half, for people in a browser: the web interface logs them in with your identity provider, and keeps them logged in with a [login session](security.md#login-sessions). No token to copy around.
 
-The `auth.oidc` section is accepted in the configuration file but not read yet, and `auth.type: oidc` stops the server with `not implemented yet`. The same goes for `ldap`, planned to check passwords against a directory. In the meantime, OAuth2 covers pipelines and command-line tools, and Basic covers people in the browser.
+`auth.type: oidc` is OAuth2 plus a login. Everything above still applies (issuers, claims, permissions), and the tokens of your pipelines and the upload token keep working. You add a `login` block to each issuer people log in with.
+
+There are two ways to log in, enabled per issuer:
+
+- **Redirect** (`redirect`, on by default): the web interface sends the browser to the provider's login page, which sends it back to the registry. The registry never sees the password, and people get everything the provider's page offers: multi-factor, single sign-on, "Sign in with GitHub"…
+- **Self-login** (`self-login`, off by default): the web interface shows its own form, and the registry checks the user name and the password with the provider. See [Redirect or self-login?](#redirect-or-self-login).
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant R as Local Registry
+    participant P as Identity provider
+    B->>R: GET /auth/oidc/corp/login?return_to=/products
+    R-->>B: 302 to the provider's login page, and a short-lived cookie
+    B->>P: log in (password, multi-factor…)
+    P-->>B: 302 to /auth/oidc/corp/callback with a code
+    B->>R: GET /auth/oidc/corp/callback?code=…&state=…
+    R->>P: trade the code for an ID token (client secret, PKCE)
+    R->>R: check the ID token, then the permissions
+    R-->>B: 303 to the web interface, with the session cookie
+```
+
+### Set it up
+
+```yaml
+public-url: https://registry.corp.example
+auth:
+  type: oidc
+  session:
+    enable: true                             # required: a login opens a session
+  oauth2:
+    issuers:
+      - name: corp
+        issuer: https://sso.corp.example/realms/main
+        audience: [local-registry]           # must hold the client-id
+        claims:
+          name: preferred_username
+          email: email
+          roles: realm_access.roles
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publishers]}
+        login:
+          client-id: local-registry
+          client-secret: ${OIDC_CLIENT_SECRET}
+          label: Corporate SSO
+ui:
+  public-url: https://ui.corp.example
+```
+
+At the provider, register the callback **exactly**: `https://registry.corp.example/auth/oidc/corp/callback`, that is `public-url`, then `/auth/oidc/<name>/callback`.
+
+| Key of `login` | Required | What it means |
+| --- | --- | --- |
+| `client-id` | yes | The client registered at the provider. It must be in the issuer's `audience`: the ID tokens are made for it. |
+| `client-secret` | yes | The secret of the client, sent to the provider's token endpoint (`client_secret_basic`). `${VAR}` is expanded. Never printed nor logged. Keep it out of the file with `${OIDC_CLIENT_SECRET}`. |
+| `label` | no | The text of the login button. Default: the issuer's `name`. |
+| `scopes` | no | Asked for at the login. Default: `openid, email, profile`; `openid` is always added. Dex needs `groups` too. |
+| `redirect` | no | The login by redirect. Default: `true`. |
+| `self-login` | no | The login form of the web interface. Default: `false`. |
+| `redirect-url` | no | Where the provider sends the browser back. Default: `public-url` followed by `/auth/oidc/<name>/callback`. https, or http towards `localhost`. |
+
+The server refuses to start when:
+
+- `auth.type: oidc` has no issuer with a `login` block, or no `auth.session.enable: true`;
+- a `login` block is set with another `auth.type`;
+- `client-id` is not in the `audience`, or `client-secret` is empty;
+- `redirect` and `self-login` are both off;
+- a redirect login has neither `redirect-url` nor `public-url`.
+
+**Where the browser lands.** After the login, the browser goes back to the page it started from (`return_to`), in the web interface: `ui.public-url`, then `ui.base-path`, then that page. Without `ui.public-url`, it goes to that path on the registry itself. When the login fails, the same address gets `?login_error=`:
+
+| `login_error` | What happened |
+| --- | --- |
+| `denied` | The person refused, or cancelled, on the provider's page. |
+| `expired` | The login took more than 5 minutes, or was started in another browser. Or the browser dropped the cookie of the login: see the Safari note in [Login sessions](security.md#login-sessions). |
+| `failed` | Anything else. The `reason` is in the [audit log](#when-a-login-is-refused). |
+
+### Redirect or self-login?
+
+| | Redirect | Self-login |
+| --- | --- | --- |
+| Who sees the password | The provider only | The registry too, in transit: it forwards the password, and never keeps nor logs it |
+| Multi-factor, single sign-on, external accounts | Yes | No |
+| Provider setting | Standard flow (authorization code) | Password grant: Keycloak *Direct access grants*, Dex `passwordConnector`. Removed from OAuth 2.1, missing from many providers |
+| The web interface needs | A button | A form |
+
+Prefer the redirect. Turn on the self-login when browsers cannot reach the provider's page, or in a lab. Both can be on: the web interface then shows both. The self-login is limited like `POST /auth/session`: 5 failures in a minute for one user and one address answer `429`.
+
+### What a session holds
+
+- **The session follows `auth.session`**: `idle-timeout` and `absolute-timeout`, not the expiry of the ID token.
+- **Roles are read once**, from the ID token, at the login. They stay as they were until the session ends: a role removed at the provider takes effect at the next login. Lower `absolute-timeout` if that matters to you.
+- **The logout is local**: `DELETE /auth/session` ends the session of the registry. The person stays logged in at the provider, so the next redirect login may not ask for the password.
+- **The browser may publish** with its session, if its permissions allow it: see [Writes with the cookie](security.md#writes-with-the-cookie).
+
+### Check the login
+
+1. `local-registry config` shows one line per login, without the secret:
+
+   ```
+   auth.oauth2.issuers[corp].login   client-id local-registry; redirect on, callback https://registry.corp.example/auth/oidc/corp/callback; self-login off; scopes openid email profile
+   ```
+
+2. `GET /capabilities` lists the logins for the web interface, under `auth.oidc`. See [OIDC login](../reference/api/index.md#oidc-login).
+3. In a browser, open `https://registry.corp.example/auth/oidc/corp/login`, log in, and check who you are: the web interface shows it, or `GET /whoami` with the cookie answers `"method": "oidc"` and the `roles` read in the ID token.
+4. With the self-login on, from a terminal (the password is read without echo):
+
+   ```sh
+   read -rs PASSWORD
+   printf '{"username":"alice","password":"%s"}' "$PASSWORD" | curl -fsS -H 'Content-Type: application/json' \
+     --data-binary @- https://registry.corp.example/auth/oidc/corp/login
+   ```
+
+### When a login is refused
+
+The browser gets a `login_error`, the self-login a generic `401 invalid user name or password`. The real reason is in the `reason` field of the `session_login_failed` event of the [audit log](audit-log.md), next to `method: oidc` and the `issuer`:
+
+| `reason` | What to check |
+| --- | --- |
+| `no state cookie` | The browser did not send back the cookie of the login: more than 5 minutes, another browser, or Safari on `http://localhost`. |
+| `state cookie mismatch` | The callback does not belong to the login of this browser: a link received from someone else, or two logins at once. |
+| `state unknown, used or expired` | The callback was opened twice, or after a restart of the registry. |
+| `iss parameter mismatch`, `issuer mismatch "…"` | The provider that answered is not the one of the login. Check `issuer`. |
+| `issuer answered access_denied` | The person refused (`login_error=denied`). |
+| `issuer answered <code>`, `issuer refused: <code>` | The provider refused the request: often a callback not registered as is (`invalid_request`), a wrong secret (`invalid_client`), a wrong password or a password grant not allowed (`invalid_grant`, `unauthorized_client`). |
+| `no id_token in the answer (is openid among the scopes?)` | Add `openid` to the scopes of the client at the provider. |
+| `audience mismatch`, `authorized party mismatch` | The ID token was not made for `client-id`. |
+| `nonce mismatch` | The ID token belongs to another login. |
+| Any reason of [When a token is refused](#when-a-token-is-refused) | The ID token is checked like an OAuth2 token. |
+
+A login that succeeds but gives too few permissions is not refused: `/whoami` shows `scopes: ["read"]` and no `roles`. The provider did not put the roles in the **ID token**: see Keycloak below.
+
+### Keycloak login
+
+1. In the client `local-registry`: turn on **Client authentication** and **Standard flow** (redirect), and **Direct access grants** for the self-login only.
+2. **Valid redirect URIs**: the callback, such as `https://registry.corp.example/auth/oidc/keycloak/callback`. **Web origins**: leave empty, the browser never calls Keycloak from a script.
+3. **Advanced → Proof Key for Code Exchange Code Challenge Method**: `S256`.
+4. **Put the roles in the ID token.** Keycloak writes `realm_access.roles` in the access token only. **Clients → local-registry → Client scopes → local-registry-dedicated → Add mapper → By configuration → User Realm Role**: *Token Claim Name* `realm_access.roles`, *Multivalued* on, *Add to ID token* on. Without it, everybody gets the permissions open to any token.
+5. Copy the secret from **Credentials**, and give it to the registry in `OIDC_CLIENT_SECRET`.
+
+```yaml
+      - name: keycloak
+        issuer: https://keycloak.corp.example/realms/main
+        audience: [local-registry]
+        claims:
+          name: preferred_username
+          email: email
+          roles: realm_access.roles
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publishers]}
+        login:
+          client-id: local-registry
+          client-secret: ${OIDC_CLIENT_SECRET}
+          label: Keycloak
+```
+
+### Dex login
+
+Register the callback in the static client, and read its secret from the environment of Dex with `secretEnv` rather than writing it in the file:
+
+```yaml
+# Dex configuration (extract)
+staticClients:
+  - id: local-registry
+    name: Local Registry
+    secretEnv: LOCAL_REGISTRY_CLIENT_SECRET
+    redirectURIs: ["https://registry.corp.example/auth/oidc/dex/callback"]
+oauth2:
+  passwordConnector: local     # for the self-login only
+```
+
+```yaml
+# Local Registry
+        login:
+          client-id: local-registry
+          client-secret: ${DEX_CLIENT_SECRET}
+          label: Dex
+          scopes: [openid, email, profile, groups]   # without groups, Dex sends no groups
+```
+
+### Casdoor login
+
+In the application, add the callback to **Redirect URLs**, and tick **Authorization code** (and **Password** for the self-login). The client id and secret are on the same page. After a first login, check with `/whoami` that the `roles` path reads the ID token as expected.
+
+The `auth.oidc` section of older configurations is ignored: `local-registry config` shows `set, not read: configure the login of an issuer in auth.oauth2.issuers[].login`. `auth.type: ldap`, planned to check passwords against a directory, is not implemented yet.
 
 ## Next steps
 

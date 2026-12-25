@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/nivekalara237/local-registry/internal/auth"
+	"github.com/nivekalara237/local-registry/internal/auth/oidc"
 	"github.com/nivekalara237/local-registry/internal/core"
 	regfs "github.com/nivekalara237/local-registry/internal/fs"
 	"github.com/nivekalara237/local-registry/internal/progress"
@@ -722,6 +724,10 @@ func (s *uploader) capabilities() map[string]any {
 	if s.reg.Layout.SignedDownloadTTL() > 0 {
 		downloadMode = "redirect"
 	}
+	authBlock := map[string]any{"schemes": s.loginSchemes(), "session": s.loginSessions != nil}
+	if s.oidc != nil {
+		authBlock["oidc"] = s.oidcLogins()
+	}
 	return map[string]any{
 		"uploads": map[string]any{
 			"sessions":             s.authChain.Enabled(),
@@ -731,8 +737,27 @@ func (s *uploader) capabilities() map[string]any {
 			"max_simple_file_size": s.cfg.MaxFileSize,
 		},
 		"downloads": map[string]any{"ranges": true, "mode": downloadMode},
-		"auth":      map[string]any{"schemes": s.loginSchemes(), "session": s.loginSessions != nil},
+		"auth":      authBlock,
 	}
+}
+
+// oidcLogin is one OIDC login in GET /capabilities: what the web interface needs to show its
+// button or its form. Never a client id, a secret or an address of the issuer.
+type oidcLogin struct {
+	oidc.Provider
+	// Login is the path of the login route of the issuer: GET it to log in by redirect (with
+	// ?return_to=/path), POST it a user name and a password to self-login.
+	Login string `json:"login"`
+}
+
+// oidcLogins lists the OIDC logins, in the order of the configuration.
+func (s *uploader) oidcLogins() []oidcLogin {
+	providers := s.oidc.Providers()
+	logins := make([]oidcLogin, 0, len(providers))
+	for _, provider := range providers {
+		logins = append(logins, oidcLogin{Provider: provider, Login: OIDCPathPrefix + url.PathEscape(provider.Name) + "/login"})
+	}
+	return logins
 }
 
 // loginSchemes are the accepted Authorization schemes in lower case, such as basic and bearer;

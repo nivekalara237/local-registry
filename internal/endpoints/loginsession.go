@@ -2,6 +2,7 @@ package endpoints
 
 import (
 	"context"
+	"crypto/subtle"
 	"math"
 	"net"
 	"net/http"
@@ -26,6 +27,9 @@ const (
 	// window of its own.
 	UIRequestHeader = "X-Requested-With"
 	UIRequestValue  = "localreui"
+	// CSRFHeader carries the anti-CSRF token of the session (csrfToken of the login answer and
+	// of /whoami) on a write authenticated by the session cookie.
+	CSRFHeader = "X-CSRF-Token"
 	// sessionChallenge is the WWW-Authenticate of a 401 to the web interface in session mode.
 	sessionChallenge = "Session"
 )
@@ -107,15 +111,17 @@ func (s *uploader) login(w http.ResponseWriter, r *http.Request) {
 // openLoginSession opens a login session for principal (see startLoginSession) and answers 200
 // with the caller, as /whoami.
 func (s *uploader) openLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, extra map[string]any) {
-	if s.startLoginSession(w, r, principal, extra) {
-		core.WriteJSON(w, http.StatusOK, whoAmIOf(principal))
+	if created := s.startLoginSession(w, r, principal, extra); created != nil {
+		caller := whoAmIOf(principal)
+		caller.CSRFToken = created.CSRFToken
+		core.WriteJSON(w, http.StatusOK, caller)
 	}
 }
 
 // startLoginSession opens a login session for principal, sets its cookie and records a
-// session_login event, with the extra audit fields, if any. It answers 500 and returns false
-// when the session cannot be opened; the caller answers otherwise.
-func (s *uploader) startLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, extra map[string]any) bool {
+// session_login event, with the extra audit fields, if any, and returns the session. It answers
+// 500 and returns nil when the session cannot be opened; the caller answers otherwise.
+func (s *uploader) startLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, extra map[string]any) *session.Session {
 	sessions := s.loginSessions
 	// The id is always new: the session of a cookie sent with the login ends (fixation).
 	if previous, err := r.Cookie(SessionCookieName); err == nil {
@@ -124,7 +130,7 @@ func (s *uploader) startLoginSession(w http.ResponseWriter, r *http.Request, pri
 	id, created, err := sessions.store.Create(*principal)
 	if err != nil {
 		core.WriteError(w, r, core.Errorf(http.StatusInternalServerError, "cannot open a session"))
-		return false
+		return nil
 	}
 	setSessionCookie(w, id, created.ExpiresAt.Sub(created.CreatedAt))
 	r = r.WithContext(auth.WithPrincipal(r.Context(), principal))
@@ -133,7 +139,7 @@ func (s *uploader) startLoginSession(w http.ResponseWriter, r *http.Request, pri
 		fields[key] = value
 	}
 	s.reg.Audit.Record(r, "session_login", fields)
-	return true
+	return created
 }
 
 // logout ends the session of the cookie, if any, and clears the cookie. It always answers 204,
@@ -149,11 +155,14 @@ func (s *uploader) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// authenticateReader checks the caller of a read (GET or HEAD): the Authorization header first,
-// as authenticate; without it, the session cookie. An unknown or expired cookie answers 401 and
-// clears the cookie. Without a header nor a cookie, it answers as authenticate.
-func (s *uploader) authenticateReader(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
-	if s.loginSessions == nil || r.Header.Get("Authorization") != "" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+// authenticateCaller checks the caller of a request: the Authorization header first, as
+// authenticate; without it, the session cookie. A read (GET or HEAD) needs the cookie only; a
+// write also needs the anti-CSRF token of the session in CSRFHeader, otherwise 403 and a
+// csrf_refused event: a page of another site makes the browser send the cookie, but cannot
+// read the token. An unknown or expired cookie answers 401 and clears the cookie. Without a
+// header nor a cookie, it answers as authenticate.
+func (s *uploader) authenticateCaller(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	if s.loginSessions == nil || r.Header.Get("Authorization") != "" {
 		return s.authenticate(w, r)
 	}
 	cookie, err := r.Cookie(SessionCookieName)
@@ -163,7 +172,11 @@ func (s *uploader) authenticateReader(w http.ResponseWriter, r *http.Request) (*
 	found, state := s.loginSessions.store.Lookup(cookie.Value)
 	switch state {
 	case session.Valid:
-		return r.WithContext(auth.WithPrincipal(r.Context(), &found.Principal)), true
+		if !isReadMethod(r.Method) && !s.checkCSRF(w, r, found) {
+			return r, false
+		}
+		ctx := auth.WithPrincipal(r.Context(), &found.Principal)
+		return r.WithContext(context.WithValue(ctx, csrfTokenKey{}, found.CSRFToken)), true
 	case session.Expired:
 		s.reg.Audit.Record(r, "session_expired", sessionAuditFields(r, &found.Principal))
 	}
@@ -172,6 +185,41 @@ func (s *uploader) authenticateReader(w http.ResponseWriter, r *http.Request) (*
 	s.auditAuthFailure(r, unauthorized)
 	s.writeAuthError(w, r, unauthorized)
 	return r, false
+}
+
+// checkCSRF reports whether the write r, authenticated by the cookie of current, carries the
+// anti-CSRF token of the session. Otherwise it answers 403 and records a csrf_refused event,
+// with the caller but never a token.
+func (s *uploader) checkCSRF(w http.ResponseWriter, r *http.Request, current *session.Session) bool {
+	sent := r.Header.Get(CSRFHeader)
+	if sent != "" && subtle.ConstantTimeCompare([]byte(sent), []byte(current.CSRFToken)) == 1 {
+		return true
+	}
+	reason := "token missing"
+	if sent != "" {
+		reason = "token mismatch"
+	}
+	fields := sessionAuditFields(r, &current.Principal)
+	fields["method"], fields["path"], fields["status"], fields["reason"] = r.Method, r.URL.Path, http.StatusForbidden, reason
+	s.reg.Audit.Record(r, "csrf_refused", fields)
+	core.WriteError(w, r, core.Errorf(http.StatusForbidden, "%s required: a write with the session cookie must send the csrfToken of the login or of /whoami", CSRFHeader))
+	return false
+}
+
+// csrfTokenKey keeps in the request context the anti-CSRF token of the session that
+// authenticated it, for /whoami.
+type csrfTokenKey struct{}
+
+// csrfTokenOf returns the anti-CSRF token of the session that authenticated r, "" when r was
+// not authenticated by a session cookie.
+func csrfTokenOf(r *http.Request) string {
+	token, _ := r.Context().Value(csrfTokenKey{}).(string)
+	return token
+}
+
+// isReadMethod reports whether method only reads: GET or HEAD.
+func isReadMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
 }
 
 // recordLoginFailure audits a refused login, with the user name tried but never a secret.

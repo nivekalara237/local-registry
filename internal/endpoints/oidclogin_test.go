@@ -151,7 +151,7 @@ func TestOIDCSelfLogin(t *testing.T) {
 		t.Fatalf("self-login: status %d, body %s", rec.Code, rec.Body)
 	}
 	if caller.Method != "oidc" || caller.Subject != "oauth2:kc:u-alice" || caller.Name != "alice" ||
-		!slices.Equal(caller.Scopes, []string{"read", "publish"}) {
+		!slices.Equal(caller.Scopes, []string{"read", "publish"}) || len(caller.CSRFToken) != 43 {
 		t.Errorf("caller = %+v", caller)
 	}
 	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Referrer-Policy") != "no-referrer" {
@@ -441,5 +441,33 @@ func TestOIDCRedirectWithoutUIURL(t *testing.T) {
 	rec, _ := testutil.Do(t, h, testutil.Call{Method: "GET", Target: callback, Header: withCookie(stateCookie)})
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/products" {
 		t.Errorf("callback: status %d, Location %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestOIDCCapabilities(t *testing.T) {
+	fake := newFakeIdP(t)
+	cfg := oidcConfig(fake)
+	cfg.Auth.OAuth2.Issuers[0].Login.Label = "Keycloak"
+	_, h := readServer(t, cfg)
+
+	// /capabilities answers without credentials, although the reads are protected.
+	rec, res := testutil.Do(t, h, testutil.Call{Method: "GET", Target: "/capabilities"})
+	authBlock, _ := res["auth"].(map[string]any)
+	logins, _ := authBlock["oidc"].([]any)
+	if rec.Code != http.StatusOK || len(logins) != 1 || authBlock["session"] != true {
+		t.Fatalf("capabilities: status %d, auth %v", rec.Code, res["auth"])
+	}
+	want := map[string]any{"name": "kc", "label": "Keycloak", "redirect": true, "selfLogin": true, "login": "/auth/oidc/kc/login"}
+	if got := logins[0].(map[string]any); len(got) != len(want) {
+		t.Errorf("oidc login = %v, want %v", got, want)
+	} else {
+		for key, value := range want {
+			if got[key] != value {
+				t.Errorf("oidc login %s = %v, want %v", key, got[key], value)
+			}
+		}
+	}
+	if strings.Contains(rec.Body.String(), "kc-secret") || strings.Contains(rec.Body.String(), oidcClientID) || strings.Contains(rec.Body.String(), fake.server.URL) {
+		t.Errorf("capabilities reveal the client or the issuer: %s", rec.Body)
 	}
 }

@@ -42,10 +42,11 @@ Chaque ligne a ces champs :
 | --- | --- | --- |
 | `auth_failed` | `401` ou `403` sur une route d'upload, ou sur une lecture avec `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent`, `reason` (OAuth2) |
 | `permission_denied` | Des identifiants valides sans la permission que demande la route (`403`) | `method`, `path`, `permission`, `status`, appelant |
-| `session_login` | Un navigateur s'est connecté (`auth.session.enable`) | `subject`, `user_agent` |
-| `session_login_failed` | Une connexion refusée : `400`, `401`, `403`, `429` | `status`, `error`, `user_agent`, `username` (Basic), `reason` (OAuth2) |
+| `session_login` | Un navigateur s'est connecté (`auth.session.enable`) | `subject`, `user_agent` ; `method: oidc` et `issuer` pour une [connexion OIDC](authentication.md#oidc) |
+| `session_login_failed` | Une connexion refusée : `400`, `401`, `403`, `429`, `502`, ou `303` pour une connexion par redirection renvoyée avec un `login_error` | `status`, `error`, `user_agent`, `username` (Basic, self-login), `reason` (OAuth2, OIDC) ; `method: oidc`, `issuer` et `login_error` pour une connexion OIDC |
 | `session_logout` | Un navigateur s'est déconnecté | `subject`, `user_agent` |
 | `session_expired` | Une requête est arrivée avec le cookie d'une session expirée | `subject`, `user_agent` |
+| `csrf_refused` | Une écriture est arrivée avec le cookie de session, sans son jeton anti-CSRF ou avec un autre (`403`) | `method`, `path`, `status`, `reason` (`token missing`, `token mismatch`), `subject`, `user_agent` |
 | `upload` | Un fichier est accepté en staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, appelant |
 | `upload_refused` | Un fichier est refusé après authentification | `product`, `version`, `name`, `status`, `error`, appelant |
 | `publish` | Une version est publiée | `product`, `version`, `latest`, `files`, appelant |
@@ -56,7 +57,7 @@ Chaque ligne a ces champs :
 
 - `files` d'un événement `publish` liste `{name, size, sha256}` pour chaque fichier publié, y compris ceux qu'écrit le serveur : le `artifacts.json` réécrit, `artifacts.goreleaser.json`, `release.json` et un `checksums.txt` généré.
 - Pour un `500`, `error` contient la vraie cause. Le client n'a reçu que `internal error`.
-- `reason` indique pourquoi un token OAuth2 a été refusé (`expired`, `audience mismatch`, `unknown issuer "…"`…), alors que le client ne reçoit qu'un `401` générique. Il ne contient jamais le token. Consultez [Quand un token est refusé](authentication.md#quand-un-token-est-refusé).
+- `reason` indique pourquoi un token OAuth2 a été refusé (`expired`, `audience mismatch`, `unknown issuer "…"`…), alors que le client ne reçoit qu'un `401` générique. Il ne contient jamais le token. Consultez [Quand un token est refusé](authentication.md#quand-un-token-est-refusé). Pour une connexion OIDC, consultez [Quand une connexion est refusée](authentication.md#quand-une-connexion-est-refusée).
 - L'appelant est `token_id` pour le token d'upload (les 12 premiers chiffres hexadécimaux de son sha256), ou `principal` pour un utilisateur : `"principal":"basic:alice"`, ou `"principal":"oauth2:<émetteur>:<sub>"` avec `email` quand le token en contient un. Jamais un secret.
 - `authorization_sent` distingue un en-tête absent d'un token faux.
 

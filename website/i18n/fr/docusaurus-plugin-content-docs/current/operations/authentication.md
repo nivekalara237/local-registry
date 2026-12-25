@@ -1,6 +1,6 @@
 ---
 title: Authentification
-description: Qui peut publier et lire sur votre registry. Le token d'upload, les utilisateurs Basic et les tokens OAuth2 de Keycloak, Casdoor, Dex, GitLab CI ou GitHub Actions, avec des configurations prêtes à l'emploi.
+description: Qui peut publier et lire sur votre registry. Le token d'upload, les utilisateurs Basic, les tokens OAuth2 de Keycloak, Casdoor, Dex, GitLab CI ou GitHub Actions, et la connexion OIDC de l'interface web, avec des configurations prêtes à l'emploi.
 ---
 
 Un registry est l'endroit où l'on vient chercher du logiciel, et c'est précisément ce qui en fait une cible. Cette page explique, sans jargon, comment Local Registry décide **qui vous êtes** et **ce que vous avez le droit de faire**, puis détaille chaque méthode avec une configuration à copier.
@@ -34,8 +34,8 @@ La méthode se choisit avec `auth.type` dans le [fichier de configuration](confi
   *Pourquoi :* vous voulez savoir *qui* a publié, et donner à chacun ses propres droits, sans faire tourner de serveur d'identité.
 - **OAuth2** (`auth.type: oauth2`) : les éditeurs envoient un token signé par un fournisseur d'identité que vous utilisez déjà (Keycloak, Casdoor, Dex…) ou par votre CI (GitLab, GitHub Actions). Le registry vérifie la signature, il ne voit jamais de mot de passe.
   *Pourquoi :* personnes et machines gardent un seul compte, géré à un seul endroit : on quitte l'entreprise, on perd l'accès partout. Les pipelines CI reçoivent des tokens de courte durée au lieu d'un secret qui vit des années.
-- **OIDC** (`auth.type: oidc`) <Soon /> : les personnes se connectent à l'interface web en étant redirigées vers votre fournisseur d'identité, comme avec les boutons « Se connecter avec… ».
-  *Pourquoi :* l'option la plus confortable pour un humain dans un navigateur. Pas encore disponible.
+- **OIDC** (`auth.type: oidc`) : OAuth2, plus une connexion pour les personnes dans l'interface web. Elles sont envoyées vers la page de connexion de votre fournisseur d'identité, comme avec les boutons « Se connecter avec… », et reviennent connectées.
+  *Pourquoi :* l'option la plus confortable pour un humain dans un navigateur : authentification unique, double authentification, aucun mot de passe ni token manipulé par le registry.
 
 Le token d'upload continue de fonctionner à côté de Basic et d'OAuth2 lorsqu'il est défini : pratique pour un vieux pipeline, ou comme clé de secours.
 
@@ -56,7 +56,7 @@ Qui reçoit quoi :
 | --- | --- |
 | Token d'upload | Toutes : c'est la clé de l'administrateur. |
 | Utilisateur Basic | Celles listées dans ses `scopes` ; **`read` seulement** s'il n'en a aucun. |
-| Token OAuth2 | Celles qu'accorde le bloc `permissions` de l'émetteur ; **`read` seulement** sans ce bloc. |
+| Token OAuth2, connexion OIDC | Celles qu'accorde le bloc `permissions` de l'émetteur ; **`read` seulement** sans ce bloc. Une connexion OIDC les lit dans l'ID token. |
 
 Quelques règles qui évitent les surprises :
 
@@ -460,7 +460,7 @@ staticClients:
   - id: local-registry
     name: Local Registry
     secret: a-changer
-    redirectURIs: ["https://registry.corp.example/callback"]
+    redirectURIs: ["https://registry.corp.example/auth/oidc/dex/callback"]   # pour la connexion OIDC
 ```
 
 ```yaml
@@ -567,11 +567,197 @@ Listez autant d'émetteurs que nécessaire : les personnes via Keycloak, les pip
 
 `scripts/upload.sh --jwt-token "$TOKEN"` envoie n'importe lequel de ces tokens ; sans l'option, il utilise le token d'upload.
 
-## OIDC <Soon />
+## OIDC
 
-OAuth2, tel que décrit plus haut, vérifie des tokens que vos outils ont déjà obtenus. **OIDC** ajoutera l'autre moitié : l'interface web enverra les personnes vers la page de connexion de votre fournisseur d'identité, et les ramènera connectées, sans token à copier.
+OAuth2, tel que décrit plus haut, vérifie des tokens que vos outils ont déjà obtenus. **OIDC** ajoute l'autre moitié, pour les personnes dans un navigateur : l'interface web les connecte auprès de votre fournisseur d'identité, et les garde connectées avec une [session de connexion](security.md#sessions-de-connexion). Aucun token à copier.
 
-La section `auth.oidc` est acceptée dans le fichier de configuration mais pas encore lue, et `auth.type: oidc` arrête le serveur avec `not implemented yet`. Il en va de même pour `ldap`, prévu pour vérifier les mots de passe auprès d'un annuaire. En attendant, OAuth2 couvre les pipelines et les outils en ligne de commande, et Basic couvre les personnes dans le navigateur.
+`auth.type: oidc`, c'est OAuth2 plus une connexion. Tout ce qui précède s'applique toujours (émetteurs, claims, permissions), et les tokens de vos pipelines comme le token d'upload continuent de fonctionner. Vous ajoutez un bloc `login` à chaque émetteur avec lequel les personnes se connectent.
+
+Deux façons de se connecter, activées par émetteur :
+
+- **Redirection** (`redirect`, activée par défaut) : l'interface web envoie le navigateur vers la page de connexion du fournisseur, qui le renvoie au registry. Le registry ne voit jamais le mot de passe, et les personnes profitent de tout ce qu'offre la page du fournisseur : double authentification, authentification unique, « Se connecter avec GitHub »…
+- **Self-login** (`self-login`, désactivé par défaut) : l'interface web affiche son propre formulaire, et le registry vérifie le nom d'utilisateur et le mot de passe auprès du fournisseur. Consultez [Choisir entre redirection et self-login](#choisir-entre-redirection-et-self-login).
+
+```mermaid
+sequenceDiagram
+    participant B as Navigateur
+    participant R as Local Registry
+    participant P as Fournisseur d'identité
+    B->>R: GET /auth/oidc/corp/login?return_to=/products
+    R-->>B: 302 vers la page de connexion du fournisseur, et un cookie de courte durée
+    B->>P: connexion (mot de passe, double authentification…)
+    P-->>B: 302 vers /auth/oidc/corp/callback avec un code
+    B->>R: GET /auth/oidc/corp/callback?code=…&state=…
+    R->>P: échange du code contre un ID token (secret du client, PKCE)
+    R->>R: vérification de l'ID token, puis des permissions
+    R-->>B: 303 vers l'interface web, avec le cookie de session
+```
+
+### Mettre en place OIDC
+
+```yaml
+public-url: https://registry.corp.example
+auth:
+  type: oidc
+  session:
+    enable: true                             # obligatoire : une connexion ouvre une session
+  oauth2:
+    issuers:
+      - name: corp
+        issuer: https://sso.corp.example/realms/main
+        audience: [local-registry]           # doit contenir le client-id
+        claims:
+          name: preferred_username
+          email: email
+          roles: realm_access.roles
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publishers]}
+        login:
+          client-id: local-registry
+          client-secret: ${OIDC_CLIENT_SECRET}
+          label: SSO de l'entreprise
+ui:
+  public-url: https://ui.corp.example
+```
+
+Chez le fournisseur, enregistrez le callback **exactement** : `https://registry.corp.example/auth/oidc/corp/callback`, c'est-à-dire `public-url`, puis `/auth/oidc/<name>/callback`.
+
+| Clé de `login` | Obligatoire | Signification |
+| --- | --- | --- |
+| `client-id` | oui | Le client enregistré chez le fournisseur. Il doit figurer dans l'`audience` de l'émetteur : les ID tokens sont faits pour lui. |
+| `client-secret` | oui | Le secret du client, envoyé au token endpoint du fournisseur (`client_secret_basic`). `${VAR}` est développé. Jamais affiché ni journalisé. Gardez-le hors du fichier avec `${OIDC_CLIENT_SECRET}`. |
+| `label` | non | Le texte du bouton de connexion. Défaut : le `name` de l'émetteur. |
+| `scopes` | non | Demandés à la connexion. Défaut : `openid, email, profile` ; `openid` est toujours ajouté. Dex demande aussi `groups`. |
+| `redirect` | non | La connexion par redirection. Défaut : `true`. |
+| `self-login` | non | Le formulaire de connexion de l'interface web. Défaut : `false`. |
+| `redirect-url` | non | Où le fournisseur renvoie le navigateur. Défaut : `public-url` suivi de `/auth/oidc/<name>/callback`. En https, ou en http vers `localhost`. |
+
+Le serveur refuse de démarrer quand :
+
+- `auth.type: oidc` n'a aucun émetteur avec un bloc `login`, ou pas de `auth.session.enable: true` ;
+- un bloc `login` est présent avec un autre `auth.type` ;
+- `client-id` n'est pas dans l'`audience`, ou `client-secret` est vide ;
+- `redirect` et `self-login` sont tous deux désactivés ;
+- une connexion par redirection n'a ni `redirect-url` ni `public-url`.
+
+**Où arrive le navigateur.** Après la connexion, le navigateur revient sur la page d'où il est parti (`return_to`), dans l'interface web : `ui.public-url`, puis `ui.base-path`, puis cette page. Sans `ui.public-url`, il va sur ce chemin du registry lui-même. Quand la connexion échoue, la même adresse reçoit `?login_error=` :
+
+| `login_error` | Ce qui s'est passé |
+| --- | --- |
+| `denied` | La personne a refusé, ou annulé, sur la page du fournisseur. |
+| `expired` | La connexion a pris plus de 5 minutes, ou a commencé dans un autre navigateur. Ou le navigateur a jeté le cookie de la connexion : consultez la remarque sur Safari dans [Sessions de connexion](security.md#sessions-de-connexion). |
+| `failed` | Tout le reste. La `reason` est dans le [journal d'audit](#quand-une-connexion-est-refusée). |
+
+### Choisir entre redirection et self-login
+
+| | Redirection | Self-login |
+| --- | --- | --- |
+| Qui voit le mot de passe | Le fournisseur seul | Le registry aussi, au passage : il transmet le mot de passe, sans jamais le garder ni le journaliser |
+| Double authentification, authentification unique, comptes externes | Oui | Non |
+| Réglage chez le fournisseur | Standard flow (authorization code) | Grant password : *Direct access grants* de Keycloak, `passwordConnector` de Dex. Retiré d'OAuth 2.1, absent de nombreux fournisseurs |
+| Ce qu'il faut à l'interface web | Un bouton | Un formulaire |
+
+Préférez la redirection. Activez le self-login quand les navigateurs ne peuvent pas atteindre la page du fournisseur, ou dans un laboratoire. Les deux peuvent être activés : l'interface web propose alors les deux. Le self-login est limité comme `POST /auth/session` : 5 échecs en une minute pour un utilisateur et une adresse répondent `429`.
+
+### Ce que contient une session
+
+- **La session suit `auth.session`** : `idle-timeout` et `absolute-timeout`, pas l'expiration de l'ID token.
+- **Les rôles sont lus une fois**, dans l'ID token, à la connexion. Ils restent tels quels jusqu'à la fin de la session : un rôle retiré chez le fournisseur prend effet à la connexion suivante. Baissez `absolute-timeout` si c'est important pour vous.
+- **La déconnexion est locale** : `DELETE /auth/session` termine la session du registry. La personne reste connectée chez le fournisseur : la connexion par redirection suivante peut ne pas redemander le mot de passe.
+- **Le navigateur peut publier** avec sa session, si ses permissions le permettent : consultez [Écritures avec le cookie](security.md#écritures-avec-le-cookie).
+
+### Vérifier la connexion
+
+1. `local-registry config` affiche une ligne par connexion, sans le secret :
+
+   ```
+   auth.oauth2.issuers[corp].login   client-id local-registry; redirect on, callback https://registry.corp.example/auth/oidc/corp/callback; self-login off; scopes openid email profile
+   ```
+
+2. `GET /capabilities` liste les connexions pour l'interface web, sous `auth.oidc`. Consultez [Connexion OIDC](../reference/api/index.md#connexion-oidc).
+3. Dans un navigateur, ouvrez `https://registry.corp.example/auth/oidc/corp/login`, connectez-vous, et vérifiez qui vous êtes : l'interface web l'affiche, ou `GET /whoami` avec le cookie répond `"method": "oidc"` et les `roles` lus dans l'ID token.
+4. Avec le self-login activé, depuis un terminal (le mot de passe est lu sans écho) :
+
+   ```sh
+   read -rs PASSWORD
+   printf '{"username":"alice","password":"%s"}' "$PASSWORD" | curl -fsS -H 'Content-Type: application/json' \
+     --data-binary @- https://registry.corp.example/auth/oidc/corp/login
+   ```
+
+### Quand une connexion est refusée
+
+Le navigateur reçoit un `login_error`, le self-login un `401 invalid user name or password` générique. La vraie raison est dans le champ `reason` de l'événement `session_login_failed` du [journal d'audit](audit-log.md), à côté de `method: oidc` et de l'`issuer` :
+
+| `reason` | Ce qu'il faut vérifier |
+| --- | --- |
+| `no state cookie` | Le navigateur n'a pas renvoyé le cookie de la connexion : plus de 5 minutes, un autre navigateur, ou Safari sur `http://localhost`. |
+| `state cookie mismatch` | Le callback n'appartient pas à la connexion de ce navigateur : un lien reçu de quelqu'un d'autre, ou deux connexions en même temps. |
+| `state unknown, used or expired` | Le callback a été ouvert deux fois, ou après un redémarrage du registry. |
+| `iss parameter mismatch`, `issuer mismatch "…"` | Le fournisseur qui a répondu n'est pas celui de la connexion. Vérifiez `issuer`. |
+| `issuer answered access_denied` | La personne a refusé (`login_error=denied`). |
+| `issuer answered <code>`, `issuer refused: <code>` | Le fournisseur a refusé la requête : souvent un callback qui n'est pas enregistré tel quel (`invalid_request`), un mauvais secret (`invalid_client`), un mauvais mot de passe ou un grant password non autorisé (`invalid_grant`, `unauthorized_client`). |
+| `no id_token in the answer (is openid among the scopes?)` | Ajoutez `openid` aux scopes du client chez le fournisseur. |
+| `audience mismatch`, `authorized party mismatch` | L'ID token n'a pas été fait pour `client-id`. |
+| `nonce mismatch` | L'ID token appartient à une autre connexion. |
+| Toute raison de [Quand un token est refusé](#quand-un-token-est-refusé) | L'ID token est vérifié comme un token OAuth2. |
+
+Une connexion qui réussit mais donne trop peu de permissions n'est pas refusée : `/whoami` affiche `scopes: ["read"]` et aucun `roles`. Le fournisseur n'a pas mis les rôles dans l'**ID token** : consultez Keycloak ci-dessous.
+
+### Connexion Keycloak
+
+1. Dans le client `local-registry` : activez **Client authentication** et **Standard flow** (redirection), et **Direct access grants** pour le self-login seulement.
+2. **Valid redirect URIs** : le callback, comme `https://registry.corp.example/auth/oidc/keycloak/callback`. **Web origins** : laissez vide, le navigateur n'appelle jamais Keycloak depuis un script.
+3. **Advanced → Proof Key for Code Exchange Code Challenge Method** : `S256`.
+4. **Mettez les rôles dans l'ID token.** Keycloak écrit `realm_access.roles` dans l'access token seulement. **Clients → local-registry → Client scopes → local-registry-dedicated → Add mapper → By configuration → User Realm Role** : *Token Claim Name* `realm_access.roles`, *Multivalued* activé, *Add to ID token* activé. Sans lui, tout le monde reçoit les permissions ouvertes à tout token.
+5. Copiez le secret depuis **Credentials**, et donnez-le au registry dans `OIDC_CLIENT_SECRET`.
+
+```yaml
+      - name: keycloak
+        issuer: https://keycloak.corp.example/realms/main
+        audience: [local-registry]
+        claims:
+          name: preferred_username
+          email: email
+          roles: realm_access.roles
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publishers]}
+        login:
+          client-id: local-registry
+          client-secret: ${OIDC_CLIENT_SECRET}
+          label: Keycloak
+```
+
+### Connexion Dex
+
+Enregistrez le callback dans le client statique, et lisez son secret dans l'environnement de Dex avec `secretEnv` plutôt que de l'écrire dans le fichier :
+
+```yaml
+# Configuration de Dex (extrait)
+staticClients:
+  - id: local-registry
+    name: Local Registry
+    secretEnv: LOCAL_REGISTRY_CLIENT_SECRET
+    redirectURIs: ["https://registry.corp.example/auth/oidc/dex/callback"]
+oauth2:
+  passwordConnector: local     # pour le self-login seulement
+```
+
+```yaml
+# Local Registry
+        login:
+          client-id: local-registry
+          client-secret: ${DEX_CLIENT_SECRET}
+          label: Dex
+          scopes: [openid, email, profile, groups]   # sans groups, Dex n'envoie pas les groupes
+```
+
+### Connexion Casdoor
+
+Dans l'application, ajoutez le callback aux **Redirect URLs**, et cochez **Authorization code** (et **Password** pour le self-login). Le client id et le secret sont sur la même page. Après une première connexion, vérifiez avec `/whoami` que le chemin `roles` lit l'ID token comme prévu.
+
+La section `auth.oidc` des anciennes configurations est ignorée : `local-registry config` affiche `set, not read: configure the login of an issuer in auth.oauth2.issuers[].login`. `auth.type: ldap`, prévu pour vérifier les mots de passe auprès d'un annuaire, n'est pas encore implémenté.
 
 ## Pour aller plus loin
 

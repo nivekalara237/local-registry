@@ -293,12 +293,12 @@ func (s *uploader) handle(pattern string, permission auth.Permission, next http.
 }
 
 // requireAuth runs next only for an authenticated caller holding permission, with the caller
-// in the request context; it answers 401 or 403 otherwise (see authenticate and allowed). Only
-// the Authorization header is accepted: a session cookie never authenticates a write, so a
-// page of another site cannot make the browser upload or publish (CSRF).
+// in the request context; it answers 401 or 403 otherwise (see authenticateCaller and allowed).
+// The Authorization header, or the session cookie with the anti-CSRF token of its session: a
+// page of another site makes the browser send the cookie, but cannot read the token.
 func (s *uploader) requireAuth(permission auth.Permission, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		r, ok := s.authenticate(w, r)
+		r, ok := s.authenticateCaller(w, r)
 		if !ok || !s.allowed(w, r, permission) {
 			return
 		}

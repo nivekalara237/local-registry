@@ -51,15 +51,43 @@ func TestCORSWithLoginSessions(t *testing.T) {
 		}
 	}
 
-	// A write stays out of reach of every page.
-	rec = corsRequest(h, "OPTIONS", "/p/artifacts/v1/files/a", "Origin", uiOrigin, "Access-Control-Request-Method", "PUT")
-	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
-		t.Errorf("PUT preflight allowed: %v", rec.Header())
+	// A write from the allowed origins, with the session cookie and its anti-CSRF token only:
+	// no Authorization (webapp_server_test: without sessions, no write at all).
+	for _, method := range []string{"PUT", "POST", "DELETE"} {
+		rec = corsRequest(h, "OPTIONS", "/p/artifacts/v1/files/a", "Origin", uiOrigin, "Access-Control-Request-Method", method)
+		allowHeaders := rec.Header().Get("Access-Control-Allow-Headers")
+		if rec.Header().Get("Access-Control-Allow-Origin") != uiOrigin || rec.Header().Get("Access-Control-Allow-Credentials") != "true" ||
+			!strings.Contains(allowHeaders, endpoints.CSRFHeader) || strings.Contains(allowHeaders, "Authorization") {
+			t.Errorf("%s preflight: %v", method, rec.Header())
+		}
 	}
-	// POST and DELETE elsewhere are not allowed by the preflight.
-	rec = corsRequest(h, "OPTIONS", "/products", "Origin", uiOrigin, "Access-Control-Request-Method", "POST")
+	rec = corsRequest(h, "PUT", "/p/artifacts/v1/files/a", "Origin", uiOrigin, "Cookie", endpoints.SessionCookieName+"=s")
+	if rec.Code != http.StatusCreated || rec.Header().Get("Access-Control-Allow-Origin") != uiOrigin || rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+		t.Errorf("PUT with the cookie: status %d, %v", rec.Code, rec.Header())
+	}
+	// PATCH and the other methods stay out of reach.
+	rec = corsRequest(h, "OPTIONS", "/products", "Origin", uiOrigin, "Access-Control-Request-Method", "PATCH")
 	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
-		t.Errorf("POST preflight outside the login route: %v", rec.Header())
+		t.Errorf("PATCH preflight allowed: %v", rec.Header())
+	}
+}
+
+func TestCookieWriteFromAnotherOriginRefused(t *testing.T) {
+	h := sessionCORSHandler()
+	const write = "/p/artifacts/v1/files/a"
+	if rec := corsRequest(h, "PUT", write, "Origin", "https://evil.example", "Cookie", endpoints.SessionCookieName+"=s"); rec.Code != http.StatusForbidden {
+		t.Errorf("write with the cookie from a foreign origin: status %d, want 403", rec.Code)
+	}
+	// The server's own origin, a write with Authorization, and a write without Origin pass to
+	// the route, which checks the credentials.
+	if rec := corsRequest(h, "PUT", "http://localhost:8077"+write, "Origin", "http://localhost:8077", "Cookie", endpoints.SessionCookieName+"=s"); rec.Code != http.StatusCreated {
+		t.Errorf("own origin: status %d", rec.Code)
+	}
+	if rec := corsRequest(h, "PUT", write, "Origin", "https://evil.example", "Authorization", "Bearer x"); rec.Code != http.StatusCreated || rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("write with Authorization from a foreign origin: status %d, %v", rec.Code, rec.Header())
+	}
+	if rec := corsRequest(h, "PUT", write, "Cookie", endpoints.SessionCookieName+"=s"); rec.Code != http.StatusCreated {
+		t.Errorf("without Origin: status %d", rec.Code)
 	}
 }
 

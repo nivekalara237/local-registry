@@ -27,6 +27,8 @@ Par défaut, le serveur écoute sur `http://localhost:8077` (`--address`, `--por
 | `GET` | `/healthz`, `/livez` | — | Sonde de vivacité | [Artifacts](./artifacts.md) |
 | `GET` | `/whoami` | toujours | L'appelant authentifié | [Qui suis-je](#qui-suis-je) |
 | `POST`, `DELETE` | `/auth/session` | connexion | Connexion et déconnexion par cookie (`auth.session.enable`) | [Session de connexion](#session-de-connexion) |
+| `GET`, `POST` | `/auth/oidc/{name}/login` | — | Connexion auprès d'un fournisseur d'identité : par redirection, ou avec un mot de passe (`auth.type: oidc`) | [Connexion OIDC](#connexion-oidc) |
+| `GET` | `/auth/oidc/{name}/callback` | — | Où le fournisseur d'identité renvoie le navigateur | [Connexion OIDC](#connexion-oidc) |
 | `GET` | `/{product}/artifacts/{version}/files/{name}` | — | Un fichier d'une version publiée | [Téléchargements](./downloads.md) |
 | `GET` | `/assets/binary/{filePath}` | — | Un fichier public, par son chemin | [Téléchargements](./downloads.md) |
 | `GET` | `/assets/checksum/{filename}` | — | Identique à `/assets/binary` | [Téléchargements](./downloads.md) |
@@ -98,23 +100,24 @@ Avec un token OAuth2 :
 
 | Champ | Contenu |
 | --- | --- |
-| `method` | `token`, `basic` ou `oauth2`. |
+| `method` | `token`, `basic`, `oauth2`, ou `oidc` pour une session ouverte par une [connexion OIDC](#connexion-oidc). |
 | `name` | Le nom d'utilisateur, `upload-token`, ou le nom lu dans un token OAuth2 (`claims.name`). |
 | `email` | L'email lu dans un token OAuth2, quand `claims.email` est défini. |
 | `subject` | Le nom de l'appelant dans le journal d'audit et `publishedBy` : `basic:<utilisateur>`, `oauth2:<émetteur>:<sub>`, ou `token:<token_id>` (`publishedBy` ne contient que le `token_id`). |
 | `scopes` | Les [permissions](../../operations/authentication.md#permissions) accordées à l'appelant : `read`, `publish`, `delete`, `update-product`. Toutes pour le jeton de dépôt. |
 | `roles`, `tokenPermissions` | Ce que le serveur a lu dans un token OAuth2 (`claims.roles`, `claims.permissions`), avant d'en tirer les permissions. Pratique pour vérifier un chemin de claim. |
 | `tokenId` | Le `token_id` du jeton de dépôt (méthode `token` seulement). |
+| `csrfToken` | Le jeton anti-CSRF de la session, quand `/whoami` est appelé avec le cookie de session. Une écriture avec le cookie l'envoie dans `X-CSRF-Token`. |
 
 Aucun secret n'est jamais renvoyé. La réponse porte `Cache-Control: no-store`. `401` si les identifiants sont absents ou faux, `403` si le serveur n'a aucune authentification. Un serveur antérieur à cette route répond `404`.
 
-Avec les [sessions de connexion](../../operations/security.md#sessions-de-connexion), `/whoami` accepte aussi le cookie de session.
+Avec les [sessions de connexion](../../operations/security.md#sessions-de-connexion), `/whoami` accepte aussi le cookie de session, et donne alors `csrfToken`.
 
 ## Session de connexion
 
 Seulement avec `auth.session.enable: true` ; sinon ces routes répondent `404`. Pour les navigateurs : les autres clients envoient `Authorization` à chaque requête.
 
-`POST /auth/session` connecte avec les identifiants de l'en-tête `Authorization` (Basic, le jeton de dépôt ou un token OAuth2), avec un corps vide. Une session ouverte avec un token OAuth2 s'arrête à l'expiration du token, si elle arrive avant : `Max-Age` l'indique. Il répond `200`, le même JSON que `/whoami`, et le cookie :
+`POST /auth/session` connecte avec les identifiants de l'en-tête `Authorization` (Basic, le jeton de dépôt ou un token OAuth2), avec un corps vide. Une session ouverte avec un token OAuth2 s'arrête à l'expiration du token, si elle arrive avant : `Max-Age` l'indique. Il répond `200`, le même JSON que `/whoami` avec le `csrfToken` de la session, et le cookie :
 
 ```
 Set-Cookie: __Host-lr_session=<id>; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Strict
@@ -131,7 +134,7 @@ Un cookie envoyé avec la connexion n'est jamais réutilisé : sa session se ter
 
 `DELETE /auth/session` termine la session du cookie et l'efface (`Max-Age=0`). Il répond toujours `204`, même sans session.
 
-Avec le cookie, chaque `GET` et `HEAD` est authentifié. Un cookie inconnu ou expiré répond `401` et efface le cookie. Les écritures ignorent le cookie : elles exigent `Authorization`.
+Avec le cookie, chaque `GET` et `HEAD` est authentifié. Un cookie inconnu ou expiré répond `401` et efface le cookie. Une écriture (`POST`, `PUT`, `DELETE`) avec le cookie et sans `Authorization` exige aussi l'en-tête `X-CSRF-Token: <csrfToken>` ; sinon `403 X-CSRF-Token required: …`. Une requête avec `Authorization` est authentifiée par lui, quel que soit le cookie envoyé. Consultez [Écritures avec le cookie](../../operations/security.md#écritures-avec-le-cookie).
 
 Quand une requête porte `X-Requested-With: localreui`, un `401` annonce seulement `WWW-Authenticate: Session`, pour que le navigateur n'affiche pas sa propre fenêtre de connexion. `GET /capabilities` indique à un client si les sessions sont actives :
 
@@ -139,6 +142,54 @@ Quand une requête porte `X-Requested-With: localreui`, un `401` annonce seuleme
 "auth": {
   "schemes": ["basic", "bearer"],
   "session": true
+}
+```
+
+## Connexion OIDC
+
+Seulement avec `auth.type: oidc`, pour les émetteurs qui ont un bloc `login` ; sinon `404`. Les routes restent publiques avec `--anonymous-read=false`. Leurs réponses portent `Cache-Control: no-store` et `Referrer-Policy: no-referrer`. Consultez [OIDC](../../operations/authentication.md#oidc).
+
+**Par redirection** (`login.redirect`, activée par défaut) :
+
+1. `GET /auth/oidc/{name}/login?return_to=/products/bridge` répond `302` vers la page de connexion du fournisseur, avec PKCE (`S256`), un `state` et un `nonce`, et pose le cookie de la connexion :
+
+   ```
+   Set-Cookie: __Host-lr_oidc=<state>; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax
+   ```
+
+   `return_to` est un chemin de l'interface web, qui commence par un seul `/` (défaut `/`). La connexion doit se terminer en 5 minutes.
+2. Le fournisseur envoie le navigateur sur `GET /auth/oidc/{name}/callback?code=…&state=…`. Le registry compare le state au cookie, échange le code, vérifie l'ID token, ouvre la session et répond `303` vers `ui.public-url` + `ui.base-path` + `return_to`, avec le cookie de session. En cas d'échec, le `303` va à la même adresse avec `?login_error=denied`, `expired` ou `failed`, sans session.
+
+| Statut | Quand |
+| --- | --- |
+| `400 sessions need https` | Du http simple vers un autre hôte que `localhost` ou une adresse de loopback. |
+| `400 invalid return_to` | `return_to` n'est pas un chemin de ce site : `//hôte`, une URL, plus de 2048 caractères. |
+| `404 no redirect login for issuer "<name>"` | Aucun émetteur de ce nom, ou sa redirection est désactivée. |
+| `502 identity provider unavailable: retry later` | Le document de découverte du fournisseur ne peut pas être lu. |
+| `503 too many logins in progress: retry later` | 1000 connexions ont commencé dans les 5 dernières minutes sans se terminer ; `Retry-After: 60`. |
+
+**Avec un mot de passe** (`login.self-login: true`) : `POST /auth/oidc/{name}/login`, avec `Content-Type: application/json` et le corps `{"username": "alice", "password": "…"}` (4 Kio au plus). Le registry les vérifie auprès du fournisseur (grant password) et répond comme `POST /auth/session` : `200`, l'appelant avec son `csrfToken`, et le cookie de session.
+
+| Statut | Quand |
+| --- | --- |
+| `400 sessions need https` | Du http simple vers un autre hôte que `localhost` ou une adresse de loopback. |
+| `400 invalid JSON body: …` | Le corps n'est pas le JSON ci-dessus. |
+| `401 invalid user name or password` | Quelle que soit la cause : mauvais mot de passe, ID token refusé… Le journal d'audit donne la `reason`. |
+| `403` | L'`Origin` de la page n'est ni dans `cors.allowed-origins` ni celle du serveur. |
+| `404 no self-login for issuer "<name>"` | Aucun émetteur de ce nom, ou son self-login est désactivé. |
+| `415` | Pas de `Content-Type: application/json`. |
+| `429 too many failed logins: retry later` | 5 échecs en une minute depuis cette adresse pour cet utilisateur ; `Retry-After` donne l'attente. |
+| `502 identity provider unavailable: retry later` | Le fournisseur est injoignable. |
+
+La déconnexion est `DELETE /auth/session`, comme pour toute session. `GET /capabilities` liste les connexions que l'interface web peut proposer, dans l'ordre de la configuration, sans client id ni secret :
+
+```json
+"auth": {
+  "schemes": ["bearer"],
+  "session": true,
+  "oidc": [
+    {"name": "keycloak", "label": "Keycloak", "redirect": true, "selfLogin": false, "login": "/auth/oidc/keycloak/login"}
+  ]
 }
 ```
 

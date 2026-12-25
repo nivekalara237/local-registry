@@ -27,6 +27,8 @@ The server listens on `http://localhost:8077` by default (`--address`, `--port`)
 | `GET` | `/healthz`, `/livez` | — | Liveness probe | [Artifacts](./artifacts.md) |
 | `GET` | `/whoami` | always | The authenticated caller | [Who am I](#who-am-i) |
 | `POST`, `DELETE` | `/auth/session` | login | Log in and out with a cookie (`auth.session.enable`) | [Login session](#login-session) |
+| `GET`, `POST` | `/auth/oidc/{name}/login` | — | Log in with an identity provider: by redirect, or with a password (`auth.type: oidc`) | [OIDC login](#oidc-login) |
+| `GET` | `/auth/oidc/{name}/callback` | — | Where the identity provider sends the browser back | [OIDC login](#oidc-login) |
 | `GET` | `/{product}/artifacts/{version}/files/{name}` | — | A file of a published version | [Downloads](./downloads.md) |
 | `GET` | `/assets/binary/{filePath}` | — | A public file, by its path | [Downloads](./downloads.md) |
 | `GET` | `/assets/checksum/{filename}` | — | Same as `/assets/binary` | [Downloads](./downloads.md) |
@@ -98,23 +100,24 @@ With an OAuth2 token:
 
 | Field | Content |
 | --- | --- |
-| `method` | `token`, `basic` or `oauth2`. |
+| `method` | `token`, `basic`, `oauth2`, or `oidc` for a session opened by an [OIDC login](#oidc-login). |
 | `name` | The user name, `upload-token`, or the name read in an OAuth2 token (`claims.name`). |
 | `email` | The email read in an OAuth2 token, when `claims.email` is set. |
 | `subject` | How the audit log and `publishedBy` name the caller: `basic:<user>`, `oauth2:<issuer>:<sub>`, or `token:<token_id>` (`publishedBy` holds the `token_id` alone). |
 | `scopes` | The [permissions](../../operations/authentication.md#permissions) granted to the caller: `read`, `publish`, `delete`, `update-product`. All of them for the upload token. |
 | `roles`, `tokenPermissions` | What the server read in an OAuth2 token (`claims.roles`, `claims.permissions`), before turning it into permissions. Handy to check a claim path. |
 | `tokenId` | The `token_id` of the upload token (method `token` only). |
+| `csrfToken` | The anti-CSRF token of the session, when `/whoami` is called with the session cookie. A write with the cookie sends it in `X-CSRF-Token`. |
 
 No secret is ever returned. The answer carries `Cache-Control: no-store`. `401` with bad or missing credentials, `403` when the server has no authentication. A server older than this route answers `404`.
 
-With [login sessions](../../operations/security.md#login-sessions), `/whoami` also accepts the session cookie.
+With [login sessions](../../operations/security.md#login-sessions), `/whoami` also accepts the session cookie, and then gives `csrfToken`.
 
 ## Login session
 
 Only with `auth.session.enable: true`; otherwise these routes answer `404`. For browsers: other clients send `Authorization` on every request.
 
-`POST /auth/session` logs in with the credentials of the `Authorization` header (Basic, the upload token or an OAuth2 token), with an empty body. A session opened with an OAuth2 token ends when the token expires, if that comes first: `Max-Age` says so. It answers `200`, the same JSON as `/whoami`, and the cookie:
+`POST /auth/session` logs in with the credentials of the `Authorization` header (Basic, the upload token or an OAuth2 token), with an empty body. A session opened with an OAuth2 token ends when the token expires, if that comes first: `Max-Age` says so. It answers `200`, the same JSON as `/whoami` with the `csrfToken` of the session, and the cookie:
 
 ```
 Set-Cookie: __Host-lr_session=<id>; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Strict
@@ -131,7 +134,7 @@ A cookie sent with the login is never reused: its session ends and a new id is i
 
 `DELETE /auth/session` ends the session of the cookie and clears it (`Max-Age=0`). It always answers `204`, even without a session.
 
-With the cookie, every `GET` and `HEAD` is authenticated. An unknown or expired cookie answers `401` and clears the cookie. Writes ignore the cookie: they need `Authorization`.
+With the cookie, every `GET` and `HEAD` is authenticated. An unknown or expired cookie answers `401` and clears the cookie. A write (`POST`, `PUT`, `DELETE`) with the cookie and no `Authorization` also needs the header `X-CSRF-Token: <csrfToken>`; otherwise `403 X-CSRF-Token required: …`. A request with `Authorization` is authenticated by it, whatever cookie it sends. See [Writes with the cookie](../../operations/security.md#writes-with-the-cookie).
 
 When a request carries `X-Requested-With: localreui`, a `401` announces `WWW-Authenticate: Session` only, so the browser does not show its own login window. `GET /capabilities` tells a client whether sessions are on:
 
@@ -139,6 +142,54 @@ When a request carries `X-Requested-With: localreui`, a `401` announces `WWW-Aut
 "auth": {
   "schemes": ["basic", "bearer"],
   "session": true
+}
+```
+
+## OIDC login
+
+Only with `auth.type: oidc`, for the issuers that have a `login` block; otherwise `404`. The routes stay public with `--anonymous-read=false`. Their answers carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. See [OIDC](../../operations/authentication.md#oidc).
+
+**By redirect** (`login.redirect`, on by default):
+
+1. `GET /auth/oidc/{name}/login?return_to=/products/bridge` answers `302` to the login page of the provider, with PKCE (`S256`), a `state` and a `nonce`, and sets the cookie of the login:
+
+   ```
+   Set-Cookie: __Host-lr_oidc=<state>; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Lax
+   ```
+
+   `return_to` is a path of the web interface, starting with a single `/` (default `/`). The login must end within 5 minutes.
+2. The provider sends the browser to `GET /auth/oidc/{name}/callback?code=…&state=…`. The registry checks the state against the cookie, trades the code, checks the ID token, opens the session and answers `303` to `ui.public-url` + `ui.base-path` + `return_to`, with the session cookie. On failure, the `303` goes to the same address with `?login_error=denied`, `expired` or `failed`, and no session.
+
+| Status | When |
+| --- | --- |
+| `400 sessions need https` | Plain http to another host than `localhost` or a loopback address. |
+| `400 invalid return_to` | `return_to` is not a path of this site: `//host`, a URL, more than 2048 characters. |
+| `404 no redirect login for issuer "<name>"` | No such issuer, or its redirect is off. |
+| `502 identity provider unavailable: retry later` | The discovery document of the provider cannot be read. |
+| `503 too many logins in progress: retry later` | 1000 logins have been started in the last 5 minutes and not finished; `Retry-After: 60`. |
+
+**With a password** (`login.self-login: true`): `POST /auth/oidc/{name}/login`, with `Content-Type: application/json` and the body `{"username": "alice", "password": "…"}` (4 KiB at most). The registry checks them with the provider (password grant) and answers like `POST /auth/session`: `200`, the caller with its `csrfToken`, and the session cookie.
+
+| Status | When |
+| --- | --- |
+| `400 sessions need https` | Plain http to another host than `localhost` or a loopback address. |
+| `400 invalid JSON body: …` | The body is not the JSON above. |
+| `401 invalid user name or password` | Whatever the cause: wrong password, refused ID token… The audit log gives the `reason`. |
+| `403` | The page's `Origin` is neither in `cors.allowed-origins` nor the server's own. |
+| `404 no self-login for issuer "<name>"` | No such issuer, or its self-login is off. |
+| `415` | No `Content-Type: application/json`. |
+| `429 too many failed logins: retry later` | 5 failures within a minute from this address for this user; `Retry-After` gives the wait. |
+| `502 identity provider unavailable: retry later` | The provider cannot be reached. |
+
+The logout is `DELETE /auth/session`, as for any session. `GET /capabilities` lists the logins the web interface may offer, in the order of the configuration, without any client id nor secret:
+
+```json
+"auth": {
+  "schemes": ["bearer"],
+  "session": true,
+  "oidc": [
+    {"name": "keycloak", "label": "Keycloak", "redirect": true, "selfLogin": false, "login": "/auth/oidc/keycloak/login"}
+  ]
 }
 ```
 

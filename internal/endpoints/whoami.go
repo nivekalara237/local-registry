@@ -28,6 +28,9 @@ type WhoAmI struct {
 	Roles            []string `json:"roles,omitempty"`
 	// TokenID identifies the upload token (method token only).
 	TokenID string `json:"tokenId,omitempty"`
+	// CSRFToken is the anti-CSRF token of the login session, given to the browser at the login
+	// and by /whoami with the cookie: a write with the cookie sends it in X-CSRF-Token.
+	CSRFToken string `json:"csrfToken,omitempty"`
 }
 
 // addWhoAmIRoute registers GET /whoami (and HEAD). It always needs credentials, whatever anonymous-read,
@@ -37,13 +40,15 @@ func (s *uploader) addWhoAmIRoute() {
 	// Any authenticated caller may ask who it is, even without the read permission.
 	s.checkedRoutes["GET /whoami"] = true
 	s.reg.Mux.HandleFunc("GET /whoami", func(w http.ResponseWriter, r *http.Request) {
-		r, ok := s.authenticateReader(w, r)
+		r, ok := s.authenticateCaller(w, r)
 		if !ok {
 			return
 		}
 		principal, _ := auth.PrincipalFromContext(r.Context())
 		w.Header().Set("Cache-Control", "no-store") // the answer depends on the credentials
-		core.WriteJSON(w, http.StatusOK, whoAmIOf(principal))
+		caller := whoAmIOf(principal)
+		caller.CSRFToken = csrfTokenOf(r)
+		core.WriteJSON(w, http.StatusOK, caller)
 	})
 }
 
