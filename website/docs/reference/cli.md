@@ -58,7 +58,7 @@ Flags are written `--port 8077` or `--port=8077`; a single dash (`-port`) is ref
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Address clients reach the server at, such as `https://registry.corp.example` (a path prefix is allowed). Makes the download URLs the server writes absolute. Empty: relative URLs. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false`: generate a random upload token at startup when none is configured. |
 | `--debug` | `LOCAL_REGISTRY_DEBUG` | `false` | Write debug messages on standard error: storage operations, upload and download progress. Never in the audit log. See [Monitoring](../operations/monitoring.md#debug-output). |
-| `--anonymous-read` | `LOCAL_REGISTRY_ANONYMOUS_READ` | `true` | `false`: every route needs the credentials of a publisher, except `/healthz`, `/livez`, `/capabilities` and `/registry/json-schema`. See [Protect the reads](../operations/security.md#protect-the-reads). |
+| `--anonymous-read` | `LOCAL_REGISTRY_ANONYMOUS_READ` | `true` | `false`: every read needs credentials holding the `read` permission, except `/healthz`, `/livez`, `/capabilities` and `/registry/json-schema`. See [Protect the reads](../operations/security.md#protect-the-reads). |
 | `--disable-ui` | `LOCAL_REGISTRY_DISABLE_UI` | `false` | `true`: do not start the web interface, even in the `-ui` build. The other interface settings are only in the [configuration file](#web-interface-and-cors). |
 | `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Where the published versions are stored: `disk` (the asset path) or `s3` (a bucket). |
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` for `disk` | Where uploads wait for their publication: `local` (the asset path) or `remote` (the storage of `storage-type`). `remote` needs an object storage. |
@@ -147,17 +147,21 @@ Only the configuration file holds the `auth` section, apart from the token, whic
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `auth.type` | `token` | `token`: the upload token only. `basic`: the users below, plus the token when one is set. <Soon /> `jwt`, `oidc` and `ldap` are not implemented yet. |
+| `auth.type` | `token` | `token`: the upload token only. `basic`: the users below, plus the token when one is set. `oauth2` (alias `jwt`): the tokens of the issuers below, plus the upload token when one is set. <Soon /> `oidc` and `ldap` are not implemented yet. |
 | `auth.token.value` | — | The upload token. Recommended over `upload-token`, which stays as a shortcut and may be deprecated. |
-| `auth.basic.users` | — | List of `username`, `password` (base64, see below) and `scopes` (a list, or `read,publish`). `${VAR}` is expanded in `password`. |
+| `auth.basic.users` | — | List of `username`, `password` (base64, see below) and `scopes` (or `permissions`: a list, or `read,publish`). Without scopes, the user may only read. `${VAR}` is expanded in `password`. |
 | `auth.basic.file` | — | Users file: `.csv` (`username,password,scopes`), `.json` or `.yaml`. `${VAR}` is expanded. |
+| `auth.oauth2.issuers` | — | The trusted issuers: `name`, `issuer`, `audience` (required), `jwks-url` or `public-key-file` (else discovery), `algorithms`, `claims`, `permissions`, `required-claims`. `${VAR}` is expanded in `public-key-file`. See [OAuth2](../operations/authentication.md#oauth2). |
+| `auth.oauth2.clock-skew` | `60s` | Tolerance on the dates of a token. |
+| `auth.oauth2.jwks-refresh` | `1h` | How often the keys of the issuers are fetched again. |
+| `auth.oauth2.token.scheme`, `auth.oauth2.token.max-size` | `Bearer`, `16384` | The `Authorization` scheme of the tokens, and the longest token read, in bytes. |
 | `auth.session.enable` | `false` | Login sessions: a browser logs in once and reads with a cookie. See [Login sessions](../operations/security.md#login-sessions). |
 | `auth.session.idle-timeout` | `1h` | Ends a session unused for that long. |
 | `auth.session.absolute-timeout` | `24h` | Ends a session that long after the login, however active. |
 | `auth.session.max-per-user` | `10` | Sessions per caller; a new login drops the oldest beyond it. |
-| `auth.jwt`, `auth.oidc`, `auth.ldap` | — | <Soon /> Accepted, not read: prepared for later. |
+| `auth.oidc`, `auth.ldap` | — | <Soon /> Accepted, not read: prepared for later. |
 
-A Basic password is stored **encoded in base64, not hashed**: `printf '%s' 'the-password' | base64`. See [Users (Basic authentication)](../operations/security.md#users-basic-authentication).
+A Basic password is stored **encoded in base64, not hashed**: `printf '%s' 'the-password' | base64`. Permissions (`read`, `publish`, `delete`, `update-product`) are checked: an unknown name stops the server. See [Authentication](../operations/authentication.md).
 
 ## Upload token
 
@@ -165,7 +169,7 @@ The token is read from `LOCAL_REGISTRY_UPLOAD_TOKEN`, else from `auth.token.valu
 
 | Situation | Effect |
 | --- | --- |
-| No token, no Basic users | Upload routes answer `403`. Startup prints `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled` on stderr. |
+| No token, no Basic users, no OAuth2 issuer | Upload routes answer `403`. Startup prints `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled` on stderr. |
 | Token or passwords in a file other users can read | Startup warns `warning: <file> holds the upload token or passwords but is readable by other users (mode <mode>): chmod 600 <file>` (`holds passwords` for a users file). |
 | Token or users set, server listening on a non-loopback address without TLS | Startup warns `warning: upload is enabled on <address> without TLS: the token or the passwords travel in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)` and starts anyway, for a TLS reverse proxy. |
 
@@ -242,7 +246,7 @@ auth.type               token                               default
 mode                    server-only                         this binary holds no web interface
 ```
 
-`-` means empty. The last line, `mode`, says whether the web interface starts (`with-ui`) or not (`server-only`), and why. In the `-ui` build, `ui.public-url`, `ui.api-url` and `cors.allowed-origins` show the values computed from the defaults. `upload-token` reads `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only`, or `set (token_id …); generation skipped`. The token itself is never printed. Its source may read `config file (auth.token.value)`. With `auth.type: basic`, `auth.basic.users` lists the user names (`2: alice, bob`) and `auth.basic.file` the users file; a section `auth.jwt`, `auth.oidc` or `auth.ldap` shows `set, not read: not implemented yet`. No password is printed.
+`-` means empty. The last line, `mode`, says whether the web interface starts (`with-ui`) or not (`server-only`), and why. In the `-ui` build, `ui.public-url`, `ui.api-url` and `cors.allowed-origins` show the values computed from the defaults. `upload-token` reads `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only`, or `set (token_id …); generation skipped`. The token itself is never printed. Its source may read `config file (auth.token.value)`. With `auth.type: basic`, `auth.basic.users` lists the user names (`2: alice, bob`) and `auth.basic.file` the users file. With an `auth.oauth2` section, one line per issuer: `auth.oauth2.issuers[<name>]` with its issuer URL, audiences, where its keys come from and its algorithms. A section `auth.oidc` or `auth.ldap` shows `set, not read: not implemented yet`. No password is printed.
 
 ## Configuration errors
 
@@ -281,8 +285,9 @@ Any error stops the program before it starts, with exit code `2`, `Error: <messa
 | `cors.allowed-origins: "<origin>" must be an origin such as https://ui.example.com: …` | `*`, a path, or a missing scheme. |
 | `config file <file>: unknown setting "<key>"` | Unknown key in the file. |
 | `upload-token and auth.token.value are both set in the configuration file: keep auth.token.value` | Two tokens in the same file. |
-| `auth: <reason>` | An invalid `auth` section: an unknown key (such as `password_hash` in a user), `auth.type "<x>"` unknown or `not implemented yet`, `basic: no user configured`, `user "<name>" is defined twice`, `username "<name>" contains ':'`, `the password of user "<name>" is not standard base64`, or a users file missing, unreadable or of unknown extension. |
-| `anonymous-read=false needs credentials to read with: …` | Nobody could read: set a token or Basic users. |
+| `auth: <reason>` | An invalid `auth` section: an unknown key (such as `password_hash` in a user), `auth.type "<x>"` unknown or `not implemented yet`, `basic: no user configured`, `user "<name>" is defined twice`, `username "<name>" contains ':'`, `the password of user "<name>" is not standard base64`, `unknown permission "<x>"`, or a users file missing, unreadable or of unknown extension. |
+| `auth.type oauth2 needs auth.oauth2.issuers`, `auth.oauth2.issuers[<name>]…: <reason>` | An invalid issuer: missing `audience`, `issuer` used twice, plain http to another host than `localhost`, an algorithm such as `HS256`, `jwks-url` and `public-key-file` together, a `permissions` entry granting nothing. Every problem is listed at once. |
+| `anonymous-read=false needs credentials to read with: …` | Nobody could read: set a token, Basic users or OAuth2 issuers. |
 | `config file <file>: <reason>` | File missing, unreadable, or invalid YAML. |
 | `unknown flag: --<x>`, `unexpected argument "<x>" for "local-registry serve"`, `unknown command "<x>" for "local-registry"` | Command-line error. |
 

@@ -12,6 +12,8 @@ header "Cache-Control" == "no-store"
 jsonpath "$.method" == "basic"
 jsonpath "$.name" == "alice"
 jsonpath "$.subject" == "basic:alice"
+jsonpath "$.scopes" count == 2
+jsonpath "$.scopes" contains "publish"
 jsonpath "$.tokenId" not exists
 
 # The upload token still works next to the users.
@@ -20,6 +22,7 @@ Authorization: Bearer {{token}}
 HTTP 200
 [Asserts]
 jsonpath "$.method" == "token"
+jsonpath "$.scopes" count == 4
 
 # --- Refusals: one challenge per method, Basic then Bearer.
 GET {{url}}/whoami

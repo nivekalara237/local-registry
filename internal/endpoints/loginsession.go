@@ -79,13 +79,13 @@ func (s *uploader) login(w http.ResponseWriter, r *http.Request) {
 	sessions := s.loginSessions
 	w.Header().Set("Cache-Control", "no-store")
 	if !isSecureRequest(r) && !isLoopbackHost(r.Host) {
-		s.recordLoginFailure(r, http.StatusBadRequest, "sessions need https")
+		s.recordLoginFailure(r, http.StatusBadRequest, "sessions need https", "")
 		core.WriteError(w, r, core.Errorf(http.StatusBadRequest, "sessions need https"))
 		return
 	}
 	limiterKey := loginLimiterKey(r)
 	if wait := sessions.limiter.Wait(limiterKey); wait > 0 {
-		s.recordLoginFailure(r, http.StatusTooManyRequests, "too many failed logins")
+		s.recordLoginFailure(r, http.StatusTooManyRequests, "too many failed logins", "")
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 		core.WriteError(w, r, core.Errorf(http.StatusTooManyRequests, "too many failed logins: retry later"))
 		return
@@ -96,7 +96,7 @@ func (s *uploader) login(w http.ResponseWriter, r *http.Request) {
 		if status == http.StatusUnauthorized {
 			sessions.limiter.Fail(limiterKey)
 		}
-		s.recordLoginFailure(r, status, message)
+		s.recordLoginFailure(r, status, message, refusalReason(err))
 		s.writeAuthError(w, r, err)
 		return
 	}
@@ -106,12 +106,12 @@ func (s *uploader) login(w http.ResponseWriter, r *http.Request) {
 	if previous, err := r.Cookie(SessionCookieName); err == nil {
 		sessions.store.Delete(previous.Value)
 	}
-	id, _, err := sessions.store.Create(*principal)
+	id, created, err := sessions.store.Create(*principal)
 	if err != nil {
 		core.WriteError(w, r, core.Errorf(http.StatusInternalServerError, "cannot open a session"))
 		return
 	}
-	setSessionCookie(w, id, sessions.store.Config().AbsoluteTimeout)
+	setSessionCookie(w, id, created.ExpiresAt.Sub(created.CreatedAt))
 	r = r.WithContext(auth.WithPrincipal(r.Context(), principal))
 	s.reg.Audit.Record(r, "session_login", sessionAuditFields(r, principal))
 	core.WriteJSON(w, http.StatusOK, whoAmIOf(principal))
@@ -156,8 +156,11 @@ func (s *uploader) authenticateReader(w http.ResponseWriter, r *http.Request) (*
 }
 
 // recordLoginFailure audits a refused login, with the user name tried but never a secret.
-func (s *uploader) recordLoginFailure(r *http.Request, status int, message string) {
+func (s *uploader) recordLoginFailure(r *http.Request, status int, message, reason string) {
 	fields := map[string]any{"status": status, "error": message, "user_agent": r.UserAgent()}
+	if reason != "" {
+		fields["reason"] = reason
+	}
 	if username, _, ok := r.BasicAuth(); ok {
 		fields["username"] = username
 	}

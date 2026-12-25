@@ -4,6 +4,7 @@
 #   e2e/hurl/run.sh                     build, start a server on an empty asset path, run every scenario
 #   e2e/hurl/run.sh products.hurl       run only these scenarios (seed/ always runs first)
 #   e2e/hurl/run.sh auth/basic.hurl     run only these auth scenarios (see below)
+#   e2e/hurl/run.sh jwt/jwt.hurl        run only these jwt scenarios (see below)
 #   URL=https://registry.example.com e2e/hurl/run.sh products.hurl
 #                                       run against a running server: no build, no seed, no auth/
 #
@@ -11,13 +12,17 @@
 # restarted on the same data with a configuration file holding the basic user alice, login
 # sessions (auth.session.enable), and --anonymous-read=false.
 #
+# The scenarios of jwt/ run last, on a server restarted with auth.type oauth2: one issuer whose
+# ES256 key e2e/tools/jwtsign makes for the run, login sessions and --anonymous-read=false.
+# The tokens are signed by the same tool, before the scenarios run.
+#
 # Environment:
 #   PORT          port of the local server (default 18090)
 #   HURL_REPORT   directory for the HTML and JUnit reports (default: none)
 #   HURL_OPTS     extra hurl options, such as --very-verbose
 #
-# The upload token and alice's password are drawn for the run and handed to hurl through a
-# secrets file: they never appear on a command line nor in the reports.
+# The upload token, alice's password and the JWTs are drawn for the run and handed to hurl
+# through a secrets file: they never appear on a command line nor in the reports.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -43,16 +48,19 @@ command -v hurl >/dev/null || { echo "hurl is not installed: https://hurl.dev/do
 cd "$here"
 scenarios=()
 authScenarios=()
+jwtScenarios=()
 if [ "$#" -gt 0 ]; then
   for scenario in "$@"; do
     case $scenario in
       auth/*) authScenarios+=("$scenario") ;;
+      jwt/*) jwtScenarios+=("$scenario") ;;
       *) scenarios+=("$scenario") ;;
     esac
   done
 else
   scenarios=(*.hurl)
   authScenarios=(auth/*.hurl)
+  jwtScenarios=(jwt/*.hurl)
 fi
 
 report=()
@@ -65,7 +73,7 @@ fi
 # typically after an editor reformatted it: the server would only answer 422.
 checkFixtures() {
   local hurl line want file got bad=0
-  for hurl in *.hurl seed/*.hurl auth/*.hurl; do
+  for hurl in *.hurl seed/*.hurl auth/*.hurl jwt/*.hurl; do
     want=
     while IFS= read -r line; do
       case $line in
@@ -188,6 +196,7 @@ auth:
     users:
       - username: alice
         password: $(printf '%s' "$alicePassword" | base64)
+        scopes: [read, publish]
   session:
     enable: true
 YAML
@@ -200,6 +209,61 @@ YAML
       authReport=(--report-html "$HURL_REPORT/html-auth" --report-junit "$HURL_REPORT/junit-auth.xml")
     fi
     hurl --test --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${authReport[@]+"${authReport[@]}"} ${HURL_OPTS:-} "${authScenarios[@]}" || status=$?
+    [ "$status" -eq 0 ] || printServerLog
+  fi
+fi
+
+if [ "${#jwtScenarios[@]}" -gt 0 ] && [ "$status" -eq 0 ]; then
+  if [ -n "${URL:-}" ]; then
+    echo "skipping ${jwtScenarios[*]}: they need a server started by this script" >&2
+  else
+    # jwtsign plays the identity provider: the key of the issuer, and a key it does not trust.
+    (cd "$repo" && go build -o "$work/jwtsign" ./e2e/tools/jwtsign)
+    mkdir -p "$work/issuer" "$work/foreign"
+    "$work/jwtsign" keygen "$work/issuer"
+    "$work/jwtsign" keygen "$work/foreign"
+    issuer=https://sso.e2e.example.com/realms/main
+
+    # claimsOf prints the claims of a token: claimsOf <iss> <aud> <sub> <name> <groups as JSON>.
+    claimsOf() {
+      printf '{"iss":"%s","aud":"%s","sub":"%s","preferred_username":"%s","email":"%s@example.com","groups":%s}' \
+        "$1" "$2" "$3" "$4" "$4" "$5"
+    }
+    # signWith prints a JWT: signWith <key dir> <ttl> <claims>.
+    signWith() { "$work/jwtsign" sign -key "$work/$1/issuer-key.pem" -ttl "$2" "$3"; }
+    alice=$(claimsOf "$issuer" local-registry u-alice alice '["lr-publish"]')
+    {
+      printf 'jwt_alice=%s\n' "$(signWith issuer 5m "$alice")"
+      printf 'jwt_bob=%s\n' "$(signWith issuer 5m "$(claimsOf "$issuer" local-registry u-bob bob '[]')")"
+      printf 'jwt_expired=%s\n' "$(signWith issuer -1h "$alice")"
+      printf 'jwt_other_audience=%s\n' "$(signWith issuer 5m "$(claimsOf "$issuer" other-app u-alice alice '["lr-publish"]')")"
+      printf 'jwt_other_issuer=%s\n' "$(signWith issuer 5m "$(claimsOf https://evil.example.com local-registry u-alice alice '["lr-publish"]')")"
+      printf 'jwt_foreign_key=%s\n' "$(signWith foreign 5m "$alice")"
+    } >>"$secrets"
+    (umask 077 && cat >"$work/config-jwt.yaml" <<YAML
+auth:
+  type: oauth2
+  oauth2:
+    issuers:
+      - name: corp-sso
+        issuer: $issuer
+        audience: [local-registry]
+        public-key-file: $work/issuer/issuer.pem
+        claims: {name: preferred_username, email: email, roles: groups}
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publish]}
+  session:
+    enable: true
+YAML
+    )
+    stopServer
+    startServer --config "$work/config-jwt.yaml" --anonymous-read=false
+    jwtReport=()
+    if [ -n "${HURL_REPORT:-}" ]; then
+      jwtReport=(--report-html "$HURL_REPORT/html-jwt" --report-junit "$HURL_REPORT/junit-jwt.xml")
+    fi
+    hurl --test --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${jwtReport[@]+"${jwtReport[@]}"} ${HURL_OPTS:-} "${jwtScenarios[@]}" || status=$?
     [ "$status" -eq 0 ] || printServerLog
   fi
 fi

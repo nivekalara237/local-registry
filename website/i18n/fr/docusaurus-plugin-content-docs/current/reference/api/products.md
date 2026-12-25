@@ -90,7 +90,9 @@ curl -s "https://registry.corp.example/products/search?keyword=db&label=team=bil
       "latest": "v1.0.0",
       "updatedAt": "2026-10-18T09:12:44Z",
       "keywords": ["db", "liquibase"],
-      "labels": { "team": "billing" },
+      "labels": {
+        "team": "billing"
+      },
       "license": "Proprietary",
       "deprecated": false
     }
@@ -136,16 +138,42 @@ curl -s https://registry.corp.example/bridge/index
   "displayName": "Bridge",
   "description": "Sonar Bridge: bridge between SonarQube and internal tools.",
   "license": "Proprietary",
-  "owners": [{ "name": "Platform team", "email": "platform@corp.example" }],
-  "links": [{ "name": "source", "url": "https://git.corp.example/platform/sonar-bridge" }],
+  "owners": [
+    {
+      "name": "Platform team",
+      "email": "platform@corp.example"
+    }
+  ],
+  "links": [
+    {
+      "name": "source",
+      "url": "https://git.corp.example/platform/sonar-bridge"
+    }
+  ],
   "keywords": ["sonar", "cli"],
-  "labels": { "domain": "quality" },
+  "labels": {
+    "domain": "quality"
+  },
   "install": "curl -fsSL https://registry.corp.example/bridge/artifacts/v1.4.2/files/… | tar xz\n",
   "latest": "v1.4.2",
   "updatedAt": "2026-10-12T08:00:00Z",
   "versions": [
-    { "version": "v1.5.0-rc.1", "tag": "v1.5.0-rc.1", "publishedAt": "2026-10-12T08:00:00Z", "prerelease": true, "securityUpdates": false, "deprecated": false },
-    { "version": "v1.4.2", "tag": "v1.4.2", "publishedAt": "2026-10-10T18:05:02Z", "prerelease": false, "securityUpdates": true, "deprecated": false }
+    {
+      "version": "v1.5.0-rc.1",
+      "tag": "v1.5.0-rc.1",
+      "publishedAt": "2026-10-12T08:00:00Z",
+      "prerelease": true,
+      "securityUpdates": false,
+      "deprecated": false
+    },
+    {
+      "version": "v1.4.2",
+      "tag": "v1.4.2",
+      "publishedAt": "2026-10-10T18:05:02Z",
+      "prerelease": false,
+      "securityUpdates": true,
+      "deprecated": false
+    }
   ]
 }
 ```
@@ -186,7 +214,12 @@ curl -s https://registry.corp.example/billing-db-migrations/releases/v1.0.0
   "publishedBy": "e2186dbdb1bb",
   "deprecated": false,
   "securityUpdates": false,
-  "changes": [{ "kind": "added", "description": "orders table" }],
+  "changes": [
+    {
+      "kind": "added",
+      "description": "orders table"
+    }
+  ],
   "artifacts": [
     {
       "name": "billing-db-migrations_1.0.0.tar.gz",

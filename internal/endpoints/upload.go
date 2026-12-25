@@ -141,6 +141,9 @@ type uploader struct {
 	authChain auth.Chain
 	// loginSessions are the login sessions of the web interface; nil when disabled.
 	loginSessions *loginSessions
+	// checkedRoutes are the patterns whose handler checks the caller itself (see handle, and
+	// /whoami): protectReads does not ask them for the read permission.
+	checkedRoutes map[string]bool
 }
 
 // AddUploadRoutes registers the two-step upload of a release, and the download of its files:
@@ -158,7 +161,14 @@ type uploader struct {
 // It returns cfg with its defaults applied.
 func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 	cfg = cfg.WithDefaults()
-	zuploader := &uploader{reg: reg, cfg: cfg, sessions: newSessionRegistry(), authChain: newAuthChain(cfg), loginSessions: newLoginSessions(cfg)}
+	zuploader := &uploader{reg: reg, cfg: cfg, sessions: newSessionRegistry(), authChain: newAuthChain(cfg), loginSessions: newLoginSessions(cfg), checkedRoutes: map[string]bool{}}
+	// Some authenticators keep state up to date while the server runs, such as the keys of the
+	// JWT issuers.
+	for _, authenticator := range zuploader.authChain {
+		if runner, ok := authenticator.(interface{ Run(ctx context.Context) }); ok {
+			reg.Background = append(reg.Background, runner.Run)
+		}
+	}
 	// refusedWith audits and answers a request that failed after authentication; extra adds
 	// or replaces fields of the audit event.
 	refusedWith := func(w http.ResponseWriter, r *http.Request, event string, err error, extra map[string]any) {
@@ -186,7 +196,7 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 		reg.Guard = zuploader.protectReads
 	}
 
-	reg.Mux.HandleFunc("PUT /{product}/artifacts/{version}/files/{name}", zuploader.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	zuploader.handle("PUT /{product}/artifacts/{version}/files/{name}", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		res, err := zuploader.putFile(w, r)
 		if err != nil {
 			refused(w, r, "upload_refused", err)
@@ -197,8 +207,8 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 			"size": res.Size, "sha256": res.Sha256, "replaced": res.replaced,
 		})
 		core.WriteJSON(w, http.StatusCreated, res)
-	}))
-	reg.Mux.HandleFunc("POST /{product}/artifacts/{version}/publish", zuploader.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	zuploader.handle("POST /{product}/artifacts/{version}/publish", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		res, err := zuploader.publish(w, r)
 		if err != nil {
 			refused(w, r, "publish_refused", err)
@@ -208,7 +218,7 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 			"product": res.Product, "version": res.Version, "latest": res.Latest, "files": res.records,
 		})
 		core.WriteJSON(w, http.StatusOK, res)
-	}))
+	})
 	reg.Mux.HandleFunc("GET /{product}/artifacts/{version}/files/{name}", serveReleaseFile(reg.Layout))
 	return cfg
 }
@@ -216,10 +226,35 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 // auditAuthFailure records a refused authentication; the token sent is never recorded.
 func (s *uploader) auditAuthFailure(r *http.Request, err error) {
 	status, msg := core.ErrorStatus(err)
-	s.reg.Audit.Record(r, "auth_failed", map[string]any{
+	fields := map[string]any{
 		"method": r.Method, "path": r.URL.Path, "status": status, "error": msg,
 		"authorization_sent": r.Header.Get("Authorization") != "",
-	})
+	}
+	if reason := refusalReason(err); reason != "" {
+		fields["reason"] = reason
+	}
+	s.reg.Audit.Record(r, "auth_failed", fields)
+}
+
+// refusedCredentials is the 401 of refused credentials. The client gets the generic message of
+// the HTTPError; the audit log also gets why the authenticator refused them.
+type refusedCredentials struct {
+	answer *core.HTTPError
+	reason string
+}
+
+func (e *refusedCredentials) Error() string { return e.answer.Msg }
+
+// Unwrap lets core.ErrorStatus and writeAuthError find the HTTPError.
+func (e *refusedCredentials) Unwrap() error { return e.answer }
+
+// refusalReason returns the reason of a refusedCredentials error, or "".
+func refusalReason(err error) string {
+	var refused *refusedCredentials
+	if errors.As(err, &refused) {
+		return refused.reason
+	}
+	return ""
 }
 
 // newAuthChain returns the authenticators of the write routes: those of cfg.Auth, with
@@ -242,18 +277,38 @@ func newAuthChain(cfg UploadConfig) auth.Chain {
 	return chain
 }
 
-// requireAuth runs next only for an authenticated caller, with the caller in the request
-// context; it answers 401 or 403 otherwise (see authenticate). Only the Authorization header is
-// accepted: a session cookie never authenticates a write, so a page of another site cannot
-// make the browser upload or publish (CSRF).
-func (s *uploader) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+// handle registers next at pattern behind requireAuth(permission).
+func (s *uploader) handle(pattern string, permission auth.Permission, next http.HandlerFunc) {
+	s.reg.Mux.HandleFunc(pattern, s.requireAuth(permission, next))
+	s.checkedRoutes[pattern] = true
+}
+
+// requireAuth runs next only for an authenticated caller holding permission, with the caller
+// in the request context; it answers 401 or 403 otherwise (see authenticate and allowed). Only
+// the Authorization header is accepted: a session cookie never authenticates a write, so a
+// page of another site cannot make the browser upload or publish (CSRF).
+func (s *uploader) requireAuth(permission auth.Permission, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r, ok := s.authenticate(w, r)
-		if !ok {
+		if !ok || !s.allowed(w, r, permission) {
 			return
 		}
 		next(w, r)
 	}
+}
+
+// allowed reports whether the authenticated caller of r holds permission. Otherwise it answers
+// 403 and records a permission_denied event, with the caller and the permission missing.
+func (s *uploader) allowed(w http.ResponseWriter, r *http.Request, permission auth.Permission) bool {
+	principal, _ := auth.PrincipalFromContext(r.Context())
+	if principal.Allows(permission) {
+		return true
+	}
+	s.record(r, "permission_denied", map[string]any{
+		"method": r.Method, "path": r.URL.Path, "permission": permission, "status": http.StatusForbidden,
+	})
+	core.WriteError(w, r, core.Errorf(http.StatusForbidden, "permission %s required", permission))
+	return false
 }
 
 // authenticate checks the caller of a write request. It returns r with the caller in its
@@ -276,7 +331,10 @@ func (s *uploader) authorize(r *http.Request) (*auth.Principal, error) {
 	}
 	principal, err := s.authChain.Authenticate(r.Context(), r)
 	if err != nil {
-		return nil, core.Errorf(http.StatusUnauthorized, "%s", s.unauthorizedMessage())
+		return nil, &refusedCredentials{
+			answer: &core.HTTPError{Status: http.StatusUnauthorized, Msg: s.unauthorizedMessage()},
+			reason: auth.RefusalReason(err),
+		}
 	}
 	return principal, nil
 }
@@ -307,7 +365,8 @@ func (s *uploader) record(r *http.Request, event string, fields map[string]any) 
 }
 
 // callerFields names the caller of r in the audit log: token_id for the upload token, as
-// before; principal ("basic:alice") for a user. Never a secret.
+// before; principal ("basic:alice", "oauth2:<issuer>:<sub>") for a user, with the email of a JWT
+// when it holds one. Never a secret.
 func callerFields(r *http.Request) map[string]any {
 	principal, ok := auth.PrincipalFromContext(r.Context())
 	if !ok {
@@ -316,7 +375,11 @@ func callerFields(r *http.Request) map[string]any {
 	if principal.Method == auth.AuthMethodToken {
 		return map[string]any{"token_id": principal.TokenID}
 	}
-	return map[string]any{"principal": principal.Subject}
+	fields := map[string]any{"principal": principal.Subject}
+	if principal.Email != "" {
+		fields["email"] = principal.Email
+	}
+	return fields
 }
 
 // publishedBy is the publishedBy of release.json: the token_id of the upload token, or the

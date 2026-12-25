@@ -45,7 +45,7 @@ auth:
     value: replace-with-the-output-of-openssl-rand-hex-32
 ```
 
-Seul le fichier contient la section `auth` : la méthode d'authentification (`auth.type`), le token, et les utilisateurs de l'authentification Basic. Consultez [Méthodes d'authentification](security.md#méthodes-dauthentification) et [Utilisateurs (authentification Basic)](security.md#utilisateurs-authentification-basic).
+Seul le fichier contient la section `auth` : la méthode d'authentification (`auth.type`), le token, les utilisateurs de l'authentification Basic et les émetteurs des tokens OAuth2. Consultez [Authentification](authentication.md).
 
 Le fichier est contrôlé strictement :
 
@@ -114,8 +114,8 @@ storage-s3-path-style   false                               default
 | `port` | `8077` | `0` choisit un port libre : utile en test seulement. |
 | `tls-cert`, `tls-key` | aucun | Les deux ou aucun. Avec eux, le serveur ne parle que HTTPS. Sans eux, placez un reverse proxy TLS devant. Consultez [Sécurité](security.md). |
 | `public-url` | aucun | L'adresse qu'utilisent les clients, par exemple `https://registry.corp.example`. Elle rend les URL de téléchargement absolues. Réglez-la dès que le serveur est derrière un proxy ou un autre nom d'hôte. `artifacts.json` et `release.json` sont écrits à la publication : ils ne changent que pour les versions publiées ensuite ; `POST /releases/…` l'utilise tout de suite. |
-| `auth.token.value` (ou `upload-token`) | aucun | Sans lui, et sans utilisateurs Basic, le registre est en lecture seule : les routes d'upload répondent `403`. |
-| `auth.type` | `token` | `basic` ajoute des utilisateurs avec mot de passe. Consultez [Sécurité](security.md#utilisateurs-authentification-basic). |
+| `auth.token.value` (ou `upload-token`) | aucun | Sans lui, et sans utilisateurs Basic ni émetteurs OAuth2, le registre est en lecture seule : les routes d'upload répondent `403`. |
+| `auth.type` | `token` | `basic` ajoute des utilisateurs avec mot de passe, `oauth2` accepte les tokens de votre fournisseur d'identité ou de votre CI. Consultez [Authentification](authentication.md). |
 | `anonymous-read` | `true` | `false` impose des identifiants pour toute lecture. À régler pour des releases confidentielles. Consultez [Protéger les lectures](security.md#protéger-les-lectures). |
 | `audit-log` | `<asset-path>/bin.local/audit.log` | Déplacez-le vers votre volume de logs si vous les collectez là. Il ne peut pas être dans une arborescence publique. Consultez [Journal d'audit](audit-log.md). |
 | Quotas et `staging-ttl` | voir [Quotas et staging](quotas-and-staging.md) | Protègent le disque des uploads trop gros ou abandonnés. |

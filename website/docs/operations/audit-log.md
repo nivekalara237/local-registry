@@ -40,9 +40,10 @@ Events:
 
 | `event` | When | Other fields |
 | --- | --- | --- |
-| `auth_failed` | `401` or `403` on an upload route, or on a read with `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent` |
+| `auth_failed` | `401` or `403` on an upload route, or on a read with `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent`, `reason` (OAuth2) |
+| `permission_denied` | Valid credentials without the permission the route needs (`403`) | `method`, `path`, `permission`, `status`, caller |
 | `session_login` | A browser logged in (`auth.session.enable`) | `subject`, `user_agent` |
-| `session_login_failed` | A login refused: `400`, `401`, `403`, `429` | `status`, `error`, `user_agent`, `username` (Basic) |
+| `session_login_failed` | A login refused: `400`, `401`, `403`, `429` | `status`, `error`, `user_agent`, `username` (Basic), `reason` (OAuth2) |
 | `session_logout` | A browser logged out | `subject`, `user_agent` |
 | `session_expired` | A request came with the cookie of an expired session | `subject`, `user_agent` |
 | `upload` | A file is accepted into staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, caller |
@@ -56,7 +57,8 @@ Events:
 - `files` of a `publish` event lists `{name, size, sha256}` for every published file, including the files the server writes: the rewritten `artifacts.json`, `artifacts.goreleaser.json`, `release.json` and a generated `checksums.txt`.
 - For a `500`, `error` holds the real cause. The client only received `internal error`.
 - `authorization_sent` tells a missing header apart from wrong credentials.
-- The caller is `token_id` for the upload token (the first 12 hex digits of its sha256), or `principal` for a user of `auth.type: basic`, such as `"principal":"basic:alice"`. Never a secret.
+- `reason` says why an OAuth2 token was refused (`expired`, `audience mismatch`, `unknown issuer "…"`…), while the client only gets a generic `401`. It never holds the token. See [When a token is refused](authentication.md#when-a-token-is-refused).
+- The caller is `token_id` for the upload token (the first 12 hex digits of its sha256), or `principal` for a user: `"principal":"basic:alice"`, or `"principal":"oauth2:<issuer>:<sub>"` with `email` when the token holds one. Never a secret.
 
 Example lines:
 
@@ -76,6 +78,12 @@ jq -r 'select(.event=="publish") | "\(.time) \(.product)/\(.version) latest=\(.l
 
 # Failed authentications, by source address
 jq -r 'select(.event=="auth_failed") | .forwarded_for // .remote' $LOG | sort | uniq -c | sort -rn
+
+# Why OAuth2 tokens were refused, most frequent first
+jq -r 'select(.event=="auth_failed" and .reason) | .reason' $LOG | sort | uniq -c | sort -rn
+
+# Who tried something without the permission
+jq -r 'select(.event=="permission_denied") | "\(.time) \(.principal // .token_id) needs \(.permission) for \(.method) \(.path)"' $LOG
 
 # Why publishes were refused
 jq -r 'select(.event=="publish_refused") | "\(.time) \(.product)/\(.version) \(.status) \(.error)"' $LOG

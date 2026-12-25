@@ -104,12 +104,23 @@ curl -s https://registry.corp.example/billing-db-migrations/releases/v1.0.0 | jq
 ```json
 {
   "changes": [
-    { "kind": "added", "description": "Users, products and orders tables." },
-    { "kind": "security", "description": "No default password for the application account." }
+    {
+      "kind": "added",
+      "description": "Users, products and orders tables."
+    },
+    {
+      "kind": "security",
+      "description": "No default password for the application account."
+    }
   ],
   "checksums": "checksums.txt",
   "artifacts": [
-    { "name": "billing-db-migrations_1.0.0.tar.gz", "kind": "archive", "format": "tar.gz", "os": null }
+    {
+      "name": "billing-db-migrations_1.0.0.tar.gz",
+      "kind": "archive",
+      "format": "tar.gz",
+      "os": null
+    }
   ]
 }
 ```

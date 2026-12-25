@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,9 +18,10 @@ type AuthConfig struct {
 	Basic BasicConfig `json:"basic,omitzero" yaml:"basic,omitempty"`
 	// Session lets a browser log in once and read with a cookie (off by default).
 	Session SessionConfig `json:"session,omitzero" yaml:"session,omitempty"`
+	// OAuth2 lists the issuers whose JWTs auth.type oauth2 accepts.
+	OAuth2 *OAuth2Config `json:"oauth2,omitempty" yaml:"oauth2,omitempty"`
 	// The settings of the methods not implemented yet are accepted, so a configuration can be
 	// prepared in advance, but they are not read.
-	JWT  map[string]any `json:"jwt,omitempty" yaml:"jwt,omitempty"`
 	OIDC map[string]any `json:"oidc,omitempty" yaml:"oidc,omitempty"`
 	LDAP map[string]any `json:"ldap,omitempty" yaml:"ldap,omitempty"`
 }
@@ -76,11 +78,25 @@ type BasicUser struct {
 	// Password is the password encoded in standard base64, with padding:
 	// printf '%s' 'the-password' | base64. It is an encoding, not a hash.
 	Password string `json:"password" yaml:"password"`
-	Scopes   Scopes `json:"scopes,omitempty" yaml:"scopes,omitempty"`
+	// Scopes are the permissions of the user (read, publish, delete, update-product); without
+	// them, the user may only read. Permissions is another name for it: set one of the two.
+	Scopes      Scopes `json:"scopes,omitempty" yaml:"scopes,omitempty"`
+	Permissions Scopes `json:"permissions,omitempty" yaml:"permissions,omitempty"`
 }
 
-// Scopes is a list of permissions. In a file it is either a list or a comma-separated string
-// ("read, publish"); spaces and empty items are dropped.
+// GrantedPermissions are the permissions of the user: its scopes (or permissions), else
+// DefaultPermissions.
+func (user BasicUser) GrantedPermissions() []Permission {
+	granted := slices.Concat(user.Scopes, user.Permissions)
+	if len(granted) == 0 {
+		return slices.Clone(DefaultPermissions)
+	}
+	return granted
+}
+
+// Scopes is a list of names: the permissions of a Basic user, or the roles and permissions of
+// an auth.oauth2 permissions entry. In a file it is either a list or a comma-separated string
+// ("read, publish", or a single "lr-publishers"); spaces and empty items are dropped.
 type Scopes []string
 
 // ParseScopes splits a comma-separated list of scopes.

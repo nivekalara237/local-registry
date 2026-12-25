@@ -41,7 +41,7 @@ The server listens on `http://localhost:8077` by default (`--address`, `--port`)
 | `POST` | `/releases/{product}/{version}` | — | Files of a version with their download URL | [Legacy](./legacy.md) |
 | `POST` | `/releases/{version}` | — | Deprecated: `/releases/gitlab/{version}` | [Legacy](./legacy.md) |
 
-Read routes need no authentication by default. The upload routes and `/whoami` need credentials: the upload token (`Authorization: Bearer`) or, with `auth.type: basic`, a user (`Authorization: Basic`). With `--anonymous-read=false`, every route needs them, except `/healthz`, `/livez`, `/capabilities` and `/registry/json-schema`. See [Security](../../operations/security.md#authentication-methods).
+Read routes need no authentication by default. The upload routes and `/whoami` need credentials: the upload token (`Authorization: Bearer`), with `auth.type: basic` a user (`Authorization: Basic`), or with `auth.type: oauth2` a token of a trusted issuer (`Authorization: Bearer`). The upload routes also need the `publish` permission. With `--anonymous-read=false`, the read routes need credentials holding the `read` permission too; `/healthz`, `/livez`, `/capabilities` and `/registry/json-schema` stay public. See [Authentication](../../operations/authentication.md).
 
 ## Names
 
@@ -63,17 +63,47 @@ curl -u alice:the-password https://registry.corp.example/whoami
 ```
 
 ```json
-{"method": "basic", "name": "alice", "subject": "basic:alice", "scopes": ["read", "publish"]}
+{
+  "method": "basic",
+  "name": "alice",
+  "subject": "basic:alice",
+  "scopes": ["read", "publish"]
+}
 ```
 
-With the upload token: `{"method": "token", "name": "upload-token", "subject": "token:4ae3c36ce073", "tokenId": "4ae3c36ce073"}`.
+With the upload token:
+
+```json
+{
+  "method": "token",
+  "name": "upload-token",
+  "subject": "token:4ae3c36ce073",
+  "scopes": ["read", "publish", "delete", "update-product"],
+  "tokenId": "4ae3c36ce073"
+}
+```
+
+With an OAuth2 token:
+
+```json
+{
+  "method": "oauth2",
+  "name": "alice",
+  "email": "alice@corp.example",
+  "subject": "oauth2:keycloak:8f3c…",
+  "scopes": ["read", "publish"],
+  "roles": ["lr-publishers"]
+}
+```
 
 | Field | Content |
 | --- | --- |
-| `method` | `token` or `basic`. |
-| `name` | The user name, or `upload-token`. |
-| `subject` | How the audit log and `publishedBy` name the caller: `basic:<user>`, or `token:<token_id>` (`publishedBy` holds the `token_id` alone). |
-| `scopes` | The scopes of a Basic user, when configured. |
+| `method` | `token`, `basic` or `oauth2`. |
+| `name` | The user name, `upload-token`, or the name read in an OAuth2 token (`claims.name`). |
+| `email` | The email read in an OAuth2 token, when `claims.email` is set. |
+| `subject` | How the audit log and `publishedBy` name the caller: `basic:<user>`, `oauth2:<issuer>:<sub>`, or `token:<token_id>` (`publishedBy` holds the `token_id` alone). |
+| `scopes` | The [permissions](../../operations/authentication.md#permissions) granted to the caller: `read`, `publish`, `delete`, `update-product`. All of them for the upload token. |
+| `roles`, `tokenPermissions` | What the server read in an OAuth2 token (`claims.roles`, `claims.permissions`), before turning it into permissions. Handy to check a claim path. |
 | `tokenId` | The `token_id` of the upload token (method `token` only). |
 
 No secret is ever returned. The answer carries `Cache-Control: no-store`. `401` with bad or missing credentials, `403` when the server has no authentication. A server older than this route answers `404`.
@@ -84,7 +114,7 @@ With [login sessions](../../operations/security.md#login-sessions), `/whoami` al
 
 Only with `auth.session.enable: true`; otherwise these routes answer `404`. For browsers: other clients send `Authorization` on every request.
 
-`POST /auth/session` logs in with the credentials of the `Authorization` header (Basic or Bearer), with an empty body. It answers `200`, the same JSON as `/whoami`, and the cookie:
+`POST /auth/session` logs in with the credentials of the `Authorization` header (Basic, the upload token or an OAuth2 token), with an empty body. A session opened with an OAuth2 token ends when the token expires, if that comes first: `Max-Age` says so. It answers `200`, the same JSON as `/whoami`, and the cookie:
 
 ```
 Set-Cookie: __Host-lr_session=<id>; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Strict
@@ -106,7 +136,10 @@ With the cookie, every `GET` and `HEAD` is authenticated. An unknown or expired 
 When a request carries `X-Requested-With: localreui`, a `401` announces `WWW-Authenticate: Session` only, so the browser does not show its own login window. `GET /capabilities` tells a client whether sessions are on:
 
 ```json
-"auth": {"schemes": ["basic", "bearer"], "session": true}
+"auth": {
+  "schemes": ["basic", "bearer"],
+  "session": true
+}
 ```
 
 ## Methods
@@ -118,7 +151,9 @@ Every `GET` route also answers `HEAD`. A wrong method answers `405` with an `All
 JSON routes answer `Content-Type: application/json`. On error, the body is:
 
 ```json
-{"error": "version bridge/v1.4.2 is already published and cannot be changed"}
+{
+  "error": "version bridge/v1.4.2 is already published and cannot be changed"
+}
 ```
 
 File routes (downloads) and routing errors answer plain text.
@@ -143,7 +178,7 @@ The `error` message is meant for humans and scripts. For a `500`, it is always `
 
 ## Authentication
 
-The upload routes require `Authorization: Bearer <token>`, or `Authorization: Basic …` for a user of `auth.type: basic`, compared in constant time before anything else. A `401` carries one `WWW-Authenticate` header per accepted scheme. See [Upload](./upload.md) and [Security](../../operations/security.md#authentication-methods).
+The upload routes require `Authorization: Bearer <token>` (the upload token or an OAuth2 token), or `Authorization: Basic …` for a user of `auth.type: basic`, checked before anything else, then the `publish` permission. A `401` carries one `WWW-Authenticate` header per accepted scheme; a `403 permission publish required` means valid credentials without that permission. See [Upload](./upload.md) and [Authentication](../../operations/authentication.md).
 
 Send the header to curl on its standard input, so the token never appears in the process list:
 

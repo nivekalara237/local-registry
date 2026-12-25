@@ -24,7 +24,7 @@ func sessionConfig(protectReads bool) endpoints.UploadConfig {
 		Auth: &auth.AuthConfig{
 			Type: auth.AuthMethodBasic,
 			Basic: auth.BasicConfig{Users: []auth.BasicUser{
-				{Username: "alice", Password: base64.StdEncoding.EncodeToString([]byte("alice-pw"))},
+				{Username: "alice", Password: base64.StdEncoding.EncodeToString([]byte("alice-pw")), Scopes: auth.Scopes{"read", "publish"}},
 			}},
 			Session: auth.SessionConfig{Enable: true},
 		},

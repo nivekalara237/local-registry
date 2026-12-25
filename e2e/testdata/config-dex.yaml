@@ -1,0 +1,24 @@
+asset-path: $HOME/.bridge/registry
+ui:
+  port: 3000
+  enable: true
+  host: localhost
+  base-path: /ui
+cors:
+  allowed-origins:
+    - http://localhost:3003
+    - http://localhost:3000
+auth:
+  type: oauth2
+  oauth2:
+    issuers:
+      - name: dex
+        issuer: http://localhost:5556/dex
+        audience: [local-registry]
+        claims:
+          name: name
+          email: email
+          roles: groups
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publishers]}

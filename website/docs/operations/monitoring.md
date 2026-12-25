@@ -14,7 +14,9 @@ curl -fsS http://localhost:8077/healthz
 ```
 
 ```json
-{"status":"ok"}
+{
+  "status": "ok"
+}
 ```
 
 `/healthz` answers `200` as soon as the server accepts requests. It needs no token, even with `--anonymous-read=false`, and reads nothing on disk. `/livez` gives the same answer, under the name Kubernetes uses. Use it as the liveness and readiness probe, the Docker `HEALTHCHECK` (built into the image), or the load balancer check. The [web interface](./web-interface.md) has its own `/healthz` on its port (`3000`); a request of the interface that succeeds (its files, its probe) is logged at the debug level only.

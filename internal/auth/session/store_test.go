@@ -164,3 +164,29 @@ func TestLoginLimiter(t *testing.T) {
 		t.Fatal("Purge kept a stale key")
 	}
 }
+
+func TestSessionEndsWithTheCredentials(t *testing.T) {
+	store, fake := newTestStore(auth.SessionConfig{IdleTimeout: time.Hour})
+	jwtCaller := auth.Principal{Subject: "oauth2:corp:alice", Method: auth.AuthMethodOAuth2, ExpiresAt: fake.now().Add(10 * time.Minute)}
+	id, created, err := store.Create(jwtCaller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created.ExpiresAt.Equal(jwtCaller.ExpiresAt) {
+		t.Errorf("ExpiresAt = %v, want the exp of the token %v", created.ExpiresAt, jwtCaller.ExpiresAt)
+	}
+	fake.advance(10 * time.Minute)
+	if _, state := store.Lookup(id); state != Expired {
+		t.Errorf("after the exp of the token: state %v, want Expired", state)
+	}
+
+	// Credentials that outlive absolute-timeout do not lengthen the session.
+	jwtCaller.ExpiresAt = fake.now().Add(48 * time.Hour)
+	_, created, err = store.Create(jwtCaller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fake.now().Add(auth.DefaultSessionAbsoluteTimeout); !created.ExpiresAt.Equal(want) {
+		t.Errorf("ExpiresAt = %v, want absolute-timeout %v", created.ExpiresAt, want)
+	}
+}

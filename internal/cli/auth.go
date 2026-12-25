@@ -23,13 +23,17 @@ const authTokenKey = "auth.token.value"
 var authFileKeys = []string{"auth.type", authTokenKey, "auth.basic.users", "auth.basic.file",
 	"auth.session.enable", "auth.session.idle-timeout", "auth.session.absolute-timeout", "auth.session.max-per-user"}
 
+// authOAuth2Key is the section of the issuers of auth.type oauth2: its keys are checked when the
+// section is decoded, as for the users of basic.
+const authOAuth2Key = "auth.oauth2"
+
 // authPreparedMethods are the methods not implemented yet: their sections are accepted, with any
 // key, so a configuration can be written in advance, but they are not read.
-var authPreparedMethods = []string{"jwt", "oidc", "ldap"}
+var authPreparedMethods = []string{"oidc", "ldap"}
 
 // isAuthFileKey reports whether key is a setting of the auth section.
 func isAuthFileKey(key string) bool {
-	if slices.Contains(authFileKeys, key) {
+	if slices.Contains(authFileKeys, key) || key == authOAuth2Key || strings.HasPrefix(key, authOAuth2Key+".") {
 		return true
 	}
 	for _, method := range authPreparedMethods {
@@ -42,7 +46,7 @@ func isAuthFileKey(key string) bool {
 
 // loadAuth reads the auth section of the configuration file, with the YAML names of
 // auth.AuthConfig: an unknown key, such as password_hash in a user, is an error. ${VAR} is
-// expanded in the passwords and in auth.basic.file; an unset variable is an error.
+// expanded in the passwords, in auth.basic.file and in the public-key-file of the issuers; an unset variable is an error.
 func loadAuth(v *viper.Viper) (auth.AuthConfig, error) {
 	var cfg auth.AuthConfig
 	section := v.Get("auth")
@@ -67,8 +71,17 @@ func loadAuth(v *viper.Viper) (auth.AuthConfig, error) {
 		}
 		user.Password = password
 	}
+	cfg.Type = cfg.Type.Canonical() // auth.type oauth2 is oauth2
 	if cfg.Basic.File, err = expandPath(cfg.Basic.File); err != nil {
 		return cfg, usagef("auth.basic.file: %v", err)
+	}
+	if cfg.OAuth2 != nil {
+		for index := range cfg.OAuth2.Issuers {
+			issuer := &cfg.OAuth2.Issuers[index]
+			if issuer.PublicKeyFile, err = expandPath(issuer.PublicKeyFile); err != nil {
+				return cfg, usagef("auth.oauth2.issuers: issuer %q: public-key-file: %v", issuer.Name, err)
+			}
+		}
 	}
 	return cfg, nil
 }
@@ -91,7 +104,8 @@ func resolveAuthToken(v *viper.Viper, legacyToken, legacySource string, cfg auth
 }
 
 // validateAuth checks the auth section by building its authenticators, which reads and checks
-// the users of auth.type basic. jwt, oidc and ldap are refused: not implemented yet.
+// the users of auth.type basic and the issuers of auth.type oauth2. oidc and ldap are refused: not
+// implemented yet.
 func validateAuth(a *arguments) error {
 	cfg := a.auth
 	cfg.Token.Value = a.uploadToken
@@ -101,7 +115,7 @@ func validateAuth(a *arguments) error {
 	hasCredentials := a.uploadToken != "" || a.generateToken || hasUsers(*a)
 	// Nobody could read: a token, generated or not, or users must exist.
 	if a.protectReads && !hasCredentials {
-		return usagef("anonymous-read=false needs credentials to read with: set %s (or auth.token.value), or auth.type basic",
+		return usagef("anonymous-read=false needs credentials to read with: set %s (or auth.token.value), or auth.type basic or oauth2",
 			envName(tokenKey))
 	}
 	session := a.auth.Session
@@ -109,15 +123,16 @@ func validateAuth(a *arguments) error {
 	case session.IdleTimeout < 0 || session.AbsoluteTimeout < 0 || session.MaxPerUser < 0:
 		return usagef("auth.session: idle-timeout, absolute-timeout and max-per-user cannot be negative")
 	case session.Enable && !hasCredentials:
-		return usagef("auth.session.enable needs credentials to log in with: set %s (or auth.token.value), or auth.type basic",
+		return usagef("auth.session.enable needs credentials to log in with: set %s (or auth.token.value), or auth.type basic or oauth2",
 			envName(tokenKey))
 	}
 	return nil
 }
 
-// hasUsers reports whether the writes accept users (auth.type basic), besides the upload token.
+// hasUsers reports whether the writes accept users (auth.type basic or oauth2), besides the upload
+// token.
 func hasUsers(a arguments) bool {
-	return a.auth.Type == auth.AuthMethodBasic
+	return a.auth.Type == auth.AuthMethodBasic || a.auth.Type == auth.AuthMethodOAuth2
 }
 
 // warnReadableSecrets warns when a file holding secrets is readable by other users.
@@ -173,10 +188,42 @@ func authRows(v *viper.Viper, a arguments) [][3]string {
 			[3]string{"auth.session.absolute-timeout", session.AbsoluteTimeout.String(), fileOrDefault("auth.session.absolute-timeout")},
 			[3]string{"auth.session.max-per-user", fmt.Sprint(session.MaxPerUser), fileOrDefault("auth.session.max-per-user")})
 	}
+	rows = append(rows, oauth2Rows(v, a)...)
 	for _, method := range authPreparedMethods {
 		if v.InConfig("auth." + method) {
 			rows = append(rows, [3]string{"auth." + method, "set, not read: not implemented yet", "config file"})
 		}
+	}
+	return rows
+}
+
+// oauth2Rows are the lines of the issuers of auth.type oauth2: their name, issuer, audiences and
+// where their keys come from. They hold no secret.
+func oauth2Rows(v *viper.Viper, a arguments) [][3]string {
+	if a.auth.OAuth2 == nil {
+		return nil
+	}
+	source := "default"
+	if v.InConfig(authOAuth2Key) {
+		source = "config file"
+	}
+	cfg := a.auth.OAuth2.WithDefaults()
+	rows := [][3]string{
+		{"auth.oauth2.clock-skew", cfg.ClockSkew.String(), source},
+		{"auth.oauth2.jwks-refresh", cfg.JWKSRefresh.String(), source},
+		{"auth.oauth2.token.scheme", cfg.Token.Scheme, source},
+	}
+	for _, issuer := range cfg.Issuers {
+		keys := issuer.KeySource()
+		switch keys {
+		case "public-key-file":
+			keys += " " + issuer.PublicKeyFile
+		case "jwks-url":
+			keys += " " + issuer.JWKSURL
+		}
+		value := fmt.Sprintf("%s (audience %s; keys: %s; algorithms %s)",
+			issuer.Issuer, strings.Join(issuer.Audience, ", "), keys, strings.Join(issuer.Algorithms, ", "))
+		rows = append(rows, [3]string{"auth.oauth2.issuers[" + issuer.Name + "]", value, source})
 	}
 	return rows
 }

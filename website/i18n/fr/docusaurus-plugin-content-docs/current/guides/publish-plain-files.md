@@ -75,9 +75,20 @@ curl -fsS https://registry.corp.example/billing-db-migrations/releases/v1.0.0 \
 ```json
 {
   "version": "v1.0.0",
-  "changes": [{ "kind": "added", "description": "users, products and orders tables" }],
+  "changes": [
+    {
+      "kind": "added",
+      "description": "users, products and orders tables"
+    }
+  ],
   "checksums": "checksums.txt",
-  "artifacts": [{ "name": "billing-db-migrations_1.0.0.tar.gz", "kind": "archive", "format": "tar.gz" }]
+  "artifacts": [
+    {
+      "name": "billing-db-migrations_1.0.0.tar.gz",
+      "kind": "archive",
+      "format": "tar.gz"
+    }
+  ]
 }
 ```
 
@@ -95,8 +106,20 @@ Sans GoReleaser, `os` et `arch` valent `null` : le registre ne devine pas de pla
 
 ```json
 [
-  { "name": "agent_1.0.0_linux_amd64.tar.gz", "path": "agent_1.0.0_linux_amd64.tar.gz", "type": "Archive", "goos": "linux", "goarch": "amd64" },
-  { "name": "agent_1.0.0_windows_amd64.zip", "path": "agent_1.0.0_windows_amd64.zip", "type": "Archive", "goos": "windows", "goarch": "amd64" }
+  {
+    "name": "agent_1.0.0_linux_amd64.tar.gz",
+    "path": "agent_1.0.0_linux_amd64.tar.gz",
+    "type": "Archive",
+    "goos": "linux",
+    "goarch": "amd64"
+  },
+  {
+    "name": "agent_1.0.0_windows_amd64.zip",
+    "path": "agent_1.0.0_windows_amd64.zip",
+    "type": "Archive",
+    "goos": "windows",
+    "goarch": "amd64"
+  }
 ]
 ```
 

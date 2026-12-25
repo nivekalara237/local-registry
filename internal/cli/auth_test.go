@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,8 +68,8 @@ auth:
       - username: alice
         password: ${ALICE_PASSWORD}
         scopes: read,publish, delete
-  jwt:
-    issuer: https://identity.example.com
+  ldap:
+    url: ldaps://ldap.example.com
   oidc:
     client_id: local-registry
 `)
@@ -78,7 +79,7 @@ auth:
 		t.Fatalf("config: code %d, stderr %s", r.code, r.stderr)
 	}
 	for _, want := range []string{"auth.type", "basic", "auth.basic.users", "1: alice", "auth.basic.file", users,
-		"auth.jwt", "not implemented yet", "auth.oidc"} {
+		"auth.ldap", "not implemented yet", "auth.oidc"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("config output lacks %q:\n%s", want, r.stdout)
 		}
@@ -124,12 +125,13 @@ func TestAuthConfigErrors(t *testing.T) {
 	const secret = "c2VjcmV0" // never in an error message
 	cases := map[string]struct{ auth, wantErr string }{
 		"unknown method":      {"  type: kerberos\n", "kerberos"},
-		"jwt not implemented": {"  type: jwt\n", "not implemented yet"},
+		"jwt without issuers": {"  type: jwt\n", "auth.type oauth2 needs auth.oauth2.issuers"},
 		"basic without users": {"  type: basic\n", "no user configured"},
 		"old password key":    {"  type: basic\n  basic:\n    users:\n      - {username: a, password_hash: " + secret + "}\n", "password_hash"},
 		"not base64":          {"  type: basic\n  basic:\n    users:\n      - {username: a, password: not-base64!}\n", "not standard base64"},
 		"unset variable":      {"  type: basic\n  basic:\n    users:\n      - {username: a, password: \"${NOT_SET_ANYWHERE}\"}\n", "NOT_SET_ANYWHERE is not set"},
 		"unknown auth key":    {"  tpye: basic\n", "unknown setting"},
+		"auth.jwt removed":    {"  jwt:\n    issuer: https://identity.example.com\n", "unknown setting"},
 		"missing users file":  {"  type: basic\n  basic:\n    file: " + filepath.Join(dir, "absent.csv") + "\n", "users file"},
 	}
 	for name, tc := range cases {
@@ -218,6 +220,96 @@ func TestAuthSession(t *testing.T) {
 		"negative timeout": {users + "  session:\n    enable: true\n    idle-timeout: -1m\n", "cannot be negative"},
 		"no credentials":   {"  session:\n    enable: true\n", "auth.session.enable needs credentials"},
 		"unknown key":      {users + "  session:\n    enabled: true\n", "unknown setting"},
+	}
+	for name, tc := range cases {
+		writeSecretFile(t, cfg, "asset-path: "+dir+"\nauth:\n"+tc.auth)
+		r := runCLI(t, "config", "--config", cfg)
+		if r.code != 2 || !strings.Contains(r.stderr, tc.wantErr) {
+			t.Errorf("%s: code %d, stderr %q, want %q", name, r.code, r.stderr, tc.wantErr)
+		}
+	}
+}
+
+// oauth2Issuer is a valid auth.oauth2 section, indented inside auth.
+const oauth2Issuer = `  oauth2:
+    clock-skew: 30s
+    issuers:
+      - name: corp-sso
+        issuer: https://sso.example.com/realms/main
+        audience: [local-registry]
+        claims: {name: preferred_username, roles: realm_access.roles, permissions: scope}
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publishers], permissions: [lr-publish]}
+          delete: {roles: lr-admins}
+      - name: github-ci
+        issuer: https://token.actions.githubusercontent.com
+        audience: [https://registry.example.com]
+        algorithms: [RS256]
+        required-claims: {repository_owner: my-org}
+`
+
+func TestAuthOAuth2(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+
+	// Without auth.type oauth2 the section is read and shown, with its defaults.
+	writeSecretFile(t, cfg, "asset-path: "+dir+"\nauth:\n"+oauth2Issuer)
+	r := runCLI(t, "config", "--config", cfg)
+	for _, want := range []string{"auth.oauth2.clock-skew", "30s", "auth.oauth2.jwks-refresh", "1h0m0s",
+		"auth.oauth2.token.scheme", "Bearer", "auth.oauth2.issuers[corp-sso]", "https://sso.example.com/realms/main",
+		"keys: discovery", "auth.oauth2.issuers[github-ci]", "algorithms RS256"} {
+		if r.code != 0 || !strings.Contains(r.stdout, want) {
+			t.Errorf("config: code %d, want %q in\n%s%s", r.code, want, r.stdout, r.stderr)
+		}
+	}
+	a, err := loadAuthFile(t, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.OAuth2.ClockSkew != 30*time.Second || a.OAuth2.Issuers[0].Claims.Roles != "realm_access.roles" ||
+		a.OAuth2.Issuers[0].Claims.Permissions != "scope" || !a.OAuth2.Issuers[0].Permissions.Read.AnyToken ||
+		a.OAuth2.Issuers[0].Permissions.Publish.Roles[0] != "lr-publishers" || a.OAuth2.Issuers[0].Permissions.Publish.Permissions[0] != "lr-publish" ||
+		!slices.Equal(a.OAuth2.Issuers[0].Permissions.Delete.Roles, auth.Scopes{"lr-admins"}) {
+		t.Errorf("auth.oauth2 = %+v", a.OAuth2)
+	}
+
+	// ${VAR} is expanded in public-key-file.
+	t.Setenv("LR_KEYS_DIR", dir)
+	writeSecretFile(t, cfg, "asset-path: "+dir+`
+auth:
+  oauth2:
+    issuers:
+      - {name: offline, issuer: corp, audience: [lr], public-key-file: "${LR_KEYS_DIR}/keys.pem"}
+`)
+	if a, err := loadAuthFile(t, cfg); err != nil || a.OAuth2.Issuers[0].PublicKeyFile != dir+"/keys.pem" {
+		t.Errorf("public-key-file: %v, %+v", err, a.OAuth2)
+	}
+
+	// auth.type oauth2 is served, with the upload token beside it, and counts as credentials for
+	// anonymous-read=false.
+	writeSecretFile(t, cfg, "asset-path: "+dir+"\nauth:\n  type: oauth2\n"+oauth2Issuer)
+	r = runCLI(t, "serve", "--config", cfg, "--anonymous-read=false")
+	if r.code != 0 || r.served.auth.Type != auth.AuthMethodOAuth2 || strings.Contains(r.stderr, "upload is disabled") {
+		t.Fatalf("serve with oauth2: code %d, stderr %s", r.code, r.stderr)
+	}
+	// jwt is another name for oauth2.
+	writeSecretFile(t, cfg, "asset-path: "+dir+"\nauth:\n  type: jwt\n"+oauth2Issuer)
+	r = runCLI(t, "serve", "--config", cfg)
+	if r.code != 0 || r.served.auth.Type != auth.AuthMethodOAuth2 {
+		t.Fatalf("serve with the alias jwt: code %d, stderr %s", r.code, r.stderr)
+	}
+
+	cases := map[string]struct{ auth, wantErr string }{
+		"unknown key":         {"  type: oauth2\n  oauth2:\n    issuers:\n      - {name: a, isuer: x}\n", "isuer"},
+		"no audience":         {"  type: oauth2\n  oauth2:\n    issuers:\n      - {name: a, issuer: https://a.example.com}\n", "audience"},
+		"hmac refused":        {"  type: oauth2\n  oauth2:\n    issuers:\n      - {name: a, issuer: https://a.example.com, audience: [lr], algorithms: [HS256]}\n", `"HS256" is not accepted`},
+		"unknown permission":  {"  type: oauth2\n  oauth2:\n    issuers:\n      - {name: a, issuer: https://a.example.com, audience: [lr], permissions: {pubish: {any-token: true}}}\n", "pubish"},
+		"old required-scopes": {"  type: oauth2\n  oauth2:\n    issuers:\n      - {name: a, issuer: https://a.example.com, audience: [lr], permissions: {publish: {required-scopes: [x]}}}\n", "required-scopes"},
+		"grants nothing":      {"  type: oauth2\n  oauth2:\n    issuers:\n      - {name: a, issuer: https://a.example.com, audience: [lr], permissions: {publish: {}}}\n", "permissions.publish: set any-token"},
+		"basic typo":          {"  type: basic\n  basic:\n    users:\n      - {username: alice, password: cGFzcw==, scopes: [read, pubish]}\n", `unknown permission "pubish"`},
+		"http jwks url":       {"  type: oauth2\n  oauth2:\n    issuers:\n      - {name: a, issuer: https://a.example.com, audience: [lr], jwks-url: http://a.example.com/keys}\n", "must use https"},
 	}
 	for name, tc := range cases {
 		writeSecretFile(t, cfg, "asset-path: "+dir+"\nauth:\n"+tc.auth)

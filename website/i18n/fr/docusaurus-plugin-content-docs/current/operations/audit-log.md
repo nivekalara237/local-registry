@@ -40,9 +40,10 @@ Chaque ligne a ces champs :
 
 | `event` | Quand | Autres champs |
 | --- | --- | --- |
-| `auth_failed` | `401` ou `403` sur une route d'upload, ou sur une lecture avec `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent` |
+| `auth_failed` | `401` ou `403` sur une route d'upload, ou sur une lecture avec `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent`, `reason` (OAuth2) |
+| `permission_denied` | Des identifiants valides sans la permission que demande la route (`403`) | `method`, `path`, `permission`, `status`, appelant |
 | `session_login` | Un navigateur s'est connecté (`auth.session.enable`) | `subject`, `user_agent` |
-| `session_login_failed` | Une connexion refusée : `400`, `401`, `403`, `429` | `status`, `error`, `user_agent`, `username` (Basic) |
+| `session_login_failed` | Une connexion refusée : `400`, `401`, `403`, `429` | `status`, `error`, `user_agent`, `username` (Basic), `reason` (OAuth2) |
 | `session_logout` | Un navigateur s'est déconnecté | `subject`, `user_agent` |
 | `session_expired` | Une requête est arrivée avec le cookie d'une session expirée | `subject`, `user_agent` |
 | `upload` | Un fichier est accepté en staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, appelant |
@@ -55,7 +56,8 @@ Chaque ligne a ces champs :
 
 - `files` d'un événement `publish` liste `{name, size, sha256}` pour chaque fichier publié, y compris ceux qu'écrit le serveur : le `artifacts.json` réécrit, `artifacts.goreleaser.json`, `release.json` et un `checksums.txt` généré.
 - Pour un `500`, `error` contient la vraie cause. Le client n'a reçu que `internal error`.
-- L'appelant est `token_id` pour le token d'upload (les 12 premiers chiffres hexadécimaux de son sha256), ou `principal` pour un utilisateur de `auth.type: basic`, par exemple `"principal":"basic:alice"`. Jamais un secret.
+- `reason` indique pourquoi un token OAuth2 a été refusé (`expired`, `audience mismatch`, `unknown issuer "…"`…), alors que le client ne reçoit qu'un `401` générique. Il ne contient jamais le token. Consultez [Quand un token est refusé](authentication.md#quand-un-token-est-refusé).
+- L'appelant est `token_id` pour le token d'upload (les 12 premiers chiffres hexadécimaux de son sha256), ou `principal` pour un utilisateur : `"principal":"basic:alice"`, ou `"principal":"oauth2:<émetteur>:<sub>"` avec `email` quand le token en contient un. Jamais un secret.
 - `authorization_sent` distingue un en-tête absent d'un token faux.
 
 Exemples de lignes :
@@ -76,6 +78,12 @@ jq -r 'select(.event=="publish") | "\(.time) \(.product)/\(.version) latest=\(.l
 
 # Authentifications échouées, par adresse source
 jq -r 'select(.event=="auth_failed") | .forwarded_for // .remote' $LOG | sort | uniq -c | sort -rn
+
+# Pourquoi des tokens OAuth2 ont été refusés, les plus fréquents d'abord
+jq -r 'select(.event=="auth_failed" and .reason) | .reason' $LOG | sort | uniq -c | sort -rn
+
+# Qui a tenté quelque chose sans la permission
+jq -r 'select(.event=="permission_denied") | "\(.time) \(.principal // .token_id) needs \(.permission) for \(.method) \(.path)"' $LOG
 
 # Pourquoi des publications ont été refusées
 jq -r 'select(.event=="publish_refused") | "\(.time) \(.product)/\(.version) \(.status) \(.error)"' $LOG

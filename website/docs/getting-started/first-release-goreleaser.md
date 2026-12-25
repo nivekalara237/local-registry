@@ -106,7 +106,12 @@ The first command displays the current version and the product's versions. The s
 For each file, the description includes its platform, size, SHA-256 and download URL:
 
 ```json
-{ "name": "bridge_1.4.2_linux_amd64.tar.gz", "os": "linux", "arch": "amd64", "sha256": "3f1c…" }
+{
+  "name": "bridge_1.4.2_linux_amd64.tar.gz",
+  "os": "linux",
+  "arch": "amd64",
+  "sha256": "3f1c…"
+}
 ```
 
 These two documents are the stable way for clients to find and verify files. See [Consume releases](../guides/consume-releases.md).

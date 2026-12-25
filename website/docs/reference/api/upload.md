@@ -63,7 +63,11 @@ auth | curl -fsS -H @- -H "X-Checksum-Sha256: $(shasum -a 256 "$f" | cut -d' ' -
 `201 Created`:
 
 ```json
-{"name": "billing-db-migrations_1.0.0.tar.gz", "size": 2311, "sha256": "6c08926d953d80ba627847e1b3eaa893e6040e239a197083f83cda85341baa00"}
+{
+  "name": "billing-db-migrations_1.0.0.tar.gz",
+  "size": 2311,
+  "sha256": "6c08926d953d80ba627847e1b3eaa893e6040e239a197083f83cda85341baa00"
+}
 ```
 
 | Field | Content |
@@ -125,9 +129,17 @@ Then upload `registry.yaml` and publish, as usual.
 
 ```json
 {
-  "uploads": {"sessions": true, "part_size": 67108864, "max_parts": 10000,
-              "max_file_size": 1099511627776, "max_simple_file_size": 209715200},
-  "downloads": {"ranges": true, "mode": "proxy"}
+  "uploads": {
+    "sessions": true,
+    "part_size": 67108864,
+    "max_parts": 10000,
+    "max_file_size": 1099511627776,
+    "max_simple_file_size": 209715200
+  },
+  "downloads": {
+    "ranges": true,
+    "mode": "proxy"
+  }
 }
 ```
 
@@ -180,7 +192,11 @@ Keep `upload_id`: every next step uses it. Every check that could refuse the fil
 `POST …/uploads/{id}/complete` with `{"sha256": "<sha256 of the whole file>"}` → `201`, the same answer as `PUT …/files/{name}`:
 
 ```json
-{"name": "model.bin", "size": 53687091200, "sha256": "…"}
+{
+  "name": "model.bin",
+  "size": 53687091200,
+  "sha256": "…"
+}
 ```
 
 The file is now staged. When this step fails, nothing is lost: send the missing parts, finish again, or cancel.
@@ -265,7 +281,13 @@ auth | curl -fsS -H @- -X POST "https://registry.corp.example/billing-db-migrati
 {
   "product": "billing-db-migrations",
   "version": "v1.0.0",
-  "files": ["CHANGELOG.md", "billing-db-migrations_1.0.0.tar.gz", "checksums.txt", "registry.yaml", "release.json"],
+  "files": [
+    "CHANGELOG.md",
+    "billing-db-migrations_1.0.0.tar.gz",
+    "checksums.txt",
+    "registry.yaml",
+    "release.json"
+  ],
   "latest": true
 }
 ```

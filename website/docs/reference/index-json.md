@@ -21,17 +21,50 @@ In this example, `product` identifies the product, `latest` gives its current ve
   "displayName": "Bridge",
   "description": "Sonar Bridge: bridge between SonarQube and internal tools.",
   "license": "Proprietary",
-  "owners": [{ "name": "Platform team", "email": "platform@corp.example" }],
-  "links": [{ "name": "source", "url": "https://git.corp.example/platform/sonar-bridge" }],
+  "owners": [
+    {
+      "name": "Platform team",
+      "email": "platform@corp.example"
+    }
+  ],
+  "links": [
+    {
+      "name": "source",
+      "url": "https://git.corp.example/platform/sonar-bridge"
+    }
+  ],
   "keywords": ["sonar", "cli"],
-  "labels": { "domain": "quality" },
+  "labels": {
+    "domain": "quality"
+  },
   "install": "curl -fsSL https://registry.corp.example/… | tar xz\n",
   "latest": "v1.4.2",
   "updatedAt": "2026-10-12T08:00:00Z",
   "versions": [
-    { "version": "v1.5.0-rc.1", "tag": "v1.5.0-rc.1", "publishedAt": "2026-10-12T08:00:00Z", "prerelease": true, "securityUpdates": false, "deprecated": false },
-    { "version": "v1.4.2", "tag": "v1.4.2", "publishedAt": "2026-10-10T18:05:02Z", "prerelease": false, "securityUpdates": true, "deprecated": false },
-    { "version": "v1.4.1", "tag": "v1.4.1", "publishedAt": "2026-09-30T14:22:10Z", "prerelease": false, "securityUpdates": false, "deprecated": "use v1.4.2: CSV export is broken" }
+    {
+      "version": "v1.5.0-rc.1",
+      "tag": "v1.5.0-rc.1",
+      "publishedAt": "2026-10-12T08:00:00Z",
+      "prerelease": true,
+      "securityUpdates": false,
+      "deprecated": false
+    },
+    {
+      "version": "v1.4.2",
+      "tag": "v1.4.2",
+      "publishedAt": "2026-10-10T18:05:02Z",
+      "prerelease": false,
+      "securityUpdates": true,
+      "deprecated": false
+    },
+    {
+      "version": "v1.4.1",
+      "tag": "v1.4.1",
+      "publishedAt": "2026-09-30T14:22:10Z",
+      "prerelease": false,
+      "securityUpdates": false,
+      "deprecated": "use v1.4.2: CSV export is broken"
+    }
   ]
 }
 ```

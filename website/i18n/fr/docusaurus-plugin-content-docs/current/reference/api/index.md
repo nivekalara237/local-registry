@@ -41,7 +41,7 @@ Par défaut, le serveur écoute sur `http://localhost:8077` (`--address`, `--por
 | `POST` | `/releases/{product}/{version}` | — | Fichiers d'une version avec leur URL de téléchargement | [Historique](./legacy.md) |
 | `POST` | `/releases/{version}` | — | Dépréciée : `/releases/gitlab/{version}` | [Historique](./legacy.md) |
 
-Par défaut, les routes de lecture ne demandent aucune authentification. Les routes de dépôt et `/whoami` exigent des identifiants : le jeton de dépôt (`Authorization: Bearer`) ou, avec `auth.type: basic`, un utilisateur (`Authorization: Basic`). Avec `--anonymous-read=false`, toutes les routes les exigent, sauf `/healthz`, `/livez`, `/capabilities` et `/registry/json-schema`. Consultez [Sécurité](../../operations/security.md#méthodes-dauthentification).
+Par défaut, les routes de lecture ne demandent aucune authentification. Les routes de dépôt et `/whoami` exigent des identifiants : le jeton de dépôt (`Authorization: Bearer`), avec `auth.type: basic` un utilisateur (`Authorization: Basic`), ou avec `auth.type: oauth2` un token d'un émetteur de confiance (`Authorization: Bearer`). Les routes de dépôt exigent aussi la permission `publish`. Avec `--anonymous-read=false`, les routes de lecture exigent aussi des identifiants qui portent la permission `read` ; `/healthz`, `/livez`, `/capabilities` et `/registry/json-schema` restent publiques. Consultez [Authentification](../../operations/authentication.md).
 
 ## Noms
 
@@ -63,17 +63,47 @@ curl -u alice:le-mot-de-passe https://registry.corp.example/whoami
 ```
 
 ```json
-{"method": "basic", "name": "alice", "subject": "basic:alice", "scopes": ["read", "publish"]}
+{
+  "method": "basic",
+  "name": "alice",
+  "subject": "basic:alice",
+  "scopes": ["read", "publish"]
+}
 ```
 
-Avec le jeton de dépôt : `{"method": "token", "name": "upload-token", "subject": "token:4ae3c36ce073", "tokenId": "4ae3c36ce073"}`.
+Avec le jeton de dépôt :
+
+```json
+{
+  "method": "token",
+  "name": "upload-token",
+  "subject": "token:4ae3c36ce073",
+  "scopes": ["read", "publish", "delete", "update-product"],
+  "tokenId": "4ae3c36ce073"
+}
+```
+
+Avec un token OAuth2 :
+
+```json
+{
+  "method": "oauth2",
+  "name": "alice",
+  "email": "alice@corp.example",
+  "subject": "oauth2:keycloak:8f3c…",
+  "scopes": ["read", "publish"],
+  "roles": ["lr-publishers"]
+}
+```
 
 | Champ | Contenu |
 | --- | --- |
-| `method` | `token` ou `basic`. |
-| `name` | Le nom d'utilisateur, ou `upload-token`. |
-| `subject` | Le nom de l'appelant dans le journal d'audit et `publishedBy` : `basic:<utilisateur>`, ou `token:<token_id>` (`publishedBy` ne contient que le `token_id`). |
-| `scopes` | Les scopes d'un utilisateur Basic, s'ils sont configurés. |
+| `method` | `token`, `basic` ou `oauth2`. |
+| `name` | Le nom d'utilisateur, `upload-token`, ou le nom lu dans un token OAuth2 (`claims.name`). |
+| `email` | L'email lu dans un token OAuth2, quand `claims.email` est défini. |
+| `subject` | Le nom de l'appelant dans le journal d'audit et `publishedBy` : `basic:<utilisateur>`, `oauth2:<émetteur>:<sub>`, ou `token:<token_id>` (`publishedBy` ne contient que le `token_id`). |
+| `scopes` | Les [permissions](../../operations/authentication.md#permissions) accordées à l'appelant : `read`, `publish`, `delete`, `update-product`. Toutes pour le jeton de dépôt. |
+| `roles`, `tokenPermissions` | Ce que le serveur a lu dans un token OAuth2 (`claims.roles`, `claims.permissions`), avant d'en tirer les permissions. Pratique pour vérifier un chemin de claim. |
 | `tokenId` | Le `token_id` du jeton de dépôt (méthode `token` seulement). |
 
 Aucun secret n'est jamais renvoyé. La réponse porte `Cache-Control: no-store`. `401` si les identifiants sont absents ou faux, `403` si le serveur n'a aucune authentification. Un serveur antérieur à cette route répond `404`.
@@ -84,7 +114,7 @@ Avec les [sessions de connexion](../../operations/security.md#sessions-de-connex
 
 Seulement avec `auth.session.enable: true` ; sinon ces routes répondent `404`. Pour les navigateurs : les autres clients envoient `Authorization` à chaque requête.
 
-`POST /auth/session` connecte avec les identifiants de l'en-tête `Authorization` (Basic ou Bearer), avec un corps vide. Il répond `200`, le même JSON que `/whoami`, et le cookie :
+`POST /auth/session` connecte avec les identifiants de l'en-tête `Authorization` (Basic, le jeton de dépôt ou un token OAuth2), avec un corps vide. Une session ouverte avec un token OAuth2 s'arrête à l'expiration du token, si elle arrive avant : `Max-Age` l'indique. Il répond `200`, le même JSON que `/whoami`, et le cookie :
 
 ```
 Set-Cookie: __Host-lr_session=<id>; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Strict
@@ -106,7 +136,10 @@ Avec le cookie, chaque `GET` et `HEAD` est authentifié. Un cookie inconnu ou ex
 Quand une requête porte `X-Requested-With: localreui`, un `401` annonce seulement `WWW-Authenticate: Session`, pour que le navigateur n'affiche pas sa propre fenêtre de connexion. `GET /capabilities` indique à un client si les sessions sont actives :
 
 ```json
-"auth": {"schemes": ["basic", "bearer"], "session": true}
+"auth": {
+  "schemes": ["basic", "bearer"],
+  "session": true
+}
 ```
 
 ## Méthodes
@@ -118,7 +151,9 @@ Toute route `GET` répond aussi à `HEAD`. Une mauvaise méthode répond `405` a
 Les routes JSON répondent `Content-Type: application/json`. En cas d'erreur, le corps est :
 
 ```json
-{"error": "version bridge/v1.4.2 is already published and cannot be changed"}
+{
+  "error": "version bridge/v1.4.2 is already published and cannot be changed"
+}
 ```
 
 Les routes de fichiers (téléchargements) et les erreurs de routage répondent en texte brut.
@@ -143,7 +178,7 @@ Le message `error` est destiné aux humains et aux scripts. Pour un `500`, il va
 
 ## Authentification
 
-Les routes de dépôt exigent `Authorization: Bearer <token>`, ou `Authorization: Basic …` pour un utilisateur de `auth.type: basic`, comparés en temps constant avant toute autre chose. Un `401` porte un en-tête `WWW-Authenticate` par schéma accepté. Consultez [Dépôt](./upload.md) et [Sécurité](../../operations/security.md#méthodes-dauthentification).
+Les routes de dépôt exigent `Authorization: Bearer <token>` (le jeton de dépôt ou un token OAuth2), ou `Authorization: Basic …` pour un utilisateur de `auth.type: basic`, vérifiés avant toute autre chose, puis la permission `publish`. Un `401` porte un en-tête `WWW-Authenticate` par schéma accepté ; un `403 permission publish required` signifie des identifiants valides sans cette permission. Consultez [Dépôt](./upload.md) et [Authentification](../../operations/authentication.md).
 
 Passez l'en-tête à curl sur son entrée standard, pour que le jeton n'apparaisse jamais dans la liste des processus :
 

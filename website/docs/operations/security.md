@@ -1,125 +1,44 @@
 ---
 title: Security
-description: The security model of Local Registry, what is public, how the upload token and Basic users work, how to protect the reads, and how to deploy behind HTTPS.
+description: The security model of Local Registry, what is public, how to protect the reads, login sessions, and how to deploy behind HTTPS.
 ---
 
-This page describes what Local Registry protects, what it leaves open on purpose, and how to deploy it safely. Read it before you expose the server beyond `localhost`.
+This page describes what Local Registry protects, what it leaves open on purpose, and how to deploy it safely. Read it before you expose the server beyond `localhost`. How publishers prove who they are (token, Basic users, OAuth2) has its own page: [Authentication](authentication.md).
 
 ## The model in one table
 
 | Action | Who can do it | Protection |
 | --- | --- | --- |
-| Read the catalogue, `release.json`, `index.json` | Anyone who reaches the server, by default | None by default. With `--anonymous-read=false`, the same credentials as for publishing. See [Protect the reads](#protect-the-reads). |
+| Read the catalogue, `release.json`, `index.json` | Anyone who reaches the server, by default | None by default. With `--anonymous-read=false`, credentials holding the `read` permission. See [Protect the reads](#protect-the-reads). |
 | Download a published file | Same as reading | Integrity comes from sha256 checksums. See [Integrity](../concepts/integrity.md). |
-| Upload files, publish a version | Holders of the upload token, and the users of `auth.type: basic` | `Authorization: Bearer <token>` or `Authorization: Basic …`, compared in constant time. |
+| Upload files, publish a version | Callers holding the `publish` permission: the upload token, Basic users, OAuth2 tokens | `Authorization: Bearer <token>` or `Authorization: Basic …`. See [Authentication](authentication.md). |
 | Change or delete a published version | Nobody through the API | Published versions are immutable (`409`). Only a person with access to the disk can change them. |
 | Read the audit log, the staging area | Nobody through the API | Never served. |
 
 > [!IMPORTANT]
 > By default, reads are public. If your releases are confidential, start the server with `--anonymous-read=false`, and keep it on a private network.
 
-## Authentication methods
+## Authentication
 
-The `auth` section of the [configuration file](configuration.md#configuration-file) chooses one method with `auth.type`:
+The `auth` section of the [configuration file](configuration.md#configuration-file) chooses how publishers prove who they are, with `auth.type`:
 
 | `auth.type` | Who publishes | Header |
 | --- | --- | --- |
 | `token` (default) | Holders of the upload token | `Authorization: Bearer <token>` |
-| `basic` | The configured users; also the upload token, when one is set (handy for CI) | `Authorization: Basic base64(user:password)`, or `Bearer <token>` |
+| `basic` | The configured users, and the upload token when one is set | `Authorization: Basic base64(user:password)`, or `Bearer <token>` |
+| `oauth2` (alias `jwt`) | Holders of a token signed by a trusted identity provider or CI, and the upload token when one is set | `Authorization: Bearer <token>` |
+| `oidc`, `ldap` <Soon /> | Not implemented yet: the server refuses to start with them | — |
 
-The server picks the method from the scheme of the `Authorization` header. A `401` answer carries one `WWW-Authenticate` header per accepted scheme, so a client knows what to send.
+Each caller then gets [permissions](authentication.md#permissions) (`read`, `publish`…) that the routes check. A `401` answer carries one `WWW-Authenticate` header per accepted scheme, so a client knows what to send; a `403 permission <name> required` means the credentials are valid but not allowed to do this.
 
-<Soon /> `jwt`, `oidc` and `ldap` are planned. Their sections are accepted in the file but not read, and `auth.type: jwt` (or `oidc`, `ldap`) stops the server with `not implemented yet`.
-
-## The upload token
-
-There is one upload token per server: a shared secret that every publisher presents.
-
-- **Where it comes from**: `LOCAL_REGISTRY_UPLOAD_TOKEN`, else `auth.token.value` in the configuration file, else its `upload-token` key. Prefer `auth.token.value`: `upload-token` stays as a shortcut but may be deprecated. Both keys in the same file stop the server. There is no flag, because flags show in `ps`.
-- **Without a token**, upload is disabled: the upload routes answer `403 upload is disabled: no token configured`, and startup prints `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled`. This is the right setting for a read-only mirror.
-- **A wrong or missing token** gets `401 invalid or missing bearer token` with `WWW-Authenticate: Bearer`. The attempt is written to the [audit log](audit-log.md) as `auth_failed`.
-- **The token is never printed or logged.** Logs, the audit log and `local-registry config` show its `token_id` instead: the first 12 hex digits of its sha256. Compute it yourself to match a log line with a token:
-
-  ```sh
-  printf %s "$LOCAL_REGISTRY_UPLOAD_TOKEN" | shasum -a 256 | cut -c1-12
-  ```
-
-  `release.json` records the `token_id` that published each version, as `publishedBy`. A version published by a user records `basic:<user name>` instead.
-
-### Create and store the token
-
-```sh
-openssl rand -hex 32
-```
-
-Store it in a secret manager, then hand it to the server and to whatever publishes (machines, CI pipelines):
-
-- systemd: in the configuration file, owned by the service user, mode `0600`;
-- Docker: `-e LOCAL_REGISTRY_UPLOAD_TOKEN` from the environment of the shell or of your orchestrator;
-- Kubernetes: a `Secret`, read through `secretKeyRef` (see [Install](install.md));
-- CI: a masked, protected secret variable.
-
-Clients must never pass the token as a command-line argument. [`localrectl`](../reference/localrectl.md) reads it from `LOCAL_REGISTRY_UPLOAD_TOKEN` and never prints it. With curl, send it on standard input:
-
-```sh
-printf 'Authorization: Bearer %s\n' "$LOCAL_REGISTRY_UPLOAD_TOKEN" |
-  curl -fsS -H @- -X POST "https://registry.corp.example/my-product/artifacts/v1.2.0/publish"
-```
-
-### Rotate the token
-
-The server reads the token at startup.
-
-1. Generate a new token and store it in a secret manager.
-2. Update the server's configuration or secret, then restart it. Uploads in staging survive the restart.
-3. Update the token wherever you publish from, such as CI secrets. Publishers still using the old token get `401`.
-
-The new `token_id` appears in the logs from the restart on, so you can tell versions published before and after the rotation apart.
+Secrets are never printed or logged: the upload token appears as its `token_id`, users as `basic:<name>`, OAuth2 callers as `oauth2:<issuer>:<sub>`. Every method, with examples for Keycloak, Casdoor, Dex, GitLab CI and GitHub Actions, is described in [Authentication](authentication.md).
 
 > [!WARNING]
 > `--disable-generate-token=false` prints a generated token on standard output. systemd, Docker, Kubernetes and CI often keep that output. Use a fixed token anywhere logs are retained.
 
-## Users (Basic authentication)
-
-With `auth.type: basic`, each publisher has a user name and a password.
-
-> [!WARNING]
-> The configuration stores each password **encoded in base64, not hashed**. Anyone who can read the file can decode the passwords. Keep the configuration file and the users file in mode `0600`, owned by the service user, and use HTTPS: Basic sends the password with every request.
-
-Encode a password with `printf` (`echo` adds a newline, which changes the result):
-
-```sh
-printf '%s' 'the-password' | base64
-```
-
-On Windows: `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('the-password'))`.
-
-Declare the users in the file, in a separate users file, or both:
-
-```yaml
-auth:
-  type: basic
-  basic:
-    users:
-      - username: alice
-        password: ${ALICE_PASSWORD}   # the base64 value, from the environment
-        scopes: [read, publish]
-    file: /etc/local-registry/users.csv
-```
-
-- `${VAR}` is replaced by the variable's value in `password` and `file`. An unset variable stops the server.
-- The users file is chosen by its extension: `.csv` (`username,password,scopes`, an optional header line, scopes in quotes: `alice,cGFzcw==,"read,publish"`), `.json` or `.yaml` (a list of users, with the same keys).
-- A user name is unique and has no `:`. A password that is not valid base64 stops the server.
-- <Soon /> `scopes` are recorded but not enforced yet: every user may publish and read.
-- `local-registry config` lists the user names, never a password.
-
-Clients send the plain password, in the standard header: `curl -u alice:the-password …`. The server encodes it and compares it with the stored value.
-
-The audit log and `publishedBy` record a user as `basic:<user name>`.
-
 ## Protect the reads
 
-By default, anyone who reaches the server can read and download. With `--anonymous-read=false` (or `LOCAL_REGISTRY_ANONYMOUS_READ=false`, or `anonymous-read: false` in the file), every route needs the same credentials as publishing, except:
+By default, anyone who reaches the server can read and download. With `--anonymous-read=false` (or `LOCAL_REGISTRY_ANONYMOUS_READ=false`, or `anonymous-read: false` in the file), every route needs credentials holding the `read` permission, except:
 
 | Path | Why it stays public |
 | --- | --- |
@@ -127,14 +46,15 @@ By default, anyone who reaches the server can read and download. With `--anonymo
 | `/capabilities` | Tells a client how to upload and authenticate. |
 | `/registry/json-schema` | The JSON schema of the standard. |
 
-- Every authenticated caller may read, whatever its `scopes`.
-- A refused read gets `401` and an `auth_failed` event in the [audit log](audit-log.md).
-- The server refuses to start with `--anonymous-read=false` and no credentials at all (no token, no user).
+- A caller needs the `read` permission: the upload token has it, a Basic user without `scopes` has it, an OAuth2 token has it unless the issuer's `permissions` block leaves it out. See [Permissions](authentication.md#permissions).
+- The upload and publish routes ask for `publish` only, and `/whoami` for no permission: a pipeline allowed to publish does not need to read.
+- Bad credentials get `401` and an `auth_failed` event in the [audit log](audit-log.md); valid credentials without `read` get `403` and a `permission_denied` event.
+- The server refuses to start with `--anonymous-read=false` and no credentials at all (no token, no user, no issuer).
 - The web interface asks for credentials after a `401` and sends them on every request. With [login sessions](#login-sessions), it logs in once and reads with a cookie.
 
 ## Login sessions
 
-With `auth.session.enable: true`, a browser logs in once on `POST /auth/session` and then reads with a cookie, instead of sending `Authorization` on every request. curl, localrectl and CI keep sending the header. Off by default: without it, nothing changes.
+With `auth.session.enable: true`, a browser logs in once on `POST /auth/session` (with a Basic password, the upload token or an OAuth2 token) and then reads with a cookie, instead of sending `Authorization` on every request. curl, localrectl and CI keep sending the header. Off by default: without it, nothing changes.
 
 ```yaml
 auth:
@@ -151,6 +71,7 @@ auth:
 - **The cookie reads, never writes.** It authenticates `GET` and `HEAD` only, and the logout. Uploading and publishing always need the `Authorization` header, so a page of another site cannot make a browser publish.
 - **The cookie**: `__Host-lr_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, valid for `absolute-timeout`. A page script cannot read it. Each login gets a new random id (256 bits); the server keeps only its SHA-256.
 - **In memory**: a restart logs everybody out. Changing a password or the token also needs a restart, which ends every session.
+- **OAuth2 tokens**: a session opened with a token ends when the token expires, if that comes before `absolute-timeout`. The session keeps the permissions the token had at login.
 - **HTTPS required**: a login over plain http is refused (`400 sessions need https`), except on `localhost` and loopback addresses. Behind a TLS reverse proxy, the proxy must send `X-Forwarded-Proto: https`. Safari refuses `Secure` cookies on `http://localhost`: test with Chrome or Firefox, or over https.
 - **Password guessing**: after 5 failed logins within a minute from one address for one user, the login answers `429` with `Retry-After`, for 1 minute, then 2, 4… up to 15. Behind a reverse proxy, all clients share its address.
 - **Origins**: a login or logout from a page of another origin than `cors.allowed-origins` and the server's own is refused with `403`. See [CORS](#cors).
@@ -163,7 +84,7 @@ The routes are described in [Login session](../reference/api/index.md#login-sess
 Without TLS, everything travels in clear text, the token included. When upload is enabled on an address other than loopback without TLS, the server starts with this warning:
 
 ```
-warning: upload is enabled on 0.0.0.0 without TLS: the token travels in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)
+warning: upload is enabled on 0.0.0.0 without TLS: the token or the passwords travel in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)
 ```
 
 You have two options.
@@ -223,6 +144,8 @@ Grant write access to the asset path to the service user only. Anyone who can wr
 - [ ] The asset path and the configuration file belong to that user only; the file is mode `0600`.
 - [ ] Confidential releases: `--anonymous-read=false`, and read access restricted at the network level.
 - [ ] With `auth.type: basic`: the configuration and users files are mode `0600`, and HTTPS is on.
+- [ ] Each publisher holds only the permissions it needs: `publish` for pipelines, `read` for readers. See [Permissions](authentication.md#permissions).
+- [ ] With `auth.type: oauth2`: each issuer has an `audience`, and a CI issuer granting `any-token` is fenced by `required-claims`.
 - [ ] The audit log is collected and retained. See [Audit log](audit-log.md).
 - [ ] Container images are pinned to an exact version and their signature is verified. See [Install](install.md).
 - [ ] One server per asset path.

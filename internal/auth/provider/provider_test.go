@@ -48,12 +48,15 @@ func TestNew(t *testing.T) {
 }
 
 func TestNewErrors(t *testing.T) {
-	for _, method := range []auth.AuthMethod{auth.AuthMethodJWT, auth.AuthMethodOIDC, auth.AuthMethodLDAP, "kerberos"} {
+	for _, method := range []auth.AuthMethod{auth.AuthMethodOIDC, auth.AuthMethodLDAP, "kerberos"} {
 		if _, err := New(auth.AuthConfig{Type: method}); !errors.Is(err, auth.ErrUnsupportedMethod) {
 			t.Errorf("%s: err = %v, want ErrUnsupportedMethod", method, err)
 		}
 	}
 	if _, err := New(auth.AuthConfig{Type: auth.AuthMethodBasic}); err == nil {
 		t.Error("basic without users: want an error")
+	}
+	if _, err := New(auth.AuthConfig{Type: auth.AuthMethodOAuth2}); err == nil || errors.Is(err, auth.ErrUnsupportedMethod) {
+		t.Errorf("jwt without issuers: err = %v, want a configuration error", err)
 	}
 }

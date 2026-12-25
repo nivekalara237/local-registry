@@ -77,17 +77,39 @@ L'`artifacts.json` publié ne garde que les entrées publiées, dans leur ordre 
 Entrée déposée :
 
 ```json
-{"name": "bridge_1.4.2_linux_amd64.tar.gz", "path": "dist/bridge_1.4.2_linux_amd64.tar.gz",
- "goos": "linux", "goarch": "amd64", "goamd64": "v1", "internal_type": 1, "type": "Archive",
- "extra": {"Checksum": "sha256:3f1c…", "Format": "tar.gz", "ID": "bridge"}}
+{
+  "name": "bridge_1.4.2_linux_amd64.tar.gz",
+  "path": "dist/bridge_1.4.2_linux_amd64.tar.gz",
+  "goos": "linux",
+  "goarch": "amd64",
+  "goamd64": "v1",
+  "internal_type": 1,
+  "type": "Archive",
+  "extra": {
+    "Checksum": "sha256:3f1c…",
+    "Format": "tar.gz",
+    "ID": "bridge"
+  }
+}
 ```
 
 Entrée publiée, avec `--public-url https://registry.corp.example` :
 
 ```json
-{"extra": {"Checksum": "sha256:3f1c…", "Format": "tar.gz", "ID": "bridge"},
- "goamd64": "v1", "goarch": "amd64", "goos": "linux", "internal_type": 1, "name": "bridge_1.4.2_linux_amd64.tar.gz",
- "path": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/bridge_1.4.2_linux_amd64.tar.gz", "type": "Archive"}
+{
+  "extra": {
+    "Checksum": "sha256:3f1c…",
+    "Format": "tar.gz",
+    "ID": "bridge"
+  },
+  "goamd64": "v1",
+  "goarch": "amd64",
+  "goos": "linux",
+  "internal_type": 1,
+  "name": "bridge_1.4.2_linux_amd64.tar.gz",
+  "path": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/bridge_1.4.2_linux_amd64.tar.gz",
+  "type": "Archive"
+}
 ```
 
 ## Garanties

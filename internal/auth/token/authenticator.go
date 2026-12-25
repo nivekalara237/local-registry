@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/nivekalara237/local-registry/internal/audit"
@@ -50,5 +51,7 @@ func (a *TokenAuthenticator) Authenticate(_ context.Context, request *http.Reque
 		Name:    "upload-token",
 		Method:  auth.AuthMethodToken,
 		TokenID: a.tokenID,
+		// The upload token is the administrator's secret: it can do everything.
+		Permissions: slices.Clone(auth.AllPermissions),
 	}, nil
 }

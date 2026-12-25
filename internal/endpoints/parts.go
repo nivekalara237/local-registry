@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nivekalara237/local-registry/internal/auth"
 	"github.com/nivekalara237/local-registry/internal/core"
 	regfs "github.com/nivekalara237/local-registry/internal/fs"
 	"github.com/nivekalara237/local-registry/internal/progress"
@@ -759,7 +760,7 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 	mux.HandleFunc("GET /capabilities", func(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, http.StatusOK, s.capabilities())
 	})
-	mux.HandleFunc("POST /{product}/artifacts/{version}/uploads", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	s.handle("POST /{product}/artifacts/{version}/uploads", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		response, session, err := s.openSession(w, r)
 		if err != nil {
 			refused(w, r, "upload_session_refused", err, nil)
@@ -770,24 +771,24 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			"parts_count": session.PartsCount, "upload_id": session.UploadID,
 		})
 		core.WriteJSON(w, http.StatusCreated, response)
-	}))
-	mux.HandleFunc("PUT /{product}/artifacts/{version}/uploads/{id}/parts/{number}", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	s.handle("PUT /{product}/artifacts/{version}/uploads/{id}/parts/{number}", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		part, err := s.putPart(w, r)
 		if err != nil {
 			core.WriteError(w, r, err) // no audit per part: there may be thousands
 			return
 		}
 		core.WriteJSON(w, http.StatusOK, part)
-	}))
-	mux.HandleFunc("GET /{product}/artifacts/{version}/uploads/{id}", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	s.handle("GET /{product}/artifacts/{version}/uploads/{id}", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		response, err := s.sessionStatus(r)
 		if err != nil {
 			core.WriteError(w, r, err)
 			return
 		}
 		core.WriteJSON(w, http.StatusOK, response)
-	}))
-	mux.HandleFunc("POST /{product}/artifacts/{version}/uploads/{id}/complete", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	s.handle("POST /{product}/artifacts/{version}/uploads/{id}/complete", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		result, session, err := s.completeSession(w, r)
 		if err != nil {
 			refused(w, r, "upload_refused", err, sessionFields(r, session))
@@ -799,8 +800,8 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			"chunked": true, "parts_count": session.PartsCount, "upload_id": session.UploadID,
 		})
 		core.WriteJSON(w, http.StatusCreated, result)
-	}))
-	mux.HandleFunc("DELETE /{product}/artifacts/{version}/uploads/{id}", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	s.handle("DELETE /{product}/artifacts/{version}/uploads/{id}", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		session, err := s.abortSession(r)
 		if err != nil {
 			refused(w, r, "upload_session_refused", err, sessionFields(r, session))
@@ -811,5 +812,5 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			"upload_id": session.UploadID,
 		})
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	})
 }

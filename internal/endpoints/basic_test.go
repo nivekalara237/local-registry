@@ -22,8 +22,8 @@ func basicHeader(username, password string) map[string]string {
 	return map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(username+":"+password))}
 }
 
-// basicServer serves the upload routes with the user alice (password "alice-pw") and the test
-// upload token, and records the audit log at the returned path.
+// basicServer serves the upload routes with the users alice (password "alice-pw", read and
+// publish) and bob (password "bob-pw", no scopes: read only), and the test upload token, and records the audit log at the returned path.
 func basicServer(t *testing.T) (root, auditPath string, h http.Handler) {
 	t.Helper()
 	root, reg := testutil.NewRegistry(t)
@@ -32,7 +32,8 @@ func basicServer(t *testing.T) (root, auditPath string, h http.Handler) {
 	endpoints.AddUploadRoutes(reg, endpoints.UploadConfig{
 		Token: testutil.TestToken,
 		Auth: &auth.AuthConfig{Type: auth.AuthMethodBasic, Basic: auth.BasicConfig{Users: []auth.BasicUser{
-			{Username: "alice", Password: base64.StdEncoding.EncodeToString([]byte("alice-pw"))},
+			{Username: "alice", Password: base64.StdEncoding.EncodeToString([]byte("alice-pw")), Scopes: auth.Scopes{"read", "publish"}},
+			{Username: "bob", Password: base64.StdEncoding.EncodeToString([]byte("bob-pw"))}, // no scopes: read only
 		}}},
 	})
 	return root, auditPath, reg.Mux
@@ -105,6 +106,21 @@ func TestBasicUserPublishes(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no upload or publish event in the audit log")
+	}
+
+	// bob has no scopes: he may read, not publish.
+	bob := basicHeader("bob", "bob-pw")
+	for _, call := range []testutil.Call{
+		{Method: "PUT", Target: "/gitlab/artifacts/v0.3.0/files/a.bin", Body: "x", Header: bob},
+		{Method: "POST", Target: "/gitlab/artifacts/v0.1.0/publish", Header: bob},
+	} {
+		if rec, _ := testutil.Do(t, h, call); rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s by bob: status %d, body %s", call.Method, call.Target, rec.Code, rec.Body)
+		}
+	}
+	events := testutil.ReadAudit(t, auditPath)
+	if last := events[len(events)-1]; last["event"] != "permission_denied" || last["principal"] != "basic:bob" {
+		t.Errorf("audit = %v", last)
 	}
 }
 

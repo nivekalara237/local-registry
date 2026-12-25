@@ -9,19 +9,26 @@ This page lists the changes of local-registry that matter to the people who run 
 
 ### Added
 
-- **Basic authentication**: `auth.type: basic` lets users with a password publish, next to the upload token. Passwords are stored encoded in base64 (not hashed), inline in the configuration file or in a CSV, JSON or YAML users file, with `${VAR}` expanded. See [Users (Basic authentication)](operations/security.md#users-basic-authentication).
-- **The `auth` section** of the configuration file: `auth.type`, `auth.token.value`, `auth.basic.*`. The `jwt`, `oidc` and `ldap` sections are accepted but not read yet. See [Authentication](reference/cli.md#authentication).
+- **Basic authentication**: `auth.type: basic` lets users with a password publish, next to the upload token. Passwords are stored encoded in base64 (not hashed), inline in the configuration file or in a CSV, JSON or YAML users file, with `${VAR}` expanded. See [Basic authentication](operations/authentication.md#basic-authentication).
+- **The `auth` section** of the configuration file: `auth.type`, `auth.token.value`, `auth.basic.*`, `auth.oauth2.*`. The `oidc` and `ldap` sections are accepted but not read yet. See [Authentication](reference/cli.md#authentication).
 - **`--anonymous-read=false`**: every read needs credentials, except `/healthz`, `/livez`, `/capabilities` and `/registry/json-schema`. Reads stay public by default. See [Protect the reads](operations/security.md#protect-the-reads).
 - **`GET /livez`**: the liveness probe under its Kubernetes name, same answer as `/healthz`.
 - **CORS**: a page of an allowed origin may send `Authorization` on reads, and read `WWW-Authenticate`. It still cannot upload.
 - **Login sessions** (`auth.session.enable`, off by default): the web interface logs in once on `POST /auth/session` and reads with an `HttpOnly` cookie; `DELETE /auth/session` logs out. The cookie never authenticates a write. Sessions are kept in memory. `GET /capabilities` gains `auth.schemes` and `auth.session`. See [Login sessions](operations/security.md#login-sessions).
 - **`GET /whoami`**: the authenticated caller (`method`, `name`, `subject`), always behind credentials and without effect; clients check credentials with it. `whoami` is a reserved product name. See [Who am I](reference/api/index.md#who-am-i).
+- **OAuth2 tokens** (`auth.type: oauth2`, alias `jwt`): the server accepts the JWTs of the identity providers and CI you trust (Keycloak, Casdoor, Dex, GitLab CI, GitHub Actions…), listed in `auth.oauth2.issuers`. It checks the signature with the provider's public keys (found by discovery, a JWKS URL or a PEM file), the issuer, the audience and the expiry, locally. Asymmetric algorithms only. A provider out of reach does not stop the server. See [OAuth2](operations/authentication.md#oauth2).
+- **Permissions are enforced**: `read`, `publish`, `delete` and `update-product`. Uploading and publishing need `publish`; reading with `--anonymous-read=false` needs `read`. A caller without the permission gets `403 permission <name> required` and a `permission_denied` audit event. The upload token holds all of them. See [Permissions](operations/authentication.md#permissions).
+- **The audit log says why an OAuth2 token was refused** (`reason`), while the client gets a generic `401`.
+- **`scripts/upload.sh --jwt-token T` and `--basic USER:PASSWORD`** publish with an OAuth2 token or a Basic user instead of the upload token.
+- **A new [Authentication](operations/authentication.md) page** gathers every method, with ready-to-use configurations.
 
 ### Changed
 
 - **`auth.token.value` is the recommended place of the upload token.** `upload-token` still works as a shortcut, but may be deprecated; both in the same file stop the server. `LOCAL_REGISTRY_UPLOAD_TOKEN` is unchanged and wins over the file.
 - **The `Bearer` scheme is case-insensitive**: `bearer <token>` is accepted.
-- **`publishedBy` and the audit log name the caller**: the `token_id` of the upload token as before, or `basic:<user name>` for a user (audit field `principal`).
+- **`publishedBy` and the audit log name the caller**: the `token_id` of the upload token as before, `basic:<user name>` for a user, or `oauth2:<issuer>:<sub>` for an OAuth2 token (audit fields `principal` and `email`).
+- **A Basic user without `scopes` may only read.** Add `scopes: [read, publish]` to the users who publish. An unknown permission in `scopes` stops the server.
+- **`GET /whoami` returns the permissions granted** in `scopes`, for every method, the upload token included.
 
 ## 1.4.1
 

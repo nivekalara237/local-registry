@@ -36,9 +36,24 @@ curl -s -X POST https://registry.corp.example/releases/bridge/latest
 {
   "tag_name": "v1.4.2",
   "assets": [
-    {"id": "4c229d4f-3bb0-5e36-8d08-ae51796b420a", "name": "artifacts.goreleaser.json", "url": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/artifacts.goreleaser.json", "is_checksum": false},
-    {"id": "04647fbf-38ae-503e-a543-104c5aad6870", "name": "bridge_1.4.2_checksums.txt", "url": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/bridge_1.4.2_checksums.txt", "is_checksum": true},
-    {"id": "dc3de688-c35d-54d9-8e27-23638e997a71", "name": "bridge_1.4.2_linux_amd64.tar.gz", "url": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/bridge_1.4.2_linux_amd64.tar.gz", "is_checksum": false}
+    {
+      "id": "4c229d4f-3bb0-5e36-8d08-ae51796b420a",
+      "name": "artifacts.goreleaser.json",
+      "url": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/artifacts.goreleaser.json",
+      "is_checksum": false
+    },
+    {
+      "id": "04647fbf-38ae-503e-a543-104c5aad6870",
+      "name": "bridge_1.4.2_checksums.txt",
+      "url": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/bridge_1.4.2_checksums.txt",
+      "is_checksum": true
+    },
+    {
+      "id": "dc3de688-c35d-54d9-8e27-23638e997a71",
+      "name": "bridge_1.4.2_linux_amd64.tar.gz",
+      "url": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/bridge_1.4.2_linux_amd64.tar.gz",
+      "is_checksum": false
+    }
   ]
 }
 ```

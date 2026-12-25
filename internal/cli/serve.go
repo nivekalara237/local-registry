@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/viper"
 
 	localregistry "github.com/nivekalara237/local-registry"
+	"github.com/nivekalara237/local-registry/internal/auth"
 	"github.com/nivekalara237/local-registry/internal/webapp"
 )
 
@@ -156,6 +157,12 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 		session := args.auth.Session.WithDefaults()
 		slog.Info("login sessions on: browsers may read with a cookie, kept in memory (a restart logs everybody out)",
 			"idle-timeout", session.IdleTimeout, "absolute-timeout", session.AbsoluteTimeout, "max-per-user", session.MaxPerUser)
+	}
+	if args.auth.Type == auth.AuthMethodOAuth2 && args.auth.OAuth2 != nil {
+		for _, issuer := range args.auth.OAuth2.WithDefaults().Issuers {
+			slog.Info("oauth2 issuer trusted", "name", issuer.Name, "issuer", issuer.Issuer,
+				"audience", issuer.Audience, "keys", issuer.KeySource(), "algorithms", issuer.Algorithms)
+		}
 	}
 
 	// curl --request GET localhost:8077/assets/binary/vcs-gitlab-latest -o  bitlab.bin

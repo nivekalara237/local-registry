@@ -1,125 +1,44 @@
 ---
 title: Sécurité
-description: Le modèle de sécurité de Local Registry, ce qui est public, le fonctionnement du token d'upload et des utilisateurs Basic, la protection des lectures, et le déploiement derrière HTTPS.
+description: Le modèle de sécurité de Local Registry, ce qui est public, la protection des lectures, les sessions de connexion, et le déploiement derrière HTTPS.
 ---
 
-Cette page décrit ce que Local Registry protège, ce qu'il laisse ouvert volontairement, et comment le déployer sans risque. Lisez-la avant d'exposer le serveur au-delà de `localhost`.
+Cette page décrit ce que Local Registry protège, ce qu'il laisse ouvert volontairement, et comment le déployer sans risque. Lisez-la avant d'exposer le serveur au-delà de `localhost`. La façon dont les éditeurs prouvent qui ils sont (token, utilisateurs Basic, OAuth2) a sa propre page : [Authentification](authentication.md).
 
 ## Le modèle en un tableau
 
 | Action | Qui peut la faire | Protection |
 | --- | --- | --- |
-| Lire le catalogue, `release.json`, `index.json` | Quiconque atteint le serveur, par défaut | Aucune par défaut. Avec `--anonymous-read=false`, les mêmes identifiants que pour publier. Consultez [Protéger les lectures](#protéger-les-lectures). |
+| Lire le catalogue, `release.json`, `index.json` | Quiconque atteint le serveur, par défaut | Aucune par défaut. Avec `--anonymous-read=false`, des identifiants qui portent la permission `read`. Consultez [Protéger les lectures](#protéger-les-lectures). |
 | Télécharger un fichier publié | Comme pour la lecture | L'intégrité vient des checksums sha256. Consultez [Intégrité](../concepts/integrity.md). |
-| Envoyer des fichiers, publier une version | Les détenteurs du token d'upload, et les utilisateurs de `auth.type: basic` | `Authorization: Bearer <token>` ou `Authorization: Basic …`, comparés en temps constant. |
+| Envoyer des fichiers, publier une version | Les appelants qui portent la permission `publish` : le token d'upload, les utilisateurs Basic, les tokens OAuth2 | `Authorization: Bearer <token>` ou `Authorization: Basic …`. Consultez [Authentification](authentication.md). |
 | Modifier ou supprimer une version publiée | Personne par l'API | Les versions publiées sont immuables (`409`). Seule une personne ayant accès au disque peut les modifier. |
 | Lire le journal d'audit, la zone de staging | Personne par l'API | Jamais servis. |
 
 > [!IMPORTANT]
 > Par défaut, les lectures sont publiques. Si vos releases sont confidentielles, lancez le serveur avec `--anonymous-read=false`, et gardez-le sur un réseau privé.
 
-## Méthodes d'authentification
+## Authentification
 
-La section `auth` du [fichier de configuration](configuration.md#fichier-de-configuration) choisit une méthode avec `auth.type` :
+La section `auth` du [fichier de configuration](configuration.md#fichier-de-configuration) choisit comment les éditeurs prouvent qui ils sont, avec `auth.type` :
 
 | `auth.type` | Qui publie | En-tête |
 | --- | --- | --- |
 | `token` (défaut) | Les détenteurs du token d'upload | `Authorization: Bearer <token>` |
-| `basic` | Les utilisateurs configurés ; aussi le token d'upload s'il est défini (pratique pour la CI) | `Authorization: Basic base64(utilisateur:mot-de-passe)`, ou `Bearer <token>` |
+| `basic` | Les utilisateurs configurés, et le token d'upload s'il est défini | `Authorization: Basic base64(utilisateur:mot-de-passe)`, ou `Bearer <token>` |
+| `oauth2` (alias `jwt`) | Les détenteurs d'un token signé par un fournisseur d'identité ou une CI de confiance, et le token d'upload s'il est défini | `Authorization: Bearer <token>` |
+| `oidc`, `ldap` <Soon /> | Pas encore implémentés : le serveur refuse de démarrer avec eux | — |
 
-Le serveur choisit la méthode selon le schéma de l'en-tête `Authorization`. Une réponse `401` porte un en-tête `WWW-Authenticate` par schéma accepté : le client sait quoi envoyer.
+Chaque appelant reçoit ensuite des [permissions](authentication.md#permissions) (`read`, `publish`…) que les routes vérifient. Une réponse `401` porte un en-tête `WWW-Authenticate` par schéma accepté : le client sait quoi envoyer. Un `403 permission <nom> required` signifie que les identifiants sont valides mais n'ont pas le droit de faire cela.
 
-<Soon /> `jwt`, `oidc` et `ldap` sont prévus. Leurs sections sont acceptées dans le fichier mais pas lues, et `auth.type: jwt` (ou `oidc`, `ldap`) arrête le serveur avec `not implemented yet`.
-
-## Le token d'upload
-
-Il y a un token d'upload par serveur : un secret partagé que chaque éditeur présente.
-
-- **D'où il vient** : `LOCAL_REGISTRY_UPLOAD_TOKEN`, sinon `auth.token.value` dans le fichier de configuration, sinon sa clé `upload-token`. Préférez `auth.token.value` : `upload-token` reste un raccourci mais pourra être déprécié. Les deux clés dans le même fichier arrêtent le serveur. Il n'y a pas de flag, car les flags apparaissent dans `ps`.
-- **Sans token**, l'upload est désactivé : les routes d'upload répondent `403 upload is disabled: no token configured`, et le démarrage affiche `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled`. C'est le bon réglage pour un miroir en lecture seule.
-- **Un token faux ou absent** reçoit `401 invalid or missing bearer token` avec `WWW-Authenticate: Bearer`. La tentative est écrite dans le [journal d'audit](audit-log.md) en `auth_failed`.
-- **Le token n'est jamais affiché ni journalisé.** Les logs, le journal d'audit et `local-registry config` montrent son `token_id` à la place : les 12 premiers chiffres hexadécimaux de son sha256. Calculez-le vous-même pour rapprocher une ligne de log d'un token :
-
-  ```sh
-  printf %s "$LOCAL_REGISTRY_UPLOAD_TOKEN" | shasum -a 256 | cut -c1-12
-  ```
-
-  `release.json` enregistre le `token_id` qui a publié chaque version, dans `publishedBy`. Une version publiée par un utilisateur enregistre `basic:<nom d'utilisateur>` à la place.
-
-### Créer et conserver le token
-
-```sh
-openssl rand -hex 32
-```
-
-Rangez-le dans un gestionnaire de secrets, puis transmettez-le au serveur et à ce qui publie (machines, pipelines CI) :
-
-- systemd : dans le fichier de configuration, appartenant à l'utilisateur du service, mode `0600` ;
-- Docker : `-e LOCAL_REGISTRY_UPLOAD_TOKEN` depuis l'environnement du shell ou de votre orchestrateur ;
-- Kubernetes : un `Secret`, lu par `secretKeyRef` (voir [Installation](install.md)) ;
-- CI : une variable secrète, masquée et protégée.
-
-Les clients ne doivent jamais passer le token en argument de commande. [`localrectl`](../reference/localrectl.md) le lit dans `LOCAL_REGISTRY_UPLOAD_TOKEN` et ne l'affiche jamais. Avec curl, envoyez-le sur l'entrée standard :
-
-```sh
-printf 'Authorization: Bearer %s\n' "$LOCAL_REGISTRY_UPLOAD_TOKEN" |
-  curl -fsS -H @- -X POST "https://registry.corp.example/my-product/artifacts/v1.2.0/publish"
-```
-
-### Changer de token
-
-Le serveur lit le token au démarrage.
-
-1. Générez un nouveau token et rangez-le dans un gestionnaire de secrets.
-2. Mettez à jour la configuration ou le secret du serveur, puis redémarrez-le. Les uploads en staging survivent au redémarrage.
-3. Mettez à jour le token partout où vous publiez, par exemple dans les secrets de la CI. Les éditeurs qui utilisent encore l'ancien token reçoivent `401`.
-
-Le nouveau `token_id` apparaît dans les logs à partir du redémarrage : vous distinguez les versions publiées avant et après le changement.
+Les secrets ne sont jamais affichés ni journalisés : le token d'upload apparaît sous son `token_id`, les utilisateurs en `basic:<nom>`, les appelants OAuth2 en `oauth2:<émetteur>:<sub>`. Chaque méthode, avec des exemples pour Keycloak, Casdoor, Dex, GitLab CI et GitHub Actions, est décrite dans [Authentification](authentication.md).
 
 > [!WARNING]
 > `--disable-generate-token=false` affiche un token généré sur la sortie standard. systemd, Docker, Kubernetes et la CI conservent souvent cette sortie. Utilisez un token fixe partout où les logs sont conservés.
 
-## Utilisateurs (authentification Basic)
-
-Avec `auth.type: basic`, chaque éditeur a un nom d'utilisateur et un mot de passe.
-
-> [!WARNING]
-> La configuration stocke chaque mot de passe **encodé en base64, pas hashé**. Quiconque peut lire le fichier peut décoder les mots de passe. Gardez le fichier de configuration et le fichier d'utilisateurs en mode `0600`, à l'utilisateur du service, et utilisez HTTPS : Basic envoie le mot de passe à chaque requête.
-
-Encodez un mot de passe avec `printf` (`echo` ajoute un saut de ligne, qui change le résultat) :
-
-```sh
-printf '%s' 'le-mot-de-passe' | base64
-```
-
-Sous Windows : `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('le-mot-de-passe'))`.
-
-Déclarez les utilisateurs dans le fichier, dans un fichier d'utilisateurs à part, ou les deux :
-
-```yaml
-auth:
-  type: basic
-  basic:
-    users:
-      - username: alice
-        password: ${ALICE_PASSWORD}   # la valeur base64, depuis l'environnement
-        scopes: [read, publish]
-    file: /etc/local-registry/users.csv
-```
-
-- `${VAR}` est remplacé par la valeur de la variable dans `password` et `file`. Une variable absente arrête le serveur.
-- Le fichier d'utilisateurs est choisi selon son extension : `.csv` (`username,password,scopes`, une ligne d'en-tête facultative, les scopes entre guillemets : `alice,cGFzcw==,"read,publish"`), `.json` ou `.yaml` (une liste d'utilisateurs, avec les mêmes clés).
-- Un nom d'utilisateur est unique et ne contient pas `:`. Un mot de passe qui n'est pas du base64 valide arrête le serveur.
-- <Soon /> Les `scopes` sont enregistrés mais pas encore appliqués : chaque utilisateur peut publier et lire.
-- `local-registry config` liste les noms d'utilisateurs, jamais un mot de passe.
-
-Les clients envoient le mot de passe en clair, dans l'en-tête standard : `curl -u alice:le-mot-de-passe …`. Le serveur l'encode et le compare à la valeur stockée.
-
-Le journal d'audit et `publishedBy` enregistrent un utilisateur sous la forme `basic:<nom d'utilisateur>`.
-
 ## Protéger les lectures
 
-Par défaut, quiconque atteint le serveur peut lire et télécharger. Avec `--anonymous-read=false` (ou `LOCAL_REGISTRY_ANONYMOUS_READ=false`, ou `anonymous-read: false` dans le fichier), toutes les routes exigent les mêmes identifiants que la publication, sauf :
+Par défaut, quiconque atteint le serveur peut lire et télécharger. Avec `--anonymous-read=false` (ou `LOCAL_REGISTRY_ANONYMOUS_READ=false`, ou `anonymous-read: false` dans le fichier), toutes les routes exigent des identifiants qui portent la permission `read`, sauf :
 
 | Chemin | Pourquoi il reste public |
 | --- | --- |
@@ -127,14 +46,15 @@ Par défaut, quiconque atteint le serveur peut lire et télécharger. Avec `--an
 | `/capabilities` | Indique à un client comment envoyer et s'authentifier. |
 | `/registry/json-schema` | Le schéma JSON du standard. |
 
-- Tout appelant authentifié peut lire, quels que soient ses `scopes`.
-- Une lecture refusée reçoit `401` et un événement `auth_failed` dans le [journal d'audit](audit-log.md).
-- Le serveur refuse de démarrer avec `--anonymous-read=false` sans aucun identifiant (ni token, ni utilisateur).
+- Un appelant a besoin de la permission `read` : le token d'upload l'a, un utilisateur Basic sans `scopes` l'a, un token OAuth2 l'a sauf si le bloc `permissions` de l'émetteur l'omet. Consultez [Permissions](authentication.md#permissions).
+- Les routes d'upload et de publication demandent seulement `publish`, et `/whoami` aucune permission : un pipeline autorisé à publier n'a pas besoin de lire.
+- Des identifiants invalides reçoivent `401` et un événement `auth_failed` dans le [journal d'audit](audit-log.md) ; des identifiants valides sans `read` reçoivent `403` et un événement `permission_denied`.
+- Le serveur refuse de démarrer avec `--anonymous-read=false` sans aucun identifiant (ni token, ni utilisateur, ni émetteur).
 - L'interface web demande des identifiants après un `401` et les envoie sur chaque requête. Avec les [sessions de connexion](#sessions-de-connexion), elle se connecte une fois et lit avec un cookie.
 
 ## Sessions de connexion
 
-Avec `auth.session.enable: true`, un navigateur se connecte une fois sur `POST /auth/session`, puis lit avec un cookie au lieu d'envoyer `Authorization` à chaque requête. curl, localrectl et la CI continuent d'envoyer l'en-tête. Désactivé par défaut : sans cette option, rien ne change.
+Avec `auth.session.enable: true`, un navigateur se connecte une fois sur `POST /auth/session` (avec un mot de passe Basic, le token d'upload ou un token OAuth2), puis lit avec un cookie au lieu d'envoyer `Authorization` à chaque requête. curl, localrectl et la CI continuent d'envoyer l'en-tête. Désactivé par défaut : sans cette option, rien ne change.
 
 ```yaml
 auth:
@@ -151,6 +71,7 @@ auth:
 - **Le cookie lit, il n'écrit jamais.** Il authentifie seulement `GET`, `HEAD` et la déconnexion. L'upload et la publication exigent toujours l'en-tête `Authorization` : une page d'un autre site ne peut pas faire publier un navigateur.
 - **Le cookie** : `__Host-lr_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, valable `absolute-timeout`. Un script de la page ne peut pas le lire. Chaque connexion reçoit un nouvel identifiant aléatoire (256 bits) ; le serveur n'en garde que le SHA-256.
 - **En mémoire** : un redémarrage déconnecte tout le monde. Changer un mot de passe ou le jeton demande aussi un redémarrage, qui termine toutes les sessions.
+- **Tokens OAuth2** : une session ouverte avec un token s'arrête quand le token expire, si cela arrive avant `absolute-timeout`. La session garde les permissions qu'avait le token à la connexion.
 - **HTTPS obligatoire** : une connexion en http simple est refusée (`400 sessions need https`), sauf sur `localhost` et les adresses de loopback. Derrière un reverse proxy TLS, le proxy doit envoyer `X-Forwarded-Proto: https`. Safari refuse les cookies `Secure` sur `http://localhost` : testez avec Chrome ou Firefox, ou en https.
 - **Essais de mots de passe** : après 5 connexions échouées en une minute depuis une adresse pour un utilisateur, la connexion répond `429` avec `Retry-After`, pendant 1 minute, puis 2, 4… jusqu'à 15. Derrière un reverse proxy, tous les clients partagent son adresse.
 - **Origines** : une connexion ou une déconnexion depuis une page d'une autre origine que `cors.allowed-origins` et celle du serveur est refusée avec `403`. Consultez [CORS](#cors).
@@ -163,7 +84,7 @@ Les routes sont décrites dans [Session de connexion](../reference/api/index.md#
 Sans TLS, tout circule en clair, token compris. Quand l'upload est activé sur une adresse autre que loopback sans TLS, le serveur démarre avec cet avertissement :
 
 ```
-warning: upload is enabled on 0.0.0.0 without TLS: the token travels in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)
+warning: upload is enabled on 0.0.0.0 without TLS: the token or the passwords travel in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)
 ```
 
 Vous avez deux options.
@@ -223,6 +144,8 @@ N'accordez l'écriture dans l'asset path qu'à l'utilisateur du service. Qui peu
 - [ ] L'asset path et le fichier de configuration appartiennent à cet utilisateur seul ; le fichier est en mode `0600`.
 - [ ] Releases confidentielles : `--anonymous-read=false`, et accès en lecture restreint au niveau réseau.
 - [ ] Avec `auth.type: basic` : les fichiers de configuration et d'utilisateurs sont en mode `0600`, et HTTPS est activé.
+- [ ] Chaque éditeur n'a que les permissions dont il a besoin : `publish` pour les pipelines, `read` pour les lecteurs. Consultez [Permissions](authentication.md#permissions).
+- [ ] Avec `auth.type: oauth2` : chaque émetteur a une `audience`, et un émetteur CI qui accorde `any-token` est encadré par `required-claims`.
 - [ ] Le journal d'audit est collecté et conservé. Consultez [Journal d'audit](audit-log.md).
 - [ ] Les images conteneur sont épinglées sur une version exacte et leur signature est vérifiée. Consultez [Installation](install.md).
 - [ ] Un serveur par asset path.

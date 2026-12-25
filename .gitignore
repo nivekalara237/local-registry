@@ -6,6 +6,8 @@ asset/
 *.DS_Store
 .idea/
 config.yaml
+config-*.yaml
+!e2e/testdata/*.yaml
 HISTORIES.md
 SUGGEST*.md
 

@@ -25,7 +25,8 @@ type Session struct {
 	Principal  auth.Principal
 	CreatedAt  time.Time
 	LastSeenAt time.Time
-	// ExpiresAt is CreatedAt plus the absolute timeout: the session ends then, however active.
+	// ExpiresAt is CreatedAt plus the absolute timeout, or the end of the credentials when it
+	// comes first: the session ends then, however active.
 	ExpiresAt time.Time
 }
 
@@ -70,6 +71,10 @@ func (s *Store) Create(principal auth.Principal) (string, *Session, error) {
 	id := base64.RawURLEncoding.EncodeToString(raw)
 	now := s.now()
 	created := &Session{Principal: principal, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(s.cfg.AbsoluteTimeout)}
+	// A session never outlives the credentials it was opened with, such as the exp of a JWT.
+	if !principal.ExpiresAt.IsZero() && principal.ExpiresAt.Before(created.ExpiresAt) {
+		created.ExpiresAt = principal.ExpiresAt
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

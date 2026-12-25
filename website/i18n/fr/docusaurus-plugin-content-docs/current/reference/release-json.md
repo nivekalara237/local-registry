@@ -31,8 +31,14 @@ Pour retrouver un fichier, cherchez-le dans `artifacts`. Chaque entrée décrit 
   "deprecated": false,
   "securityUpdates": true,
   "changes": [
-    { "kind": "added", "description": "CSV export" },
-    { "kind": "security", "description": "bump golang.org/x/net" }
+    {
+      "kind": "added",
+      "description": "CSV export"
+    },
+    {
+      "kind": "security",
+      "description": "bump golang.org/x/net"
+    }
   ],
   "artifacts": [
     {

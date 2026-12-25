@@ -134,8 +134,14 @@ Example answer:
 {
   "securityUpdates": true,
   "changes": [
-    { "kind": "added", "description": "orders table" },
-    { "kind": "security", "description": "remove the default password" }
+    {
+      "kind": "added",
+      "description": "orders table"
+    },
+    {
+      "kind": "security",
+      "description": "remove the default password"
+    }
   ]
 }
 ```
