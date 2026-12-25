@@ -148,6 +148,7 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 		MaxOpenSessions:    args.maxUploadSessions,
 		SessionTTL:         args.uploadSessionTTL, // 0: as StagingTTL
 		PublicURL:          args.publicURL,
+		UIURL:              uiAddress(),
 		ProtectReads:       args.protectReads,
 	})
 	if args.protectReads {
@@ -158,7 +159,7 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 		slog.Info("login sessions on: browsers may read with a cookie, kept in memory (a restart logs everybody out)",
 			"idle-timeout", session.IdleTimeout, "absolute-timeout", session.AbsoluteTimeout, "max-per-user", session.MaxPerUser)
 	}
-	if args.auth.Type == auth.AuthMethodOAuth2 && args.auth.OAuth2 != nil {
+	if (args.auth.Type == auth.AuthMethodOAuth2 || args.auth.Type == auth.AuthMethodOIDC) && args.auth.OAuth2 != nil {
 		for _, issuer := range args.auth.OAuth2.WithDefaults().Issuers {
 			slog.Info("oauth2 issuer trusted", "name", issuer.Name, "issuer", issuer.Issuer,
 				"audience", issuer.Audience, "keys", issuer.KeySource(), "algorithms", issuer.Algorithms)
@@ -184,6 +185,16 @@ func newServer() (*localregistry.LocalRegistryServer, error) {
 		return nil, err
 	}
 	return server, nil
+}
+
+// uiAddress is the address of the web interface, where a redirect login brings the browser back:
+// ui.public-url (set, or derived when the interface is served) followed by ui.base-path; "" when
+// unknown.
+func uiAddress() string {
+	if args.ui.publicURL == "" {
+		return ""
+	}
+	return args.ui.publicURL + args.ui.basePath
 }
 
 // addWebApp starts the web interface next to the API when it is active, and says in the log

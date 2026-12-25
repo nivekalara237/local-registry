@@ -52,6 +52,26 @@ type issuerKeys struct {
 	keys  []publicKey
 	// lastTry is when the last fetch started, successful or not.
 	lastTry time.Time
+	// endpoints are those of the last discovery; lastDiscovery is when loginEndpoints last
+	// read the discovery document itself (keys from jwks-url or a file, or a failed discovery).
+	endpoints     Endpoints
+	lastDiscovery time.Time
+}
+
+// Endpoints are the addresses of an issuer that a login uses, read in its discovery document.
+type Endpoints struct {
+	// Authorization is where a browser is sent to log in (authorization_endpoint).
+	Authorization string
+	// Token is where the server exchanges a code, or a password, for tokens (token_endpoint).
+	Token string
+}
+
+// discoveryDocument is the part of an OIDC discovery document the server reads.
+type discoveryDocument struct {
+	Issuer                string `json:"issuer"`
+	JWKSURI               string `json:"jwks_uri"`
+	AuthorizationEndpoint string `json:"authorization_endpoint"`
+	TokenEndpoint         string `json:"token_endpoint"`
 }
 
 // newIssuerKeys prepares the keys of issuer. A public-key-file is read now, and an invalid one
@@ -184,30 +204,82 @@ func (k *issuerKeys) download(ctx context.Context) ([]publicKey, error) {
 	return parseJWKS(data)
 }
 
-// discover reads the OIDC discovery document of the issuer and returns its jwks_uri. The
-// document must name the same issuer, as OpenID Connect Discovery 1.0 §4.3 requires.
+// discover reads the OIDC discovery document of the issuer, keeping its login endpoints, and
+// returns its jwks_uri.
 func (k *issuerKeys) discover(ctx context.Context) (string, error) {
-	data, err := k.get(ctx, strings.TrimSuffix(k.issuer, "/")+"/.well-known/openid-configuration")
+	document, err := k.readDiscovery(ctx)
 	if err != nil {
 		return "", err
 	}
-	var document struct {
-		Issuer  string `json:"issuer"`
-		JWKSURI string `json:"jwks_uri"`
-	}
-	if err := json.Unmarshal(data, &document); err != nil {
-		return "", fmt.Errorf("discovery: %v", err)
-	}
-	switch {
-	case document.Issuer != k.issuer:
-		return "", fmt.Errorf("discovery: the document names issuer %q, want %q", document.Issuer, k.issuer)
-	case document.JWKSURI == "":
+	if document.JWKSURI == "" {
 		return "", errors.New("discovery: no jwks_uri")
 	}
 	if err := auth.CheckKeyURL(document.JWKSURI); err != nil {
 		return "", fmt.Errorf("discovery: jwks_uri: %v", err)
 	}
 	return document.JWKSURI, nil
+}
+
+// readDiscovery reads the OIDC discovery document of the issuer, which must name the same
+// issuer (OpenID Connect Discovery 1.0 §4.3), and keeps its login endpoints.
+func (k *issuerKeys) readDiscovery(ctx context.Context) (discoveryDocument, error) {
+	var document discoveryDocument
+	data, err := k.get(ctx, strings.TrimSuffix(k.issuer, "/")+"/.well-known/openid-configuration")
+	if err != nil {
+		return document, err
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		return document, fmt.Errorf("discovery: %v", err)
+	}
+	if document.Issuer != k.issuer {
+		return document, fmt.Errorf("discovery: the document names issuer %q, want %q", document.Issuer, k.issuer)
+	}
+	k.mutex.Lock()
+	k.endpoints = Endpoints{Authorization: document.AuthorizationEndpoint, Token: document.TokenEndpoint}
+	k.mutex.Unlock()
+	return document, nil
+}
+
+// loginEndpoints returns the login endpoints of the issuer, kept from the last discovery.
+// Without them (keys from jwks-url or a file, or a discovery that failed), it reads the
+// discovery document, at most once per forcedRefreshInterval. Both must be https (http towards
+// the loopback only): the token endpoint receives the client secret, the codes and passwords.
+func (k *issuerKeys) loginEndpoints(ctx context.Context) (Endpoints, error) {
+	endpoints := k.knownEndpoints()
+	if endpoints.Token == "" {
+		k.fetchMutex.Lock()
+		k.mutex.Lock()
+		due := k.endpoints.Token == "" && (k.lastDiscovery.IsZero() || k.now().Sub(k.lastDiscovery) >= forcedRefreshInterval)
+		if due {
+			k.lastDiscovery = k.now()
+		}
+		k.mutex.Unlock()
+		if due {
+			if _, err := k.readDiscovery(ctx); err != nil {
+				slog.Warn("oauth2: cannot read the discovery document of an issuer: its logins fail until it answers",
+					"issuer", k.name, "error", err)
+			}
+		}
+		k.fetchMutex.Unlock()
+		endpoints = k.knownEndpoints()
+	}
+	if endpoints.Authorization == "" || endpoints.Token == "" {
+		return Endpoints{}, errors.New("discovery: no authorization_endpoint or token_endpoint")
+	}
+	if err := auth.CheckKeyURL(endpoints.Authorization); err != nil {
+		return Endpoints{}, fmt.Errorf("discovery: authorization_endpoint: %v", err)
+	}
+	if err := auth.CheckKeyURL(endpoints.Token); err != nil {
+		return Endpoints{}, fmt.Errorf("discovery: token_endpoint: %v", err)
+	}
+	return endpoints, nil
+}
+
+// knownEndpoints returns the login endpoints kept from the last discovery.
+func (k *issuerKeys) knownEndpoints() Endpoints {
+	k.mutex.RLock()
+	defer k.mutex.RUnlock()
+	return k.endpoints
 }
 
 // get reads url, which must answer 200 within maxKeyDocumentSize.

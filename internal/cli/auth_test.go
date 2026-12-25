@@ -249,6 +249,67 @@ const oauth2Issuer = `  oauth2:
         required-claims: {repository_owner: my-org}
 `
 
+// oidcIssuer is an auth section of type oidc, with the login of one issuer; its client secret
+// comes from LR_TEST_CLIENT_SECRET.
+const oidcIssuer = `auth:
+  type: oidc
+  session: {enable: true}
+  oauth2:
+    issuers:
+      - name: keycloak
+        issuer: https://keycloak.example.com/realms/main
+        audience: [local-registry]
+        login:
+          client-id: local-registry
+          client-secret: ${LR_TEST_CLIENT_SECRET}
+          self-login: true
+`
+
+func TestAuthOIDC(t *testing.T) {
+	cleanEnv(t)
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	const secret = "kc-client-secret-for-tests"
+	t.Setenv("LR_TEST_CLIENT_SECRET", secret)
+
+	writeSecretFile(t, cfg, "asset-path: "+dir+"\npublic-url: https://registry.example.com\n"+oidcIssuer)
+	r := runCLI(t, "config", "--config", cfg)
+	for _, want := range []string{"auth.oauth2.issuers[keycloak].login", "client-id local-registry",
+		"redirect on, callback https://registry.example.com/auth/oidc/keycloak/callback", "self-login on", "scopes openid email profile"} {
+		if r.code != 0 || !strings.Contains(r.stdout, want) {
+			t.Errorf("config: code %d, want %q in\n%s%s", r.code, want, r.stdout, r.stderr)
+		}
+	}
+	if strings.Contains(r.stdout+r.stderr, secret) {
+		t.Fatal("config printed the client secret")
+	}
+	a, err := loadAuthFile(t, cfg)
+	if err != nil || a.OAuth2.Issuers[0].Login.ClientSecret != secret {
+		t.Fatalf("client-secret not expanded: %v", err)
+	}
+	r = runCLI(t, "serve", "--config", cfg, "--anonymous-read=false")
+	if r.code != 0 || r.served.auth.Type != auth.AuthMethodOIDC || strings.Contains(r.stderr, "upload is disabled") {
+		t.Fatalf("serve with oidc: code %d, stderr %s", r.code, r.stderr)
+	}
+
+	cases := map[string]struct{ content, wantErr string }{
+		"no public-url": {oidcIssuer, "needs public-url or redirect-url"},
+		"no sessions": {"public-url: https://registry.example.com\n" + strings.Replace(oidcIssuer, "  session: {enable: true}\n", "", 1),
+			"auth.session.enable"},
+		"login with oauth2": {"public-url: https://registry.example.com\n" + strings.Replace(oidcIssuer, "type: oidc", "type: oauth2", 1),
+			"read with auth.type oidc only"},
+		"unset secret": {"public-url: https://registry.example.com\n" + strings.Replace(oidcIssuer, "LR_TEST_CLIENT_SECRET", "LR_NOT_SET_ANYWHERE", 1),
+			"LR_NOT_SET_ANYWHERE is not set"},
+	}
+	for name, tc := range cases {
+		writeSecretFile(t, cfg, "asset-path: "+dir+"\n"+tc.content)
+		r := runCLI(t, "config", "--config", cfg)
+		if r.code != 2 || !strings.Contains(r.stderr, tc.wantErr) || strings.Contains(r.stderr, secret) {
+			t.Errorf("%s: code %d, stderr %q, want %q", name, r.code, r.stderr, tc.wantErr)
+		}
+	}
+}
+
 func TestAuthOAuth2(t *testing.T) {
 	cleanEnv(t)
 	dir := t.TempDir()

@@ -48,7 +48,7 @@ func TestNew(t *testing.T) {
 }
 
 func TestNewErrors(t *testing.T) {
-	for _, method := range []auth.AuthMethod{auth.AuthMethodOIDC, auth.AuthMethodLDAP, "kerberos"} {
+	for _, method := range []auth.AuthMethod{auth.AuthMethodLDAP, "kerberos"} {
 		if _, err := New(auth.AuthConfig{Type: method}); !errors.Is(err, auth.ErrUnsupportedMethod) {
 			t.Errorf("%s: err = %v, want ErrUnsupportedMethod", method, err)
 		}
@@ -58,5 +58,23 @@ func TestNewErrors(t *testing.T) {
 	}
 	if _, err := New(auth.AuthConfig{Type: auth.AuthMethodOAuth2}); err == nil || errors.Is(err, auth.ErrUnsupportedMethod) {
 		t.Errorf("jwt without issuers: err = %v, want a configuration error", err)
+	}
+	if _, err := New(auth.AuthConfig{Type: auth.AuthMethodOIDC}); err == nil || errors.Is(err, auth.ErrUnsupportedMethod) {
+		t.Errorf("oidc without login: err = %v, want a configuration error", err)
+	}
+}
+
+func TestNewOIDC(t *testing.T) {
+	issuers := &auth.OAuth2Config{Issuers: []auth.Issuer{{
+		Name: "kc", Issuer: "https://kc.example.com/realms/main", Audience: []string{"local-registry"},
+		Login: &auth.OIDCLogin{ClientID: "local-registry", ClientSecret: "s3cret"},
+	}}}
+	// oidc accepts the issuer's tokens as Bearer, as oauth2 does.
+	chain, err := New(auth.AuthConfig{Type: auth.AuthMethodOIDC, OAuth2: issuers, Session: auth.SessionConfig{Enable: true}})
+	if err != nil || len(chain) != 1 || chain[0].Scheme() != "Bearer" {
+		t.Fatalf("oidc: %v, %q", err, schemes(chain))
+	}
+	if _, err := New(auth.AuthConfig{Type: auth.AuthMethodOAuth2, OAuth2: issuers}); err == nil {
+		t.Error("a login block with auth.type oauth2: want an error")
 	}
 }

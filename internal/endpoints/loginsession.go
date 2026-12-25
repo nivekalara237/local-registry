@@ -101,7 +101,22 @@ func (s *uploader) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessions.limiter.Succeed(limiterKey)
+	s.openLoginSession(w, r, principal, nil)
+}
 
+// openLoginSession opens a login session for principal (see startLoginSession) and answers 200
+// with the caller, as /whoami.
+func (s *uploader) openLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, extra map[string]any) {
+	if s.startLoginSession(w, r, principal, extra) {
+		core.WriteJSON(w, http.StatusOK, whoAmIOf(principal))
+	}
+}
+
+// startLoginSession opens a login session for principal, sets its cookie and records a
+// session_login event, with the extra audit fields, if any. It answers 500 and returns false
+// when the session cannot be opened; the caller answers otherwise.
+func (s *uploader) startLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, extra map[string]any) bool {
+	sessions := s.loginSessions
 	// The id is always new: the session of a cookie sent with the login ends (fixation).
 	if previous, err := r.Cookie(SessionCookieName); err == nil {
 		sessions.store.Delete(previous.Value)
@@ -109,12 +124,16 @@ func (s *uploader) login(w http.ResponseWriter, r *http.Request) {
 	id, created, err := sessions.store.Create(*principal)
 	if err != nil {
 		core.WriteError(w, r, core.Errorf(http.StatusInternalServerError, "cannot open a session"))
-		return
+		return false
 	}
 	setSessionCookie(w, id, created.ExpiresAt.Sub(created.CreatedAt))
 	r = r.WithContext(auth.WithPrincipal(r.Context(), principal))
-	s.reg.Audit.Record(r, "session_login", sessionAuditFields(r, principal))
-	core.WriteJSON(w, http.StatusOK, whoAmIOf(principal))
+	fields := sessionAuditFields(r, principal)
+	for key, value := range extra {
+		fields[key] = value
+	}
+	s.reg.Audit.Record(r, "session_login", fields)
+	return true
 }
 
 // logout ends the session of the cookie, if any, and clears the cookie. It always answers 204,
@@ -157,12 +176,19 @@ func (s *uploader) authenticateReader(w http.ResponseWriter, r *http.Request) (*
 
 // recordLoginFailure audits a refused login, with the user name tried but never a secret.
 func (s *uploader) recordLoginFailure(r *http.Request, status int, message, reason string) {
-	fields := map[string]any{"status": status, "error": message, "user_agent": r.UserAgent()}
-	if reason != "" {
-		fields["reason"] = reason
-	}
+	fields := map[string]any{}
 	if username, _, ok := r.BasicAuth(); ok {
 		fields["username"] = username
+	}
+	s.recordLoginFailureWith(r, status, message, reason, fields)
+}
+
+// recordLoginFailureWith audits a refused login with fields, such as the user name tried and
+// the issuer of an OIDC login; never a secret.
+func (s *uploader) recordLoginFailureWith(r *http.Request, status int, message, reason string, fields map[string]any) {
+	fields["status"], fields["error"], fields["user_agent"] = status, message, r.UserAgent()
+	if reason != "" {
+		fields["reason"] = reason
 	}
 	s.reg.Audit.Record(r, "session_login_failed", fields)
 }

@@ -278,7 +278,7 @@ func (s *LocalRegistryServer) Serve() {
 //
 // With loginSessions (auth.session.enable), the allowed origins may also send cookies
 // (Access-Control-Allow-Credentials) and X-Requested-With, log in and out on
-// endpoints.SessionPath, and read Retry-After. A login or logout from any other origin, and not
+// endpoints.SessionPath and the self-login routes of the OIDC issuers, and read Retry-After. A login or logout from any other origin, and not
 // from the server's own, is refused with 403 (login CSRF). Without loginSessions, nothing changes.
 func corsMiddleware(origins []string, loginSessions bool, next http.Handler) http.Handler {
 	if len(origins) == 0 && !loginSessions {
@@ -293,9 +293,14 @@ func corsMiddleware(origins []string, loginSessions bool, next http.Handler) htt
 		allowHeaders += ", " + endpoints.UIRequestHeader
 		exposeHeaders += ", Retry-After"
 	}
-	// isSessionRoute reports whether a request of method to path logs in or out.
+	// isSessionRoute reports whether a request of method to path logs in or out: the session
+	// route, or the self-login of an OIDC issuer.
 	isSessionRoute := func(method, path string) bool {
-		return loginSessions && path == endpoints.SessionPath && (method == http.MethodPost || method == http.MethodDelete)
+		if !loginSessions {
+			return false
+		}
+		return (path == endpoints.SessionPath && (method == http.MethodPost || method == http.MethodDelete)) ||
+			(endpoints.IsOIDCLoginPath(path) && method == http.MethodPost)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
@@ -327,8 +332,13 @@ func corsMiddleware(origins []string, loginSessions bool, next http.Handler) htt
 				}
 			case isSessionRoute(requested, r.URL.Path):
 				h.Set("Access-Control-Allow-Origin", origin)
-				h.Set("Access-Control-Allow-Methods", "POST, DELETE")
-				h.Set("Access-Control-Allow-Headers", "Authorization, "+endpoints.UIRequestHeader)
+				if endpoints.IsOIDCLoginPath(r.URL.Path) {
+					h.Set("Access-Control-Allow-Methods", "POST")
+				} else {
+					h.Set("Access-Control-Allow-Methods", "POST, DELETE")
+				}
+				// Content-Type: the self-login of an OIDC issuer sends JSON.
+				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, "+endpoints.UIRequestHeader)
 				h.Set("Access-Control-Max-Age", "600")
 				h.Set("Access-Control-Allow-Credentials", "true")
 			}

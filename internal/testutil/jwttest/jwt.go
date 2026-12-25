@@ -1,4 +1,6 @@
-package testutil
+// Package jwttest signs test JWTs. It imports no package of the server, so that the tests of any
+// package, the authentication ones included, can use it.
+package jwttest
 
 import (
 	"crypto/ecdsa"

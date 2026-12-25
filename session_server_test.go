@@ -22,6 +22,7 @@ func sessionCORSHandler() http.Handler {
 	mux.HandleFunc("GET /products", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("POST "+endpoints.SessionPath, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("DELETE "+endpoints.SessionPath, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("POST /auth/oidc/kc/login", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("PUT /p/artifacts/v1/files/a", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusCreated) })
 	return corsMiddleware([]string{uiOrigin}, true, mux)
 }
@@ -150,5 +151,27 @@ func TestRequestLogHoldsNoSecret(t *testing.T) {
 		if strings.Contains(logged, secret) {
 			t.Errorf("the request log holds %q:\n%s", secret, logged)
 		}
+	}
+}
+
+func TestOIDCSelfLoginCORS(t *testing.T) {
+	h := sessionCORSHandler()
+	const selfLogin = "/auth/oidc/kc/login"
+
+	rec := corsRequest(h, "OPTIONS", selfLogin, "Origin", uiOrigin, "Access-Control-Request-Method", "POST")
+	if rec.Header().Get("Access-Control-Allow-Methods") != "POST" || rec.Header().Get("Access-Control-Allow-Credentials") != "true" ||
+		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Content-Type") {
+		t.Errorf("preflight of the self-login: %v", rec.Header())
+	}
+	rec = corsRequest(h, "POST", selfLogin, "Origin", uiOrigin)
+	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != uiOrigin {
+		t.Errorf("self-login from the web interface: status %d, %v", rec.Code, rec.Header())
+	}
+	// Login CSRF: a page of another site cannot log the browser in.
+	if rec := corsRequest(h, "POST", selfLogin, "Origin", "https://evil.example"); rec.Code != http.StatusForbidden {
+		t.Errorf("self-login from a foreign origin: status %d, want 403", rec.Code)
+	}
+	if rec := corsRequest(h, "POST", selfLogin); rec.Code != http.StatusOK {
+		t.Errorf("self-login without Origin (curl): status %d", rec.Code)
 	}
 }

@@ -81,6 +81,11 @@ func loadAuth(v *viper.Viper) (auth.AuthConfig, error) {
 			if issuer.PublicKeyFile, err = expandPath(issuer.PublicKeyFile); err != nil {
 				return cfg, usagef("auth.oauth2.issuers: issuer %q: public-key-file: %v", issuer.Name, err)
 			}
+			if issuer.Login != nil {
+				if issuer.Login.ClientSecret, err = expandPath(issuer.Login.ClientSecret); err != nil {
+					return cfg, usagef("auth.oauth2.issuers: issuer %q: login.client-secret: %v", issuer.Name, err)
+				}
+			}
 		}
 	}
 	return cfg, nil
@@ -104,18 +109,21 @@ func resolveAuthToken(v *viper.Viper, legacyToken, legacySource string, cfg auth
 }
 
 // validateAuth checks the auth section by building its authenticators, which reads and checks
-// the users of auth.type basic and the issuers of auth.type oauth2. oidc and ldap are refused: not
-// implemented yet.
+// the users of auth.type basic and the issuers of auth.type oauth2 and oidc, then the callbacks
+// of the redirect logins against public-url. ldap is refused: not implemented yet.
 func validateAuth(a *arguments) error {
 	cfg := a.auth
 	cfg.Token.Value = a.uploadToken
 	if _, err := provider.New(cfg); err != nil {
 		return usagef("auth: %v", err)
 	}
+	if err := auth.ValidateCallbacks(cfg.OAuth2, a.publicURL); err != nil {
+		return usagef("auth: %v", err)
+	}
 	hasCredentials := a.uploadToken != "" || a.generateToken || hasUsers(*a)
 	// Nobody could read: a token, generated or not, or users must exist.
 	if a.protectReads && !hasCredentials {
-		return usagef("anonymous-read=false needs credentials to read with: set %s (or auth.token.value), or auth.type basic or oauth2",
+		return usagef("anonymous-read=false needs credentials to read with: set %s (or auth.token.value), or auth.type basic, oauth2 or oidc",
 			envName(tokenKey))
 	}
 	session := a.auth.Session
@@ -123,16 +131,20 @@ func validateAuth(a *arguments) error {
 	case session.IdleTimeout < 0 || session.AbsoluteTimeout < 0 || session.MaxPerUser < 0:
 		return usagef("auth.session: idle-timeout, absolute-timeout and max-per-user cannot be negative")
 	case session.Enable && !hasCredentials:
-		return usagef("auth.session.enable needs credentials to log in with: set %s (or auth.token.value), or auth.type basic or oauth2",
+		return usagef("auth.session.enable needs credentials to log in with: set %s (or auth.token.value), or auth.type basic, oauth2 or oidc",
 			envName(tokenKey))
 	}
 	return nil
 }
 
-// hasUsers reports whether the writes accept users (auth.type basic or oauth2), besides the upload
-// token.
+// hasUsers reports whether the writes accept users (auth.type basic, oauth2 or oidc), besides
+// the upload token.
 func hasUsers(a arguments) bool {
-	return a.auth.Type == auth.AuthMethodBasic || a.auth.Type == auth.AuthMethodOAuth2
+	switch a.auth.Type {
+	case auth.AuthMethodBasic, auth.AuthMethodOAuth2, auth.AuthMethodOIDC:
+		return true
+	}
+	return false
 }
 
 // warnReadableSecrets warns when a file holding secrets is readable by other users.
@@ -191,7 +203,11 @@ func authRows(v *viper.Viper, a arguments) [][3]string {
 	rows = append(rows, oauth2Rows(v, a)...)
 	for _, method := range authPreparedMethods {
 		if v.InConfig("auth." + method) {
-			rows = append(rows, [3]string{"auth." + method, "set, not read: not implemented yet", "config file"})
+			value := "set, not read: not implemented yet"
+			if method == "oidc" {
+				value = "set, not read: configure the login of an issuer in auth.oauth2.issuers[].login"
+			}
+			rows = append(rows, [3]string{"auth." + method, value, "config file"})
 		}
 	}
 	return rows
@@ -224,6 +240,23 @@ func oauth2Rows(v *viper.Viper, a arguments) [][3]string {
 		value := fmt.Sprintf("%s (audience %s; keys: %s; algorithms %s)",
 			issuer.Issuer, strings.Join(issuer.Audience, ", "), keys, strings.Join(issuer.Algorithms, ", "))
 		rows = append(rows, [3]string{"auth.oauth2.issuers[" + issuer.Name + "]", value, source})
+		if login := issuer.Login; login != nil {
+			rows = append(rows, [3]string{"auth.oauth2.issuers[" + issuer.Name + "].login", loginRow(issuer.Name, *login, a.publicURL), source})
+		}
 	}
 	return rows
+}
+
+// loginRow describes the login of an issuer: client id, the two modes, scopes. Never the secret.
+func loginRow(name string, login auth.OIDCLogin, publicURL string) string {
+	redirect := "off"
+	if login.RedirectEnabled() {
+		redirect = "on, callback " + login.CallbackURL(name, publicURL)
+	}
+	selfLogin := "off"
+	if login.SelfLogin {
+		selfLogin = "on"
+	}
+	return fmt.Sprintf("client-id %s; redirect %s; self-login %s; scopes %s",
+		login.ClientID, redirect, selfLogin, strings.Join(login.Scopes, " "))
 }

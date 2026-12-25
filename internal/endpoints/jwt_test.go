@@ -11,6 +11,7 @@ import (
 	"github.com/nivekalara237/local-registry/internal/auth"
 	"github.com/nivekalara237/local-registry/internal/endpoints"
 	"github.com/nivekalara237/local-registry/internal/testutil"
+	"github.com/nivekalara237/local-registry/internal/testutil/jwttest"
 )
 
 // jwtTestServer is a registry served by jwtServer.
@@ -24,7 +25,7 @@ type jwtTestServer struct {
 // jwtServer serves the upload routes with auth.type oauth2 (one issuer, corp, whose key is the
 // file of issuer: read for every token, publish for the group lr-publish), the test upload
 // token and login sessions.
-func jwtServer(t *testing.T, issuer *testutil.JWTIssuer) jwtTestServer {
+func jwtServer(t *testing.T, issuer *jwttest.JWTIssuer) jwtTestServer {
 	t.Helper()
 	root, reg := testutil.NewRegistry(t)
 	auditLog, auditPath := testutil.TempAudit(t)
@@ -62,7 +63,7 @@ func bearer(token string) map[string]string {
 }
 
 func TestJWTWhoAmIAndPublish(t *testing.T) {
-	issuer := testutil.NewJWTIssuer(t)
+	issuer := jwttest.NewJWTIssuer(t)
 	server := jwtServer(t, issuer)
 	root, auditPath, h := server.root, server.auditPath, server.h
 	token := issuer.Sign(t, aliceClaims(5*time.Minute))
@@ -103,7 +104,7 @@ func TestJWTWhoAmIAndPublish(t *testing.T) {
 }
 
 func TestJWTPermissions(t *testing.T) {
-	issuer := testutil.NewJWTIssuer(t)
+	issuer := jwttest.NewJWTIssuer(t)
 	server := jwtServer(t, issuer)
 	claims := aliceClaims(5 * time.Minute)
 	claims["sub"], claims["preferred_username"], claims["groups"] = "u-7", "bob", []string{"staff"}
@@ -125,7 +126,7 @@ func TestJWTPermissions(t *testing.T) {
 }
 
 func TestJWTRefusalReasonInAudit(t *testing.T) {
-	issuer := testutil.NewJWTIssuer(t)
+	issuer := jwttest.NewJWTIssuer(t)
 	server := jwtServer(t, issuer)
 	auditPath, h := server.auditPath, server.h
 	expired := issuer.Sign(t, aliceClaims(-time.Hour))
@@ -158,7 +159,7 @@ func TestJWTRefusalReasonInAudit(t *testing.T) {
 }
 
 func TestJWTSessionEndsWithTheToken(t *testing.T) {
-	issuer := testutil.NewJWTIssuer(t)
+	issuer := jwttest.NewJWTIssuer(t)
 	h := jwtServer(t, issuer).h
 	rec, res := testutil.Do(t, h, testutil.Call{Method: "POST", Target: loginURL, Header: bearer(issuer.Sign(t, aliceClaims(10*time.Minute)))})
 	if rec.Code != http.StatusOK || res["subject"] != "oauth2:corp:u-42" {

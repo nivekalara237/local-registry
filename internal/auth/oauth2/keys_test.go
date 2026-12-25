@@ -80,7 +80,8 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 			if issuer == "" {
 				issuer = provider.issuer()
 			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": provider.server.URL + "/keys"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": provider.server.URL + "/keys",
+				"authorization_endpoint": provider.server.URL + "/authorize", "token_endpoint": provider.server.URL + "/token"})
 		case "/keys":
 			_ = json.NewEncoder(w).Encode(map[string]any{"keys": provider.jwks})
 		default:

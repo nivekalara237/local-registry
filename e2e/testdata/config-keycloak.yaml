@@ -9,7 +9,7 @@ cors:
     - http://localhost:3003
     - http://localhost:3000
 auth:
-  type: oauth2
+  type: oidc
   oauth2:
     issuers:
       - name: keycloak

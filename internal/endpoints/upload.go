@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/nivekalara237/local-registry/internal/auth"
+	"github.com/nivekalara237/local-registry/internal/auth/oidc"
 	"github.com/nivekalara237/local-registry/internal/auth/provider"
 	"github.com/nivekalara237/local-registry/internal/core"
 	regfs "github.com/nivekalara237/local-registry/internal/fs"
@@ -77,6 +78,10 @@ type UploadConfig struct {
 	// behind a reverse proxy. Publishing writes it before each download path in artifacts.json;
 	// empty, the paths stay relative (/{product}/artifacts/{version}/files/{name}).
 	PublicURL string
+	// UIURL is the address of the web interface, ui.public-url followed by ui.base-path, such as
+	// https://registry.example.com/ui. A redirect login (auth.type oidc) brings the browser back
+	// there, followed by its return_to; empty, back to the return_to on the API itself.
+	UIURL string
 }
 
 // WithDefaults replaces zero limits by their defaults.
@@ -141,6 +146,8 @@ type uploader struct {
 	authChain auth.Chain
 	// loginSessions are the login sessions of the web interface; nil when disabled.
 	loginSessions *loginSessions
+	// oidc runs the OIDC logins (auth.type oidc); nil without them.
+	oidc *oidc.Service
 	// checkedRoutes are the patterns whose handler checks the caller itself (see handle, and
 	// /whoami): protectReads does not ask them for the read permission.
 	checkedRoutes map[string]bool
@@ -162,6 +169,7 @@ type uploader struct {
 func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 	cfg = cfg.WithDefaults()
 	zuploader := &uploader{reg: reg, cfg: cfg, sessions: newSessionRegistry(), authChain: newAuthChain(cfg), loginSessions: newLoginSessions(cfg), checkedRoutes: map[string]bool{}}
+	zuploader.oidc = newOIDCService(cfg, zuploader.authChain, zuploader.loginSessions)
 	// Some authenticators keep state up to date while the server runs, such as the keys of the
 	// JWT issuers.
 	for _, authenticator := range zuploader.authChain {
@@ -192,6 +200,7 @@ func AddUploadRoutes(reg *core.Registry, cfg UploadConfig) UploadConfig {
 	zuploader.addSessionRoutes(refusedWith)
 	zuploader.addWhoAmIRoute()
 	zuploader.addLoginSessionRoutes()
+	zuploader.addOIDCRoutes()
 	if cfg.ProtectReads {
 		reg.Guard = zuploader.protectReads
 	}

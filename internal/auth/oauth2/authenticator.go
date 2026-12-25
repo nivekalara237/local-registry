@@ -4,7 +4,9 @@ package oauth2
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -94,22 +96,12 @@ func (a *OAuth2Authenticator) Authenticate(ctx context.Context, request *http.Re
 	if !trusted {
 		return nil, refuse("unknown issuer " + quoteReason(issuerClaim))
 	}
-	config := issuer.config
-	if !slices.Contains(config.Algorithms, jws.header.Algorithm) {
-		return nil, refuse("algorithm " + quoteReason(jws.header.Algorithm) + " not allowed for issuer " + config.Name)
-	}
-	key, err := issuer.keys.find(ctx, jws.header.KeyID, jws.header.Algorithm)
-	if err != nil {
-		return nil, err
-	}
-	if err := verifySignature(jws.header.Algorithm, key.key, jws.signingInput, jws.signature); err != nil {
+	if err := a.checkSignedBy(ctx, issuer, jws, claims); err != nil {
 		return nil, err
 	}
 
 	// The claims can be trusted from here on.
-	if err := claims.checkTimes(a.now(), a.cfg.ClockSkew); err != nil {
-		return nil, err
-	}
+	config := issuer.config
 	if err := claims.checkAudience(config.Audience); err != nil {
 		return nil, err
 	}
@@ -122,6 +114,103 @@ func (a *OAuth2Authenticator) Authenticate(ctx context.Context, request *http.Re
 	}
 	principal.ExpiresAt, _, _ = claims.timeAt("exp") // checked by checkTimes
 	return principal, nil
+}
+
+// checkSignedBy checks that issuer signed jws with an allowed algorithm and one of its keys,
+// and that the dates of claims, its payload, are valid now.
+func (a *OAuth2Authenticator) checkSignedBy(ctx context.Context, issuer *trustedIssuer, jws *compactJWS, claims claimSet) error {
+	if !slices.Contains(issuer.config.Algorithms, jws.header.Algorithm) {
+		return refuse("algorithm " + quoteReason(jws.header.Algorithm) + " not allowed for issuer " + issuer.config.Name)
+	}
+	key, err := issuer.keys.find(ctx, jws.header.KeyID, jws.header.Algorithm)
+	if err != nil {
+		return err
+	}
+	if err := verifySignature(jws.header.Algorithm, key.key, jws.signingInput, jws.signature); err != nil {
+		return err
+	}
+	return claims.checkTimes(a.now(), a.cfg.ClockSkew)
+}
+
+// VerifyIDToken verifies an ID token that the issuer named issuerName handed to its login
+// client (auth.type oidc), and returns the person it names, with the method oidc. Besides the
+// checks of Authenticate (signature, dates, required claims), the token must name this issuer
+// in iss, be made for the client of the login (aud, and azp when present or when aud holds
+// several values), and carry nonce when nonce is not empty: a redirect login sends one, the
+// password grant of a self-login does not. The session of the person follows auth.session, not
+// the expiry of the token: ExpiresAt stays zero.
+func (a *OAuth2Authenticator) VerifyIDToken(ctx context.Context, issuerName, token, nonce string) (*auth.Principal, error) {
+	issuer := a.issuerNamed(issuerName)
+	if issuer == nil || issuer.config.Login == nil {
+		return nil, fmt.Errorf("oauth2: issuer %q has no login", issuerName)
+	}
+	config, clientID := issuer.config, issuer.config.Login.ClientID
+	if len(token) > int(a.cfg.Token.MaxSize) {
+		return nil, refuse("token larger than max-size")
+	}
+	jws, err := parseCompactJWS(token, auth.SupportedOAuth2Algorithms)
+	if err != nil {
+		return nil, err
+	}
+	claims, err := decodeClaims(jws.payload)
+	if err != nil {
+		return nil, err
+	}
+	// The issuer is the one the login started with, never the one the token names: a token of
+	// another trusted issuer cannot end a login (mix-up).
+	if issuerClaim, _ := claims["iss"].(string); issuerClaim != config.Issuer {
+		return nil, refuse("issuer mismatch " + quoteReason(issuerClaim))
+	}
+	if err := a.checkSignedBy(ctx, issuer, jws, claims); err != nil {
+		return nil, err
+	}
+
+	// The claims can be trusted from here on.
+	audiences := claims.audiences()
+	authorizedParty, hasAuthorizedParty := claims["azp"].(string)
+	switch {
+	case !slices.Contains(audiences, clientID):
+		return nil, refuse("audience mismatch")
+	case hasAuthorizedParty && authorizedParty != clientID:
+		return nil, refuse("authorized party mismatch")
+	case len(audiences) > 1 && !hasAuthorizedParty:
+		return nil, refuse("several audiences without azp")
+	}
+	if nonce != "" {
+		sent, _ := claims["nonce"].(string)
+		if subtle.ConstantTimeCompare([]byte(sent), []byte(nonce)) != 1 {
+			return nil, refuse("nonce mismatch")
+		}
+	}
+	if err := claims.checkRequired(config.RequiredClaims); err != nil {
+		return nil, err
+	}
+	principal, err := principalOf(config, claims)
+	if err != nil {
+		return nil, err
+	}
+	principal.Method = auth.AuthMethodOIDC
+	return principal, nil
+}
+
+// LoginEndpoints returns the authorization and token endpoints of the issuer named issuerName,
+// read in its discovery document.
+func (a *OAuth2Authenticator) LoginEndpoints(ctx context.Context, issuerName string) (Endpoints, error) {
+	issuer := a.issuerNamed(issuerName)
+	if issuer == nil {
+		return Endpoints{}, fmt.Errorf("oauth2: no issuer named %q", issuerName)
+	}
+	return issuer.keys.loginEndpoints(ctx)
+}
+
+// issuerNamed returns the trusted issuer whose name is name, or nil.
+func (a *OAuth2Authenticator) issuerNamed(name string) *trustedIssuer {
+	for _, issuer := range a.issuers {
+		if issuer.config.Name == name {
+			return issuer
+		}
+	}
+	return nil
 }
 
 // principalOf builds the caller from the verified claims of a token of issuer.

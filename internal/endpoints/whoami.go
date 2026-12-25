@@ -9,9 +9,10 @@ import (
 
 // WhoAmI is the answer of GET /whoami: the caller the server authenticated. Never a secret.
 type WhoAmI struct {
-	// Method is the authentication method: token, basic or oauth2.
+	// Method is the authentication method: token, basic, oauth2 or oidc (a session opened by an
+	// OIDC login).
 	Method string `json:"method"`
-	// Name is the user name, "upload-token", or the name claim of a JWT.
+	// Name is the username, "upload-token", or the name claim of a JWT.
 	Name string `json:"name"`
 	// Email is the email claim of a JWT.
 	Email string `json:"email,omitempty"`

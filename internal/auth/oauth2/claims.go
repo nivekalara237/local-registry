@@ -225,8 +225,8 @@ func (claims claimSet) checkTimes(now time.Time, skew time.Duration) error {
 	return nil
 }
 
-// checkAudience checks that aud, a string or an array, holds one of the allowed values.
-func (claims claimSet) checkAudience(allowed []string) error {
+// audiences returns aud, a string or an array of strings, as a list.
+func (claims claimSet) audiences() []string {
 	var audiences []string
 	switch typed := claims["aud"].(type) {
 	case string:
@@ -238,7 +238,12 @@ func (claims claimSet) checkAudience(allowed []string) error {
 			}
 		}
 	}
-	for _, audience := range audiences {
+	return audiences
+}
+
+// checkAudience checks that aud holds one of the allowed values.
+func (claims claimSet) checkAudience(allowed []string) error {
+	for _, audience := range claims.audiences() {
 		if slices.Contains(allowed, audience) {
 			return nil
 		}

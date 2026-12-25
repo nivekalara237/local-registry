@@ -14,14 +14,15 @@ import (
 var PublicPaths = []string{"/healthz", "/livez", "/capabilities", "/registry/json-schema"}
 
 // protectReads wraps every route so that a request needs credentials holding the read
-// permission, except PublicPaths (and the login route, when login sessions are enabled), and
+// permission, except PublicPaths (and the login routes, when login sessions are enabled), and
 // the routes that check the caller themselves (see checkedRoutes). A read may use the session
 // cookie; a write needs the Authorization header. A refused request gets 401 and an
 // auth_failed audit event, as a refused write; a caller without read gets 403. The write routes authenticate again behind it, which costs a
 // comparison.
 func (s *uploader) protectReads(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if slices.Contains(PublicPaths, r.URL.Path) || (s.loginSessions != nil && r.URL.Path == SessionPath) {
+		if slices.Contains(PublicPaths, r.URL.Path) || (s.loginSessions != nil && r.URL.Path == SessionPath) ||
+			(s.oidc != nil && isOIDCRoute(r.URL.Path)) {
 			next.ServeHTTP(w, r)
 			return
 		}

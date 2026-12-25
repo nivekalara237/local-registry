@@ -1,0 +1,40 @@
+asset-path: $HOME/.bridge/registry
+ui:
+  port: 3000
+  enable: true
+  host: localhost
+  base-path: /ui
+cors:
+  allowed-origins:
+    - http://localhost:3003
+    - http://localhost:3000
+auth:
+  type: oidc
+  # OIDC logs browsers in with a session cookie.
+  session:
+    enable: true
+  oauth2:
+    issuers:
+      - name: keycloak
+        issuer: http://localhost:8180/realms/main
+        # The ID tokens are made for the client: its id must be in the audience.
+        audience: [local-registry]
+        claims:
+          name: preferred_username
+          email: email
+          roles: realm_access.roles
+          permissions: scope
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publishers]}
+        login:
+          client-id: local-registry
+          # Read from the environment: export KC_CLIENT_SECRET from ../test-lab/authz/kc/.env.
+          client-secret: ${KC_CLIENT_SECRET}
+          label: Keycloak
+          # Login form of the web interface: POST /auth/oidc/keycloak/login (password grant,
+          # "Direct access grants" of the client).
+          self-login: true
+          # The redirect to the Keycloak login page needs "Standard flow" on the client and
+          # public-url (or redirect-url) registered as a redirect URI: off until then.
+          redirect: false

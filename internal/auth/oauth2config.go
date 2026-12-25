@@ -109,6 +109,58 @@ type Issuer struct {
 	Claims         Claims             `json:"claims,omitzero" yaml:"claims,omitempty"`
 	Permissions    *OAuth2Permissions `json:"permissions,omitempty" yaml:"permissions,omitempty"`
 	RequiredClaims map[string]string  `json:"required-claims,omitempty" yaml:"required-claims,omitempty"`
+	// Login lets people log in to the web interface with this issuer (auth.type oidc).
+	Login *OIDCLogin `json:"login,omitempty" yaml:"login,omitempty"`
+}
+
+// DefaultLoginScopes are the scopes a login asks for when login.scopes is empty.
+var DefaultLoginScopes = []string{"openid", "email", "profile"}
+
+// LoginCallbackPath is the path, after public-url, where the issuer sends a browser back after
+// a redirect login; %s is the name of the issuer.
+const LoginCallbackPath = "/auth/oidc/%s/callback"
+
+// OIDCLogin is issuers[].login: how a browser logs in with the issuer (auth.type oidc), by a
+// redirect to its login page, or by the login form of the web interface (self-login). The
+// issuer's audience, claims and permissions apply to the ID tokens obtained.
+type OIDCLogin struct {
+	// ClientID is the client registered at the issuer; the audience must hold it.
+	ClientID string `json:"client-id" yaml:"client-id"`
+	// ClientSecret authenticates the client to the issuer's token endpoint. Never printed.
+	ClientSecret string `json:"client-secret" yaml:"client-secret"`
+	// Label is the text of the login button (default: the name of the issuer).
+	Label string `json:"label,omitempty" yaml:"label,omitempty"`
+	// Scopes are asked for at the login; openid is always among them.
+	Scopes Scopes `json:"scopes,omitempty" yaml:"scopes,omitempty"`
+	// Redirect enables the login by redirect to the issuer's login page (default true).
+	Redirect *bool `json:"redirect,omitempty" yaml:"redirect,omitempty"`
+	// SelfLogin enables the login form of the web interface: the server checks the user name
+	// and password at the issuer (password grant). Off by default: the server sees the password.
+	SelfLogin bool `json:"self-login,omitempty" yaml:"self-login,omitempty"`
+	// RedirectURL is where the issuer sends the browser back (default: public-url followed by
+	// LoginCallbackPath). It must be registered at the issuer as is.
+	RedirectURL string `json:"redirect-url,omitempty" yaml:"redirect-url,omitempty"`
+}
+
+// RedirectEnabled reports whether the login by redirect is on.
+func (login OIDCLogin) RedirectEnabled() bool { return login.Redirect == nil || *login.Redirect }
+
+// CallbackURL returns where the issuer named name sends the browser back: login.redirect-url,
+// else publicURL followed by LoginCallbackPath; "" when neither is known.
+func (login OIDCLogin) CallbackURL(name, publicURL string) string {
+	switch {
+	case login.RedirectURL != "":
+		return login.RedirectURL
+	case publicURL != "":
+		return strings.TrimSuffix(publicURL, "/") + fmt.Sprintf(LoginCallbackPath, name)
+	default:
+		return ""
+	}
+}
+
+// HasLogin reports whether one issuer of cfg has a login block.
+func (cfg *OAuth2Config) HasLogin() bool {
+	return cfg != nil && slices.ContainsFunc(cfg.Issuers, func(issuer Issuer) bool { return issuer.Login != nil })
 }
 
 // Entries returns each permission of the server with its entry, nil when left out.
@@ -166,6 +218,18 @@ func (cfg OAuth2Config) WithDefaults() OAuth2Config {
 		}
 		if issuer.Claims.Name == "" {
 			issuer.Claims.Name = issuer.Claims.Subject
+		}
+		if issuer.Login != nil {
+			login := *issuer.Login
+			if login.Label == "" {
+				login.Label = issuer.Name
+			}
+			if len(login.Scopes) == 0 {
+				login.Scopes = slices.Clone(DefaultLoginScopes)
+			} else if !slices.Contains(login.Scopes, "openid") {
+				login.Scopes = append(Scopes{"openid"}, login.Scopes...)
+			}
+			issuer.Login = &login
 		}
 	}
 	return cfg
@@ -258,6 +322,72 @@ func (cfg OAuth2Config) Validate() error {
 					add("%s.permissions.%s: set any-token, roles or permissions (leave %s out to grant it to no token)", key, name, name)
 				}
 			}
+		}
+		if issuer.Login != nil {
+			problems = append(problems, issuer.Login.validate(key+".login", issuer.Audience)...)
+		}
+	}
+	return errors.Join(problems...)
+}
+
+// validate checks a login block on its own; the checks that need the rest of the configuration
+// (auth.type, sessions, public-url) are in ValidateLogin.
+func (login OIDCLogin) validate(key string, audience []string) []error {
+	var problems []error
+	add := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
+	switch {
+	case login.ClientID == "":
+		add("%s.client-id is required", key)
+	case !slices.Contains(audience, login.ClientID):
+		add("%s.client-id: add %q to the audience of the issuer: its ID tokens are made for it", key, login.ClientID)
+	}
+	if login.ClientSecret == "" {
+		add("%s.client-secret is required", key)
+	}
+	if !login.RedirectEnabled() && !login.SelfLogin {
+		add("%s: redirect and self-login are both off: enable one, or remove login", key)
+	}
+	if login.RedirectURL != "" {
+		if err := CheckKeyURL(login.RedirectURL); err != nil {
+			add("%s.redirect-url: %v", key, err)
+		}
+	}
+	return problems
+}
+
+// ValidateLogin checks the login blocks against the rest of the auth section: they are read
+// with auth.type oidc only, which needs at least one of them, and login sessions.
+func ValidateLogin(cfg AuthConfig) error {
+	method := cfg.Type.Canonical()
+	hasLogin := cfg.OAuth2.HasLogin()
+	switch {
+	case method == AuthMethodOIDC && !hasLogin:
+		return errors.New("auth.type oidc needs a login block on one issuer of auth.oauth2.issuers")
+	case method != AuthMethodOIDC && hasLogin:
+		return fmt.Errorf("auth.oauth2.issuers[].login is read with auth.type oidc only (auth.type is %q)", cfg.Type)
+	case hasLogin && !cfg.Session.Enable:
+		return errors.New("auth.type oidc needs login sessions: set auth.session.enable: true")
+	}
+	return nil
+}
+
+// ValidateCallbacks checks that each redirect login knows where the issuer sends the browser
+// back: its redirect-url, or publicURL (public-url) followed by LoginCallbackPath, in https
+// (http towards the loopback only).
+func ValidateCallbacks(cfg *OAuth2Config, publicURL string) error {
+	if cfg == nil {
+		return nil
+	}
+	var problems []error
+	for _, issuer := range cfg.Issuers {
+		if issuer.Login == nil || !issuer.Login.RedirectEnabled() {
+			continue
+		}
+		callback := issuer.Login.CallbackURL(issuer.Name, publicURL)
+		if callback == "" {
+			problems = append(problems, fmt.Errorf("auth.oauth2.issuers[%s].login: a redirect login needs public-url or redirect-url, to tell the issuer where to send the browser back", issuer.Name))
+		} else if err := CheckKeyURL(callback); err != nil {
+			problems = append(problems, fmt.Errorf("auth.oauth2.issuers[%s].login: the callback %v", issuer.Name, err))
 		}
 	}
 	return errors.Join(problems...)
