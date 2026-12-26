@@ -278,7 +278,7 @@ func (s *LocalRegistryServer) Serve() {
 //
 // With loginSessions (auth.session.enable), the allowed origins may also send cookies
 // (Access-Control-Allow-Credentials) and X-Requested-With, log in and out on
-// endpoints.SessionPath and the self-login routes of the OIDC issuers, read Retry-After, and
+// endpoints.SessionPath, the self-login and logout routes of the OIDC issuers, read Retry-After, and
 // write (POST, PUT, DELETE) with the session cookie and its anti-CSRF token
 // (endpoints.CSRFHeader), never with Authorization. A login or logout from any other origin,
 // and not from the server's own, is refused with 403 (login CSRF), as a write that sends the
@@ -297,13 +297,13 @@ func corsMiddleware(origins []string, loginSessions bool, next http.Handler) htt
 		exposeHeaders += ", Retry-After"
 	}
 	// isSessionRoute reports whether a request of method to path logs in or out: the session
-	// route, or the self-login of an OIDC issuer.
+	// route, the self-login of an OIDC issuer, or the logout at an OIDC issuer.
 	isSessionRoute := func(method, path string) bool {
 		if !loginSessions {
 			return false
 		}
 		return (path == endpoints.SessionPath && (method == http.MethodPost || method == http.MethodDelete)) ||
-			(endpoints.IsOIDCLoginPath(path) && method == http.MethodPost)
+			((endpoints.IsOIDCLoginPath(path) || endpoints.IsOIDCLogoutPath(path)) && method == http.MethodPost)
 	}
 	// isCookieWrite reports whether a request of method writes, which a page of an allowed
 	// origin may do with the session cookie.
@@ -350,7 +350,7 @@ func corsMiddleware(origins []string, loginSessions bool, next http.Handler) htt
 				}
 			case isSessionRoute(requested, r.URL.Path):
 				h.Set("Access-Control-Allow-Origin", origin)
-				if endpoints.IsOIDCLoginPath(r.URL.Path) {
+				if endpoints.IsOIDCLoginPath(r.URL.Path) || endpoints.IsOIDCLogoutPath(r.URL.Path) {
 					h.Set("Access-Control-Allow-Methods", "POST")
 				} else {
 					h.Set("Access-Control-Allow-Methods", "POST, DELETE")

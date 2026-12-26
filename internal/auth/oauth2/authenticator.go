@@ -203,6 +203,17 @@ func (a *OAuth2Authenticator) LoginEndpoints(ctx context.Context, issuerName str
 	return issuer.keys.loginEndpoints(ctx)
 }
 
+// KnownLoginEndpoints returns the endpoints of the issuer named issuerName kept from its last
+// discovery, without reading it: empty when unknown yet. For the answers that must not wait for
+// the issuer, such as GET /capabilities.
+func (a *OAuth2Authenticator) KnownLoginEndpoints(issuerName string) Endpoints {
+	issuer := a.issuerNamed(issuerName)
+	if issuer == nil {
+		return Endpoints{}
+	}
+	return issuer.keys.knownEndpoints()
+}
+
 // issuerNamed returns the trusted issuer whose name is name, or nil.
 func (a *OAuth2Authenticator) issuerNamed(name string) *trustedIssuer {
 	for _, issuer := range a.issuers {

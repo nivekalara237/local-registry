@@ -181,17 +181,35 @@ Only with `auth.type: oidc`, for the issuers that have a `login` block; otherwis
 | `429 too many failed logins: retry later` | 5 failures within a minute from this address for this user; `Retry-After` gives the wait. |
 | `502 identity provider unavailable: retry later` | The provider cannot be reached. |
 
-The logout is `DELETE /auth/session`, as for any session. `GET /capabilities` lists the logins the web interface may offer, in the order of the configuration, without any client id nor secret:
+The logout of the registry is `DELETE /auth/session`, as for any session. `GET /capabilities` lists the logins the web interface may offer, in the order of the configuration, without any client id nor secret:
 
 ```json
 "auth": {
   "schemes": ["bearer"],
   "session": true,
   "oidc": [
-    {"name": "keycloak", "label": "Keycloak", "redirect": true, "selfLogin": false, "login": "/auth/oidc/keycloak/login"}
+    {"name": "keycloak", "label": "Keycloak", "redirect": true, "selfLogin": false,
+     "login": "/auth/oidc/keycloak/login", "logout": "/auth/oidc/keycloak/logout"}
   ]
 }
 ```
+
+`logout` is there only when the provider offers the [logout at the provider](../../operations/authentication.md#log-out-at-the-provider) (its `end_session_endpoint`) and the registry knows where it comes back.
+
+**Logout at the provider**: the web interface submits a form (a page navigation, not a `fetch`) to `POST /auth/oidc/{name}/logout`, with `Content-Type: application/x-www-form-urlencoded` and the fields `csrf_token` (the `csrfToken` of the session) and `return_to` (a path of the web interface, default `/`); 4 KiB at most. The page that submits it must not use `Referrer-Policy: no-referrer`: the browser would then send `Origin: null`, refused with `403`.
+
+1. With a session of this provider and its `csrfToken`, the session ends and the registry answers `200` with a page that posts `id_token_hint`, `client_id`, `post_logout_redirect_uri` and `state` to the `end_session_endpoint` of the provider. Without a session, it answers `303` to the `end_session_endpoint`, without `id_token_hint`: the provider asks the person to confirm.
+2. The provider sends the browser to `GET /auth/oidc/{name}/logout/callback?state=…`, which answers `303` to `ui.public-url` + `ui.base-path` + `return_to`, with `?logout=done`. An unknown state goes to the root of the web interface.
+
+| Status | When |
+| --- | --- |
+| `303` to the web interface with `?logout_error=failed` | A wrong or missing `csrf_token`, a session that is not an OIDC login of this provider, or a provider out of reach. The session stays. |
+| `400 sessions need https` | Plain http to another host than `localhost` or a loopback address. |
+| `400 invalid return_to` | `return_to` is not a path of this site. |
+| `403` | The page's `Origin` is neither in `cors.allowed-origins` nor the server's own. |
+| `404 no logout at issuer "<name>"` | No such issuer, no `end_session_endpoint`, or no logout callback known. |
+| `415` | Not a form (`application/x-www-form-urlencoded`). |
+| `503 too many logins in progress: retry later` | As for the redirect login; `Retry-After: 60`. |
 
 ## Methods
 

@@ -23,6 +23,7 @@ func sessionCORSHandler() http.Handler {
 	mux.HandleFunc("POST "+endpoints.SessionPath, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("DELETE "+endpoints.SessionPath, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("POST /auth/oidc/kc/login", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("POST /auth/oidc/kc/logout", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("PUT /p/artifacts/v1/files/a", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusCreated) })
 	return corsMiddleware([]string{uiOrigin}, true, mux)
 }
@@ -201,5 +202,22 @@ func TestOIDCSelfLoginCORS(t *testing.T) {
 	}
 	if rec := corsRequest(h, "POST", selfLogin); rec.Code != http.StatusOK {
 		t.Errorf("self-login without Origin (curl): status %d", rec.Code)
+	}
+}
+
+// TestOIDCLogoutCORS checks that only the allowed origins may post the logout at an issuer: a
+// page of another site cannot send the browser to the issuer's logout.
+func TestOIDCLogoutCORS(t *testing.T) {
+	h := sessionCORSHandler()
+	const logout = "/auth/oidc/kc/logout"
+	if rec := corsRequest(h, "POST", logout, "Origin", uiOrigin); rec.Code != http.StatusOK {
+		t.Errorf("logout from the web interface: status %d", rec.Code)
+	}
+	if rec := corsRequest(h, "POST", logout, "Origin", "https://evil.example"); rec.Code != http.StatusForbidden {
+		t.Errorf("logout from a foreign origin: status %d, want 403", rec.Code)
+	}
+	rec := corsRequest(h, "OPTIONS", logout, "Origin", uiOrigin, "Access-Control-Request-Method", "POST")
+	if rec.Header().Get("Access-Control-Allow-Methods") != "POST" {
+		t.Errorf("preflight of the logout: %v", rec.Header())
 	}
 }

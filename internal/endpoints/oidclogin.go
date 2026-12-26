@@ -59,10 +59,11 @@ func IsOIDCLoginPath(path string) bool {
 	return found && name != "" && action == "login"
 }
 
-// isOIDCRoute reports whether path is a route of an OIDC login: its login route, or its
-// callback. They answer without credentials, even with --anonymous-read=false.
+// isOIDCRoute reports whether path is a route of an OIDC login: its login route, its callback,
+// its logout route or the callback of the logout. They answer without credentials, even with
+// --anonymous-read=false: the logout checks the session itself.
 func isOIDCRoute(path string) bool {
-	if IsOIDCLoginPath(path) {
+	if IsOIDCLoginPath(path) || IsOIDCLogoutPath(path) {
 		return true
 	}
 	rest, found := strings.CutPrefix(path, OIDCPathPrefix)
@@ -70,7 +71,7 @@ func isOIDCRoute(path string) bool {
 		return false
 	}
 	name, action, found := strings.Cut(rest, "/")
-	return found && name != "" && action == "callback"
+	return found && name != "" && (action == "callback" || action == "logout/callback")
 }
 
 // newOIDCService returns the OIDC logins of cfg, nil when there are none: auth.type oidc, with
@@ -99,6 +100,8 @@ func newOIDCService(cfg UploadConfig, chain auth.Chain, sessions *loginSessions)
 //	POST /auth/oidc/{name}/login                   {"username","password"} → 200, Set-Cookie, the caller (as /whoami)
 //	GET  /auth/oidc/{name}/login[?return_to=/path]  → 302 to the login page of the issuer
 //	GET  /auth/oidc/{name}/callback?code&state      → 303 to the web interface, logged in or with login_error
+//	POST /auth/oidc/{name}/logout                   form csrf_token, return_to → logout at the issuer (oidclogout.go)
+//	GET  /auth/oidc/{name}/logout/callback?state    → 303 to the web interface, with logout=done
 func (s *uploader) addOIDCRoutes() {
 	if s.oidc == nil {
 		return
@@ -107,6 +110,8 @@ func (s *uploader) addOIDCRoutes() {
 	s.reg.Mux.HandleFunc(oidcSelfLoginPattern, s.oidcSelfLogin)
 	s.reg.Mux.HandleFunc(oidcRedirectPattern, s.oidcRedirectLogin)
 	s.reg.Mux.HandleFunc(oidcCallbackPattern, s.oidcCallback)
+	s.reg.Mux.HandleFunc(oidcLogoutPattern, s.oidcLogout)
+	s.reg.Mux.HandleFunc(oidcLogoutCallbackPattern, s.oidcLogoutCallback)
 }
 
 // oidcRedirectLogin starts a redirect login with the issuer {name}: it keeps a new login for
@@ -187,7 +192,7 @@ func (s *uploader) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	principal, returnTo, err := s.oidc.FinishRedirect(r.Context(), issuerName, callback)
+	identity, returnTo, err := s.oidc.FinishRedirect(r.Context(), issuerName, callback)
 	switch {
 	case errors.Is(err, oidc.ErrNoLogin):
 		core.WriteError(w, r, core.Errorf(http.StatusNotFound, "no redirect login for issuer %q", issuerName))
@@ -204,7 +209,7 @@ func (s *uploader) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		refuse(returnTo, oidc.LoginErrorOf(err), reason)
 		return
 	}
-	if s.startLoginSession(w, r, principal, auditFields) != nil {
+	if s.startLoginSession(w, r, identity.Principal, identity.IDToken, auditFields) != nil {
 		http.Redirect(w, r, s.uiAddress(returnTo, ""), http.StatusSeeOther)
 	}
 }
@@ -212,6 +217,13 @@ func (s *uploader) oidcCallback(w http.ResponseWriter, r *http.Request) {
 // uiAddress is the address of the web interface at returnTo (a path checked by
 // oidc.CleanReturnTo; "" for its root), with login_error in its query when not empty.
 func (s *uploader) uiAddress(returnTo, loginError string) string {
+	return s.uiAddressWith(returnTo, LoginErrorParameter, loginError)
+}
+
+// uiAddressWith is the address of the web interface at returnTo (a path checked by
+// oidc.CleanReturnTo; "" for its root), with parameter=value in its query when value is not
+// empty, such as login_error=expired or logout=done.
+func (s *uploader) uiAddressWith(returnTo, parameter, value string) string {
 	if returnTo == "" {
 		returnTo = "/"
 	}
@@ -219,9 +231,9 @@ func (s *uploader) uiAddress(returnTo, loginError string) string {
 	if err != nil {
 		address = &url.URL{Path: "/"}
 	}
-	if loginError != "" {
+	if value != "" {
 		query := address.Query()
-		query.Set(LoginErrorParameter, loginError)
+		query.Set(parameter, value)
 		address.RawQuery = query.Encode()
 	}
 	return address.String()
@@ -274,7 +286,7 @@ func (s *uploader) oidcSelfLogin(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusTooManyRequests, "too many failed logins: retry later", "", body.Username)
 		return
 	}
-	principal, err := s.oidc.SelfLogin(r.Context(), issuerName, body.Username, body.Password)
+	identity, err := s.oidc.SelfLogin(r.Context(), issuerName, body.Username, body.Password)
 	switch {
 	case errors.Is(err, oidc.ErrNoLogin):
 		refuse(http.StatusNotFound, "no self-login for issuer "+strconv.Quote(issuerName), "", "")
@@ -294,7 +306,7 @@ func (s *uploader) oidcSelfLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessions.limiter.Succeed(limiterKey)
-	s.openLoginSession(w, r, principal, auditFields(""))
+	s.openLoginSession(w, r, identity.Principal, identity.IDToken, auditFields(""))
 }
 
 // oidcLimiterKey is the key of the login limiter for a self-login: as loginLimiterKey, with the

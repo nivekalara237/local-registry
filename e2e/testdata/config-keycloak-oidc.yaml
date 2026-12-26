@@ -40,3 +40,6 @@ auth:
           # (test-lab/authz/kc/realm/main-realm.json).
           redirect: true
           redirect-url: http://localhost:8077/auth/oidc/keycloak/callback
+          # Where Keycloak sends the browser back after the logout at Keycloak
+          # (post.logout.redirect.uris of the client, in test-lab/authz/kc/realm/main-realm.json).
+          logout-redirect-url: http://localhost:8077/auth/oidc/keycloak/logout/callback

@@ -59,6 +59,8 @@ type fakeProvider struct {
 	issuerInDocument string
 	// gate, when set, holds every answer until it is closed.
 	gate chan struct{}
+	// endSession, when set, is the end_session_endpoint of the discovery document.
+	endSession string
 }
 
 func newFakeProvider(t *testing.T) *fakeProvider {
@@ -80,8 +82,12 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 			if issuer == "" {
 				issuer = provider.issuer()
 			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "jwks_uri": provider.server.URL + "/keys",
-				"authorization_endpoint": provider.server.URL + "/authorize", "token_endpoint": provider.server.URL + "/token"})
+			document := map[string]string{"issuer": issuer, "jwks_uri": provider.server.URL + "/keys",
+				"authorization_endpoint": provider.server.URL + "/authorize", "token_endpoint": provider.server.URL + "/token"}
+			if provider.endSession != "" {
+				document["end_session_endpoint"] = provider.endSession
+			}
+			_ = json.NewEncoder(w).Encode(document)
 		case "/keys":
 			_ = json.NewEncoder(w).Encode(map[string]any{"keys": provider.jwks})
 		default:

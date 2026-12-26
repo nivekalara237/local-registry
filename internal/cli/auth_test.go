@@ -275,7 +275,8 @@ func TestAuthOIDC(t *testing.T) {
 	writeSecretFile(t, cfg, "asset-path: "+dir+"\npublic-url: https://registry.example.com\n"+oidcIssuer)
 	r := runCLI(t, "config", "--config", cfg)
 	for _, want := range []string{"auth.oauth2.issuers[keycloak].login", "client-id local-registry",
-		"redirect on, callback https://registry.example.com/auth/oidc/keycloak/callback", "self-login on", "scopes openid email profile"} {
+		"redirect on, callback https://registry.example.com/auth/oidc/keycloak/callback", "self-login on", "scopes openid email profile",
+		"logout callback https://registry.example.com/auth/oidc/keycloak/logout/callback"} {
 		if r.code != 0 || !strings.Contains(r.stdout, want) {
 			t.Errorf("config: code %d, want %q in\n%s%s", r.code, want, r.stdout, r.stderr)
 		}

@@ -44,7 +44,7 @@ Chaque ligne a ces champs :
 | `permission_denied` | Des identifiants valides sans la permission que demande la route (`403`) | `method`, `path`, `permission`, `status`, appelant |
 | `session_login` | Un navigateur s'est connecté (`auth.session.enable`) | `subject`, `user_agent` ; `method: oidc` et `issuer` pour une [connexion OIDC](authentication.md#oidc) |
 | `session_login_failed` | Une connexion refusée : `400`, `401`, `403`, `429`, `502`, ou `303` pour une connexion par redirection renvoyée avec un `login_error` | `status`, `error`, `user_agent`, `username` (Basic, self-login), `reason` (OAuth2, OIDC) ; `method: oidc`, `issuer` et `login_error` pour une connexion OIDC |
-| `session_logout` | Un navigateur s'est déconnecté | `subject`, `user_agent` |
+| `session_logout` | Un navigateur s'est déconnecté | `subject`, `user_agent` ; pour la déconnexion chez un fournisseur OIDC, aussi `provider_logout: true` et `issuer` |
 | `session_expired` | Une requête est arrivée avec le cookie d'une session expirée | `subject`, `user_agent` |
 | `csrf_refused` | Une écriture est arrivée avec le cookie de session, sans son jeton anti-CSRF ou avec un autre (`403`) | `method`, `path`, `status`, `reason` (`token missing`, `token mismatch`), `subject`, `user_agent` |
 | `upload` | Un fichier est accepté en staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, appelant |

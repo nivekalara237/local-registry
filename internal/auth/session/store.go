@@ -32,6 +32,10 @@ type Session struct {
 	// repeat it in a header. Random, given to the browser at the login and by /whoami, never
 	// in a cookie: a page of another site cannot read it.
 	CSRFToken string
+	// IDToken is the ID token of an OIDC login, sent back to the issuer as id_token_hint when
+	// the person logs out there too; empty for the other logins. It never leaves the server
+	// otherwise: not in /whoami, the audit log, the logs or a URL.
+	IDToken string
 }
 
 // State is the outcome of Store.Lookup.
@@ -75,6 +79,12 @@ func (s *Store) Config() auth.SessionConfig { return s.cfg }
 // always new: an id sent by the browser is never reused (session fixation). Beyond MaxPerUser
 // sessions of the same subject, the oldest are dropped.
 func (s *Store) Create(principal auth.Principal) (string, *Session, error) {
+	return s.CreateWithIDToken(principal, "")
+}
+
+// CreateWithIDToken is Create for an OIDC login: the session also keeps idToken, the ID token
+// the issuer gave, for the logout at the issuer.
+func (s *Store) CreateWithIDToken(principal auth.Principal, idToken string) (string, *Session, error) {
 	raw := make([]byte, idBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return "", nil, err
@@ -88,6 +98,7 @@ func (s *Store) Create(principal auth.Principal) (string, *Session, error) {
 	created := &Session{
 		Principal: principal, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(s.cfg.AbsoluteTimeout),
 		CSRFToken: base64.RawURLEncoding.EncodeToString(csrfRaw),
+		IDToken:   idToken,
 	}
 	// A session never outlives the credentials it was opened with, such as the exp of a JWT.
 	if !principal.ExpiresAt.IsZero() && principal.ExpiresAt.Before(created.ExpiresAt) {

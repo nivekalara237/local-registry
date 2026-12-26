@@ -105,13 +105,13 @@ func (s *uploader) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessions.limiter.Succeed(limiterKey)
-	s.openLoginSession(w, r, principal, nil)
+	s.openLoginSession(w, r, principal, "", nil)
 }
 
 // openLoginSession opens a login session for principal (see startLoginSession) and answers 200
 // with the caller, as /whoami.
-func (s *uploader) openLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, extra map[string]any) {
-	if created := s.startLoginSession(w, r, principal, extra); created != nil {
+func (s *uploader) openLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, idToken string, extra map[string]any) {
+	if created := s.startLoginSession(w, r, principal, idToken, extra); created != nil {
 		caller := whoAmIOf(principal)
 		caller.CSRFToken = created.CSRFToken
 		core.WriteJSON(w, http.StatusOK, caller)
@@ -119,15 +119,17 @@ func (s *uploader) openLoginSession(w http.ResponseWriter, r *http.Request, prin
 }
 
 // startLoginSession opens a login session for principal, sets its cookie and records a
-// session_login event, with the extra audit fields, if any, and returns the session. It answers
-// 500 and returns nil when the session cannot be opened; the caller answers otherwise.
-func (s *uploader) startLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, extra map[string]any) *session.Session {
+// session_login event, with the extra audit fields, if any, and returns the session. idToken is
+// the ID token of an OIDC login, kept in the session for the logout at the issuer ("" for the
+// other logins). It answers 500 and returns nil when the session cannot be opened; the caller
+// answers otherwise.
+func (s *uploader) startLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, idToken string, extra map[string]any) *session.Session {
 	sessions := s.loginSessions
 	// The id is always new: the session of a cookie sent with the login ends (fixation).
 	if previous, err := r.Cookie(SessionCookieName); err == nil {
 		sessions.store.Delete(previous.Value)
 	}
-	id, created, err := sessions.store.Create(*principal)
+	id, created, err := sessions.store.CreateWithIDToken(*principal, idToken)
 	if err != nil {
 		core.WriteError(w, r, core.Errorf(http.StatusInternalServerError, "cannot open a session"))
 		return nil

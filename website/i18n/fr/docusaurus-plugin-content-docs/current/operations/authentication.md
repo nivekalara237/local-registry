@@ -621,7 +621,7 @@ ui:
   public-url: https://ui.corp.example
 ```
 
-Chez le fournisseur, enregistrez le callback **exactement** : `https://registry.corp.example/auth/oidc/corp/callback`, c'est-à-dire `public-url`, puis `/auth/oidc/<name>/callback`.
+Chez le fournisseur, enregistrez le callback **exactement** : `https://registry.corp.example/auth/oidc/corp/callback`, c'est-à-dire `public-url`, puis `/auth/oidc/<name>/callback`. Pour proposer la [déconnexion chez le fournisseur](#se-déconnecter-chez-le-fournisseur), enregistrez aussi son adresse de retour : `https://registry.corp.example/auth/oidc/corp/logout/callback`.
 
 | Clé de `login` | Obligatoire | Signification |
 | --- | --- | --- |
@@ -632,6 +632,7 @@ Chez le fournisseur, enregistrez le callback **exactement** : `https://registry.
 | `redirect` | non | La connexion par redirection. Défaut : `true`. |
 | `self-login` | non | Le formulaire de connexion de l'interface web. Défaut : `false`. |
 | `redirect-url` | non | Où le fournisseur renvoie le navigateur. Défaut : `public-url` suivi de `/auth/oidc/<name>/callback`. En https, ou en http vers `localhost`. |
+| `logout-redirect-url` | non | Où le fournisseur renvoie le navigateur après la [déconnexion chez le fournisseur](#se-déconnecter-chez-le-fournisseur) (`post_logout_redirect_uri`). Défaut : `public-url` suivi de `/auth/oidc/<name>/logout/callback`. En https, ou en http vers `localhost`, sans paramètres ; son chemin finit par `/auth/oidc/<name>/logout/callback` (un reverse proxy peut ajouter un préfixe). Sans elle ni `public-url`, la déconnexion chez le fournisseur n'est pas proposée. |
 
 Le serveur refuse de démarrer quand :
 
@@ -639,7 +640,8 @@ Le serveur refuse de démarrer quand :
 - un bloc `login` est présent avec un autre `auth.type` ;
 - `client-id` n'est pas dans l'`audience`, ou `client-secret` est vide ;
 - `redirect` et `self-login` sont tous deux désactivés ;
-- une connexion par redirection n'a ni `redirect-url` ni `public-url`.
+- une connexion par redirection n'a ni `redirect-url` ni `public-url` ;
+- `logout-redirect-url` n'est pas en https (ou en http vers `localhost`), a des paramètres, ou son chemin ne finit pas par `/auth/oidc/<name>/logout/callback`.
 
 **Où arrive le navigateur.** Après la connexion, le navigateur revient sur la page d'où il est parti (`return_to`), dans l'interface web : `ui.public-url`, puis `ui.base-path`, puis cette page. Sans `ui.public-url`, il va sur ce chemin du registry lui-même. Quand la connexion échoue, la même adresse reçoit `?login_error=` :
 
@@ -664,16 +666,35 @@ Préférez la redirection. Activez le self-login quand les navigateurs ne peuven
 
 - **La session suit `auth.session`** : `idle-timeout` et `absolute-timeout`, pas l'expiration de l'ID token.
 - **Les rôles sont lus une fois**, dans l'ID token, à la connexion. Ils restent tels quels jusqu'à la fin de la session : un rôle retiré chez le fournisseur prend effet à la connexion suivante. Baissez `absolute-timeout` si c'est important pour vous.
-- **La déconnexion est locale** : `DELETE /auth/session` termine la session du registry. La personne reste connectée chez le fournisseur : la connexion par redirection suivante peut ne pas redemander le mot de passe.
+- **Deux déconnexions** : `DELETE /auth/session` termine seulement la session du registry ; la personne reste connectée chez le fournisseur, et la connexion par redirection suivante peut ne pas redemander le mot de passe. La [déconnexion chez le fournisseur](#se-déconnecter-chez-le-fournisseur) termine les deux.
 - **Le navigateur peut publier** avec sa session, si ses permissions le permettent : consultez [Écritures avec le cookie](security.md#écritures-avec-le-cookie).
+
+### Se déconnecter chez le fournisseur
+
+L'interface web peut proposer une seconde déconnexion, qui termine aussi la session chez le fournisseur (OpenID Connect RP-Initiated Logout). Elle est proposée quand :
+
+- le fournisseur annonce un `end_session_endpoint` dans son document de découverte : c'est le cas de Keycloak et de Casdoor, pas de Dex ;
+- le registry sait où le fournisseur renvoie le navigateur : `logout-redirect-url`, ou `public-url` suivi de `/auth/oidc/<name>/logout/callback`. Enregistrez cette adresse **exactement** chez le fournisseur (Keycloak : **Valid post logout redirect URIs**).
+
+`GET /capabilities` affiche alors `logout` pour ce fournisseur. Ce qui se passe :
+
+1. L'interface web envoie un formulaire à `POST /auth/oidc/<name>/logout`, avec le `csrfToken` de la session.
+2. Le registry termine la session. Le navigateur poste ensuite l'ID token de la connexion au fournisseur (`id_token_hint`), dans le corps d'un formulaire, jamais dans une URL : le fournisseur déconnecte la personne sans demander de confirmation.
+3. Le fournisseur renvoie le navigateur vers `logout-redirect-url` ; le registry le renvoie vers l'interface web, à la page d'où il est parti, avec `?logout=done`.
+
+Pour cela, le registry garde en mémoire l'ID token de chaque session OIDC (1,5 à 3 Ko par session), et ne l'affiche, ne le journalise ni ne l'audite jamais. L'ID token a souvent expiré au moment de la déconnexion (5 minutes chez Keycloak) : la norme demande aux fournisseurs de l'accepter quand même.
+
+Sans session (elle a expiré, ou le registry a redémarré), le navigateur va quand même chez le fournisseur, sans l'ID token : le fournisseur demande une confirmation. Quand la déconnexion est refusée, la session reste ouverte et l'interface web reçoit `?logout_error=failed` : un `csrfToken` faux (un événement `csrf_refused` dans le journal d'audit), une session qui n'est pas une connexion OIDC de ce fournisseur, ou un fournisseur injoignable (le log du serveur dit pourquoi).
 
 ### Vérifier la connexion
 
 1. `local-registry config` affiche une ligne par connexion, sans le secret :
 
    ```
-   auth.oauth2.issuers[corp].login   client-id local-registry; redirect on, callback https://registry.corp.example/auth/oidc/corp/callback; self-login off; scopes openid email profile
+   auth.oauth2.issuers[corp].login   client-id local-registry; redirect on, callback https://registry.corp.example/auth/oidc/corp/callback; self-login off; scopes openid email profile; logout callback https://registry.corp.example/auth/oidc/corp/logout/callback
    ```
+
+   `logout callback none` signifie que la déconnexion chez le fournisseur n'est pas proposée : définissez `public-url` ou `logout-redirect-url`. Que le fournisseur la propose ou non se voit dans `GET /capabilities` une fois le serveur lancé.
 
 2. `GET /capabilities` liste les connexions pour l'interface web, sous `auth.oidc`. Consultez [Connexion OIDC](../reference/api/index.md#connexion-oidc).
 3. Dans un navigateur, ouvrez `https://registry.corp.example/auth/oidc/corp/login`, connectez-vous, et vérifiez qui vous êtes : l'interface web l'affiche, ou `GET /whoami` avec le cookie répond `"method": "oidc"` et les `roles` lus dans l'ID token.
@@ -707,7 +728,7 @@ Une connexion qui réussit mais donne trop peu de permissions n'est pas refusée
 ### Connexion Keycloak
 
 1. Dans le client `local-registry` : activez **Client authentication** et **Standard flow** (redirection), et **Direct access grants** pour le self-login seulement.
-2. **Valid redirect URIs** : le callback, comme `https://registry.corp.example/auth/oidc/keycloak/callback`. **Web origins** : laissez vide, le navigateur n'appelle jamais Keycloak depuis un script.
+2. **Valid redirect URIs** : le callback, comme `https://registry.corp.example/auth/oidc/keycloak/callback`. **Valid post logout redirect URIs** : le retour de la déconnexion, comme `https://registry.corp.example/auth/oidc/keycloak/logout/callback`. **Web origins** : laissez vide, le navigateur n'appelle jamais Keycloak depuis un script.
 3. **Advanced → Proof Key for Code Exchange Code Challenge Method** : `S256`.
 4. **Mettez les rôles dans l'ID token.** Keycloak écrit `realm_access.roles` dans l'access token seulement. **Clients → local-registry → Client scopes → local-registry-dedicated → Add mapper → By configuration → User Realm Role** : *Token Claim Name* `realm_access.roles`, *Multivalued* activé, *Add to ID token* activé. Sans lui, tout le monde reçoit les permissions ouvertes à tout token.
 5. Copiez le secret depuis **Credentials**, et donnez-le au registry dans `OIDC_CLIENT_SECRET`.
@@ -753,9 +774,11 @@ oauth2:
           scopes: [openid, email, profile, groups]   # sans groups, Dex n'envoie pas les groupes
 ```
 
+Dex n'a pas d'`end_session_endpoint` : la déconnexion chez le fournisseur n'est pas proposée, et l'interface web ne propose que la déconnexion du registry.
+
 ### Connexion Casdoor
 
-Dans l'application, ajoutez le callback aux **Redirect URLs**, et cochez **Authorization code** (et **Password** pour le self-login). Le client id et le secret sont sur la même page. Après une première connexion, vérifiez avec `/whoami` que le chemin `roles` lit l'ID token comme prévu.
+Dans l'application, ajoutez le callback aux **Redirect URLs**, et cochez **Authorization code** (et **Password** pour le self-login). Pour la déconnexion chez le fournisseur, ajoutez aussi son adresse de retour (`…/auth/oidc/<name>/logout/callback`) aux **Redirect URLs**. Le client id et le secret sont sur la même page. Après une première connexion, vérifiez avec `/whoami` que le chemin `roles` lit l'ID token comme prévu.
 
 La section `auth.oidc` des anciennes configurations est ignorée : `local-registry config` affiche `set, not read: configure the login of an issuer in auth.oauth2.issuers[].login`. `auth.type: ldap`, prévu pour vérifier les mots de passe auprès d'un annuaire, n'est pas encore implémenté.
 

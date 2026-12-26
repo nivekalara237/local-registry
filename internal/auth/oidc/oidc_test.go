@@ -40,6 +40,10 @@ type fakeIssuer struct {
 	noIDToken bool
 	// lastForm is the form of the last token request.
 	lastForm url.Values
+	// lastIDToken is the last ID token handed out.
+	lastIDToken string
+	// noEndSession leaves end_session_endpoint out of the discovery document (as Dex does).
+	noEndSession bool
 }
 
 type issuedCode struct {
@@ -57,10 +61,14 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 func (f *fakeIssuer) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/.well-known/openid-configuration":
-		_ = json.NewEncoder(w).Encode(map[string]string{
+		document := map[string]string{
 			"issuer": f.server.URL, "jwks_uri": f.server.URL + "/keys",
 			"authorization_endpoint": f.server.URL + "/authorize?tenant=main", "token_endpoint": f.server.URL + "/token",
-		})
+		}
+		if !f.noEndSession {
+			document["end_session_endpoint"] = f.server.URL + "/logout"
+		}
+		_ = json.NewEncoder(w).Encode(document)
 	case "/token":
 		f.token(w, r)
 	default:
@@ -112,6 +120,7 @@ func (f *fakeIssuer) token(w http.ResponseWriter, r *http.Request) {
 	answer := map[string]string{"access_token": "opaque", "token_type": "Bearer"}
 	if !f.noIDToken {
 		answer["id_token"] = f.signer.Sign(f.t, claims)
+		f.lastIDToken = answer["id_token"]
 	}
 	_ = json.NewEncoder(w).Encode(answer)
 }
@@ -179,9 +188,13 @@ func TestRedirectLogin(t *testing.T) {
 	}
 
 	code, state := fake.approve(t, authorizationURL, "")
-	principal, returnTo, err := service.FinishRedirect(ctx, "kc", Callback{State: state, Code: code})
+	identity, returnTo, err := service.FinishRedirect(ctx, "kc", Callback{State: state, Code: code})
 	if err != nil {
 		t.Fatalf("finish: %v", err)
+	}
+	principal := identity.Principal
+	if identity.IDToken == "" || identity.IDToken != fake.lastIDToken {
+		t.Error("the identity must carry the ID token the issuer handed out, for the logout at the issuer")
 	}
 	if principal.Method != auth.AuthMethodOIDC || principal.Subject != "oauth2:kc:u-alice" || principal.Name != "alice" ||
 		returnTo != "/products/bridge?tab=versions" {
@@ -243,9 +256,12 @@ func TestSelfLogin(t *testing.T) {
 	service := newService(t, fake)
 	ctx := context.Background()
 
-	principal, err := service.SelfLogin(ctx, "kc", "alice", "alice-pw")
-	if err != nil || principal.Method != auth.AuthMethodOIDC || principal.Subject != "oauth2:kc:u-alice" {
-		t.Fatalf("self-login: %+v, %v", principal, err)
+	identity, err := service.SelfLogin(ctx, "kc", "alice", "alice-pw")
+	if err != nil || identity.Principal.Method != auth.AuthMethodOIDC || identity.Principal.Subject != "oauth2:kc:u-alice" {
+		t.Fatalf("self-login: %+v, %v", identity, err)
+	}
+	if identity.IDToken == "" || identity.IDToken != fake.lastIDToken {
+		t.Error("the identity must carry the ID token the issuer handed out, for the logout at the issuer")
 	}
 	if fake.lastForm.Get("scope") != "openid email profile" || fake.lastForm.Get("grant_type") != "password" {
 		t.Errorf("token request = %v", fake.lastForm)
@@ -307,6 +323,148 @@ func TestLoginModes(t *testing.T) {
 	// Without public-url nor redirect-url, a redirect login cannot be served.
 	if _, err := New(&auth.OAuth2Config{Issuers: cfg.Issuers[:1]}, "", verifier); err == nil {
 		t.Error("redirect without callback: want an error")
+	}
+}
+
+// TestLogoutCallbackURL checks the post_logout_redirect_uri kept for each login: from
+// logout-redirect-url, else from public-url; none when unknown, or when public-url does not fit
+// (the logout at the issuer is then not offered, the logins still work).
+func TestLogoutCallbackURL(t *testing.T) {
+	fake := newFakeIssuer(t)
+	cases := map[string]struct {
+		publicURL, logoutRedirectURL, want string
+	}{
+		"from public-url":     {publicURL, "", publicURL + "/auth/oidc/kc/logout/callback"},
+		"logout-redirect-url": {"", "http://localhost:8077/auth/oidc/kc/logout/callback", "http://localhost:8077/auth/oidc/kc/logout/callback"},
+		"none":                {"", "", ""},
+		"http public-url":     {"http://registry.example.com", "", ""},
+	}
+	for name, tc := range cases {
+		off := false
+		cfg := &auth.OAuth2Config{Issuers: []auth.Issuer{{
+			Name: "kc", Issuer: fake.server.URL, Audience: []string{clientID}, PublicKeyFile: fake.signer.KeyFile,
+			Login: &auth.OIDCLogin{ClientID: clientID, ClientSecret: clientSecret, Redirect: &off, SelfLogin: true,
+				LogoutRedirectURL: tc.logoutRedirectURL},
+		}}}
+		verifier, err := oauth2.NewOAuth2Authenticator(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service, err := New(cfg, tc.publicURL, verifier)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := service.logins["kc"].logoutCallbackURL; got != tc.want {
+			t.Errorf("%s: logout callback = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestLogout(t *testing.T) {
+	fake := newFakeIssuer(t)
+	service := newService(t, fake)
+	ctx := context.Background()
+
+	logout, err := service.BeginLogout(ctx, "kc", "/products/bridge", "the.id.token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parameters := logout.Parameters
+	if logout.EndSession != fake.server.URL+"/logout" || parameters.Get("client_id") != clientID ||
+		parameters.Get("post_logout_redirect_uri") != publicURL+"/auth/oidc/kc/logout/callback" ||
+		parameters.Get("id_token_hint") != "the.id.token" || len(parameters.Get("state")) != 43 {
+		t.Errorf("logout = %+v", logout)
+	}
+	state := parameters.Get("state")
+	// A logout state cannot end a login.
+	if _, _, err := service.FinishRedirect(ctx, "kc", Callback{State: state, Code: "code"}); reasonOf(err) != "state of a logout" {
+		t.Errorf("login callback with a logout state: %v", err)
+	}
+
+	logout, _ = service.BeginLogout(ctx, "kc", "/products/bridge", "")
+	if logout.Parameters.Has("id_token_hint") {
+		t.Error("id_token_hint sent without an ID token")
+	}
+	state = logout.Parameters.Get("state")
+	if returnTo, err := service.FinishLogout("kc", state); err != nil || returnTo != "/products/bridge" {
+		t.Errorf("finish logout = %q, %v", returnTo, err)
+	}
+	// A state serves once; an unknown state or a login state goes to the root.
+	if returnTo, _ := service.FinishLogout("kc", state); returnTo != "/" {
+		t.Errorf("state used twice: %q", returnTo)
+	}
+	_, loginState, _ := service.BeginRedirect(ctx, "kc", "/secret")
+	if returnTo, _ := service.FinishLogout("kc", loginState); returnTo != "/" {
+		t.Errorf("logout callback with a login state: %q", returnTo)
+	}
+	if _, err := service.FinishLogout("absent", state); !errors.Is(err, ErrNoLogin) {
+		t.Errorf("unknown issuer: %v", err)
+	}
+
+	if _, err := service.BeginLogout(ctx, "absent", "/", ""); !errors.Is(err, ErrNoLogin) {
+		t.Errorf("unknown issuer: %v", err)
+	}
+	if _, err := service.BeginLogout(ctx, "kc", "//evil.example.com", ""); !errors.Is(err, ErrInvalidReturnTo) {
+		t.Errorf("open redirect: %v", err)
+	}
+}
+
+// TestLogoutOffered checks that Run reads the discovery document at start, so that
+// LogoutOffered knows the end_session_endpoint before any login, without waiting for it.
+func TestLogoutOffered(t *testing.T) {
+	fake := newFakeIssuer(t)
+	service := newService(t, fake)
+	if service.LogoutOffered("kc") || service.LogoutOffered("absent") {
+		t.Fatal("logout offered before the discovery")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go service.Run(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for !service.LogoutOffered("kc") {
+		if time.Now().After(deadline) {
+			t.Fatal("Run did not read the discovery document")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	dex := newFakeIssuer(t)
+	dex.noEndSession = true
+	service = newService(t, dex)
+	if _, err := service.SelfLogin(ctx, "kc", "alice", "alice-pw"); err != nil {
+		t.Fatal(err)
+	}
+	if service.LogoutOffered("kc") {
+		t.Error("logout offered without end_session_endpoint")
+	}
+}
+
+func TestLogoutNotOffered(t *testing.T) {
+	ctx := context.Background()
+	// No end_session_endpoint (Dex).
+	fake := newFakeIssuer(t)
+	fake.noEndSession = true
+	if _, err := newService(t, fake).BeginLogout(ctx, "kc", "/", ""); !errors.Is(err, ErrNoLogout) {
+		t.Errorf("no end_session_endpoint: %v", err)
+	}
+
+	// No post_logout_redirect_uri: neither public-url nor logout-redirect-url.
+	fake = newFakeIssuer(t)
+	off := false
+	cfg := &auth.OAuth2Config{Issuers: []auth.Issuer{{
+		Name: "kc", Issuer: fake.server.URL, Audience: []string{clientID}, PublicKeyFile: fake.signer.KeyFile,
+		Login: &auth.OIDCLogin{ClientID: clientID, ClientSecret: clientSecret, Redirect: &off, SelfLogin: true},
+	}}}
+	verifier, err := oauth2.NewOAuth2Authenticator(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := New(cfg, "", verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.BeginLogout(ctx, "kc", "/", ""); !errors.Is(err, ErrNoLogout) || service.LogoutCallbackURL("kc") != "" {
+		t.Errorf("no logout callback: %v", err)
 	}
 }
 

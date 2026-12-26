@@ -105,12 +105,46 @@ func TestLoginEndpoints(t *testing.T) {
 	if err != nil || endpoints.Authorization != provider.server.URL+"/authorize" || endpoints.Token != provider.server.URL+"/token" {
 		t.Fatalf("endpoints = %+v, %v", endpoints, err)
 	}
+	// Without end_session_endpoint (Dex), the issuer offers no logout.
+	if endpoints.EndSession != "" {
+		t.Errorf("end session = %q, want none", endpoints.EndSession)
+	}
 	before := provider.requests.Load()
 	if _, err := authenticator.LoginEndpoints(ctx, "kc"); err != nil || provider.requests.Load() != before {
 		t.Errorf("kept endpoints: %v, %d requests", err, provider.requests.Load()-before)
 	}
 	if _, err := authenticator.LoginEndpoints(ctx, "absent"); err == nil {
 		t.Error("unknown issuer: want an error")
+	}
+}
+
+// TestEndSessionEndpoint checks that end_session_endpoint is kept when it is https (or http
+// towards the loopback), and ignored otherwise, without failing the logins.
+func TestEndSessionEndpoint(t *testing.T) {
+	cases := map[string]struct {
+		endSession func(provider *fakeProvider) string
+		want       func(provider *fakeProvider) string
+	}{
+		"loopback": {
+			func(p *fakeProvider) string { return p.server.URL + "/logout" },
+			func(p *fakeProvider) string { return p.server.URL + "/logout" },
+		},
+		"https":             {func(*fakeProvider) string { return "https://idp.example.com/logout" }, func(*fakeProvider) string { return "https://idp.example.com/logout" }},
+		"http not loopback": {func(*fakeProvider) string { return "http://idp.example.com/logout" }, func(*fakeProvider) string { return "" }},
+		"not absolute":      {func(*fakeProvider) string { return "/logout" }, func(*fakeProvider) string { return "" }},
+	}
+	for name, tc := range cases {
+		provider := newFakeProvider(t)
+		provider.setKeys(toJWK(t, "k1", keyFor("ES256").Public()))
+		provider.endSession = tc.endSession(provider)
+		endpoints, err := loginAuthenticator(t, provider).LoginEndpoints(context.Background(), "kc")
+		if err != nil || endpoints.Token == "" {
+			t.Errorf("%s: the logins must still work: %+v, %v", name, endpoints, err)
+			continue
+		}
+		if want := tc.want(provider); endpoints.EndSession != want {
+			t.Errorf("%s: end session = %q, want %q", name, endpoints.EndSession, want)
+		}
 	}
 }
 

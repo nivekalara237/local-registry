@@ -64,6 +64,10 @@ type Endpoints struct {
 	Authorization string
 	// Token is where the server exchanges a code, or a password, for tokens (token_endpoint).
 	Token string
+	// EndSession is where a browser is sent to log out at the issuer (end_session_endpoint,
+	// OpenID Connect RP-Initiated Logout 1.0). Empty when the issuer does not offer it, or
+	// offers it at an address that is not https (http towards the loopback only).
+	EndSession string
 }
 
 // discoveryDocument is the part of an OIDC discovery document the server reads.
@@ -72,6 +76,7 @@ type discoveryDocument struct {
 	JWKSURI               string `json:"jwks_uri"`
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
+	EndSessionEndpoint    string `json:"end_session_endpoint"`
 }
 
 // newIssuerKeys prepares the keys of issuer. A public-key-file is read now, and an invalid one
@@ -234,8 +239,17 @@ func (k *issuerKeys) readDiscovery(ctx context.Context) (discoveryDocument, erro
 	if document.Issuer != k.issuer {
 		return document, fmt.Errorf("discovery: the document names issuer %q, want %q", document.Issuer, k.issuer)
 	}
+	endSession := document.EndSessionEndpoint
+	if endSession != "" {
+		if err := auth.CheckKeyURL(endSession); err != nil {
+			// The logins still work: only the logout at the issuer is not offered.
+			slog.Warn("oauth2: end_session_endpoint ignored: the logout at the issuer is not offered",
+				"issuer", k.name, "error", err)
+			endSession = ""
+		}
+	}
 	k.mutex.Lock()
-	k.endpoints = Endpoints{Authorization: document.AuthorizationEndpoint, Token: document.TokenEndpoint}
+	k.endpoints = Endpoints{Authorization: document.AuthorizationEndpoint, Token: document.TokenEndpoint, EndSession: endSession}
 	k.mutex.Unlock()
 	return document, nil
 }

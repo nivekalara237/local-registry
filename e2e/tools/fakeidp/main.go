@@ -1,7 +1,7 @@
 // Command fakeidp plays an OpenID Connect provider for the end-to-end tests of auth.type oidc.
 // Test use only: it logs anybody in without asking anything.
 //
-//	fakeidp -addr 127.0.0.1:18095 [-client-id local-registry]
+//	fakeidp -addr 127.0.0.1:18095 [-client-id local-registry] [-post-logout-redirect-uri <url>]
 //
 // The secrets come from the environment, never from the command line:
 //
@@ -18,6 +18,12 @@
 //	                                        sends it back with error=access_denied
 //	POST /token                             the code (with its PKCE verifier) or the password
 //	                                        grant, for an ID token
+//	GET|POST /logout                        end_session_endpoint (RP-Initiated Logout 1.0): with
+//	                                        an id_token_hint it signed for the client, it sends the
+//	                                        browser back to post_logout_redirect_uri with state;
+//	                                        without, it shows a confirmation page, as an issuer
+//	                                        must. post_logout_redirect_uri must be the one of
+//	                                        -post-logout-redirect-uri, as registered at an issuer
 //
 // The users are fixed: alice is in the group lr-publish, bob in none.
 package main
@@ -34,6 +40,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math/big"
 	"net/http"
 	"net/url"
 	"os"
@@ -62,8 +69,10 @@ type provider struct {
 	issuer       string
 	clientID     string
 	clientSecret string
-	passwords    map[string]string
-	key          *ecdsa.PrivateKey
+	// postLogoutRedirectURI is the only post_logout_redirect_uri accepted ("" accepts none).
+	postLogoutRedirectURI string
+	passwords             map[string]string
+	key                   *ecdsa.PrivateKey
 
 	mutex sync.Mutex
 	codes map[string]issuedCode
@@ -79,6 +88,7 @@ func main() {
 func run() error {
 	addr := flag.String("addr", "127.0.0.1:18095", "address to listen on; the issuer is http://<addr>")
 	clientID := flag.String("client-id", "local-registry", "the client allowed to log in")
+	postLogoutRedirectURI := flag.String("post-logout-redirect-uri", "", "the post_logout_redirect_uri registered for the client")
 	flag.Parse()
 
 	clientSecret := os.Getenv("FAKEIDP_CLIENT_SECRET")
@@ -96,12 +106,15 @@ func run() error {
 	idp := &provider{
 		issuer: "http://" + *addr, clientID: *clientID, clientSecret: clientSecret,
 		passwords: passwords, key: key, codes: map[string]issuedCode{},
+		postLogoutRedirectURI: *postLogoutRedirectURI,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", idp.discovery)
 	mux.HandleFunc("GET /keys", idp.keys)
 	mux.HandleFunc("GET /authorize", idp.authorize)
 	mux.HandleFunc("POST /token", idp.token)
+	mux.HandleFunc("GET /logout", idp.logout)
+	mux.HandleFunc("POST /logout", idp.logout)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	log.Printf("fakeidp: issuer %s, client %s", idp.issuer, idp.clientID)
 	server := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
@@ -132,6 +145,7 @@ func (idp *provider) discovery(w http.ResponseWriter, _ *http.Request) {
 		"jwks_uri":                                       idp.issuer + "/keys",
 		"authorization_endpoint":                         idp.issuer + "/authorize",
 		"token_endpoint":                                 idp.issuer + "/token",
+		"end_session_endpoint":                           idp.issuer + "/logout",
 		"response_types_supported":                       []string{"code"},
 		"grant_types_supported":                          []string{"authorization_code", "password"},
 		"code_challenge_methods_supported":               []string{"S256"},
@@ -247,6 +261,70 @@ func (idp *provider) token(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token": randomToken(), "token_type": "Bearer", "expires_in": 300, "id_token": idToken,
 	})
+}
+
+// logout is the end_session_endpoint (OpenID Connect RP-Initiated Logout 1.0 §2-3), in GET or
+// POST. An error about the request is shown here, never sent to post_logout_redirect_uri.
+// With a valid id_token_hint (an expired one too, as the spec asks), it sends the browser back
+// at once; without, it shows the confirmation page a real issuer shows, and stops there.
+func (idp *provider) logout(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	clientID, redirectURI := r.Form.Get("client_id"), r.Form.Get("post_logout_redirect_uri")
+	hint := r.Form.Get("id_token_hint")
+	switch {
+	case clientID != "" && clientID != idp.clientID:
+		http.Error(w, "unknown client_id", http.StatusBadRequest)
+		return
+	case redirectURI != "" && (idp.postLogoutRedirectURI == "" || redirectURI != idp.postLogoutRedirectURI):
+		http.Error(w, "post_logout_redirect_uri not registered", http.StatusBadRequest)
+		return
+	case hint != "" && !idp.signedForClient(hint):
+		http.Error(w, "invalid id_token_hint", http.StatusBadRequest)
+		return
+	case hint == "" || redirectURI == "":
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintln(w, "<!doctype html><title>Log out?</title><p>Do you want to log out of fakeidp?</p>")
+		return
+	}
+	back, err := url.Parse(redirectURI)
+	if err != nil {
+		http.Error(w, "invalid post_logout_redirect_uri", http.StatusBadRequest)
+		return
+	}
+	if state := r.Form.Get("state"); state != "" {
+		back.RawQuery = url.Values{"state": {state}}.Encode()
+	}
+	http.Redirect(w, r, back.String(), http.StatusFound)
+}
+
+// signedForClient reports whether token is an ID token this provider signed for its client,
+// expired or not.
+func (idp *provider) signedForClient(token string) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(signature) != 64 {
+		return false
+	}
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	r, s := new(big.Int).SetBytes(signature[:32]), new(big.Int).SetBytes(signature[32:])
+	if !ecdsa.Verify(&idp.key.PublicKey, digest[:], r, s) {
+		return false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return false
+	}
+	var claims struct {
+		Issuer   string `json:"iss"`
+		Audience string `json:"aud"`
+	}
+	return json.Unmarshal(payload, &claims) == nil && claims.Issuer == idp.issuer && claims.Audience == idp.clientID
 }
 
 // idToken signs the ID token of user, with nonce when not empty.

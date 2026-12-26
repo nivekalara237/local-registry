@@ -39,6 +39,8 @@ For a message grouped by route, see the [error reference](reference/errors.md).
 | `curl: (60) SSL certificate problem` | Self-signed or private certificate authority. | `curl --cacert ca.pem`; for `localrectl`, `--server-ca-file ca.pem` or `LOCAL_REGISTRY_CA_FILE=ca.pem`. |
 | `400 Client sent an HTTP request to an HTTPS server.` | Plain HTTP to a server running TLS. | Use `https://`. |
 | The web interface comes back with `login_error=expired` after the login page | The browser did not keep the cookie of the login: Safari refuses `Secure` cookies on `http://localhost`, or the login took more than 5 minutes. | Use Chrome or Firefox for a local test, or https; log in again. See [OIDC](operations/authentication.md#oidc). |
+| The logout at the provider stops on an error page of the provider | The return address of the logout is not registered as is at the provider (Keycloak: *Valid post logout redirect URIs*). | Register `logout-redirect-url`, as `local-registry config` shows it (`logout callback …`). See [Log out at the provider](operations/authentication.md#log-out-at-the-provider). |
+| The logout at the provider answers `403` | The page of the web interface sent `Origin: null` (it uses `Referrer-Policy: no-referrer`), or its origin is not in `cors.allowed-origins`. | Use another referrer policy on the page that submits the logout form, or add its origin. |
 | Logged in with OIDC, but only allowed to read | The provider did not put the roles in the ID token. | For Keycloak, add a *User Realm Role* mapper with *Add to ID token*; check `roles` with `/whoami`. See [Keycloak login](operations/authentication.md#keycloak-login). |
 
 ## Upload and publish

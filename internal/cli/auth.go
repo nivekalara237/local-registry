@@ -247,7 +247,8 @@ func oauth2Rows(v *viper.Viper, a arguments) [][3]string {
 	return rows
 }
 
-// loginRow describes the login of an issuer: client id, the two modes, scopes. Never the secret.
+// loginRow describes the login of an issuer: client id, the two modes, scopes, and where the
+// issuer sends the browser back after a logout there. Never the secret.
 func loginRow(name string, login auth.OIDCLogin, publicURL string) string {
 	redirect := "off"
 	if login.RedirectEnabled() {
@@ -257,6 +258,12 @@ func loginRow(name string, login auth.OIDCLogin, publicURL string) string {
 	if login.SelfLogin {
 		selfLogin = "on"
 	}
-	return fmt.Sprintf("client-id %s; redirect %s; self-login %s; scopes %s",
-		login.ClientID, redirect, selfLogin, strings.Join(login.Scopes, " "))
+	// The logout at the issuer also needs an end_session_endpoint in its discovery document,
+	// known only once the server runs.
+	logoutCallback := login.LogoutCallbackURL(name, publicURL)
+	if logoutCallback == "" {
+		logoutCallback = "none (set public-url or logout-redirect-url)"
+	}
+	return fmt.Sprintf("client-id %s; redirect %s; self-login %s; scopes %s; logout callback %s",
+		login.ClientID, redirect, selfLogin, strings.Join(login.Scopes, " "), logoutCallback)
 }

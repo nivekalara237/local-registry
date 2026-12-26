@@ -19,8 +19,9 @@
 #
 # The scenarios of oidc/ run after them, on a server restarted with auth.type oidc: one issuer,
 # played by e2e/tools/fakeidp on IDP_PORT (default 18095), with the redirect login and the
-# self-login, login sessions, --anonymous-read=false, and ui.public-url http://localhost:3000/ui
-# where the redirect login brings the browser back.
+# self-login, the logout at the issuer, login sessions, --anonymous-read=false, and
+# ui.public-url http://localhost:3000/ui where the redirect login and the logout bring the
+# browser back.
 #
 # Environment:
 #   PORT          port of the local server (default 18090)
@@ -299,7 +300,8 @@ if [ "${#oidcScenarios[@]}" -gt 0 ] && [ "$status" -eq 0 ]; then
     oidcBob=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
     printf 'oidc_alice_password=%s\noidc_bob_password=%s\n' "$oidcAlice" "$oidcBob" >>"$secrets"
     FAKEIDP_CLIENT_SECRET=$clientSecret FAKEIDP_PASSWORDS="alice=$oidcAlice,bob=$oidcBob" \
-      "$work/fakeidp" -addr "127.0.0.1:$idpPort" >"$work/fakeidp.log" 2>&1 &
+      "$work/fakeidp" -addr "127.0.0.1:$idpPort" \
+      -post-logout-redirect-uri "$url/auth/oidc/fake/logout/callback" >"$work/fakeidp.log" 2>&1 &
     idpPid=$!
     unset oidcAlice oidcBob
     for _ in $(seq 50); do

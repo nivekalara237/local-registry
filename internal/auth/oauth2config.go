@@ -120,6 +120,10 @@ var DefaultLoginScopes = []string{"openid", "email", "profile"}
 // a redirect login; %s is the name of the issuer.
 const LoginCallbackPath = "/auth/oidc/%s/callback"
 
+// LogoutCallbackPath is the path, after public-url, where the issuer sends a browser back after
+// a logout at the issuer (OpenID Connect RP-Initiated Logout 1.0); %s is the name of the issuer.
+const LogoutCallbackPath = "/auth/oidc/%s/logout/callback"
+
 // OIDCLogin is issuers[].login: how a browser logs in with the issuer (auth.type oidc), by a
 // redirect to its login page, or by the login form of the web interface (self-login). The
 // issuer's audience, claims and permissions apply to the ID tokens obtained.
@@ -140,6 +144,10 @@ type OIDCLogin struct {
 	// RedirectURL is where the issuer sends the browser back (default: public-url followed by
 	// LoginCallbackPath). It must be registered at the issuer as is.
 	RedirectURL string `json:"redirect-url,omitempty" yaml:"redirect-url,omitempty"`
+	// LogoutRedirectURL is where the issuer sends the browser back after a logout at the issuer
+	// (post_logout_redirect_uri; default: public-url followed by LogoutCallbackPath). It must be
+	// registered at the issuer as is, and its path end with LogoutCallbackPath.
+	LogoutRedirectURL string `json:"logout-redirect-url,omitempty" yaml:"logout-redirect-url,omitempty"`
 }
 
 // RedirectEnabled reports whether the login by redirect is on.
@@ -156,6 +164,40 @@ func (login OIDCLogin) CallbackURL(name, publicURL string) string {
 	default:
 		return ""
 	}
+}
+
+// LogoutCallbackURL returns where the issuer named name sends the browser back after a logout
+// at the issuer: login.logout-redirect-url, else publicURL followed by LogoutCallbackPath; ""
+// when neither is known (the logout at the issuer is then not offered).
+func (login OIDCLogin) LogoutCallbackURL(name, publicURL string) string {
+	switch {
+	case login.LogoutRedirectURL != "":
+		return login.LogoutRedirectURL
+	case publicURL != "":
+		return strings.TrimSuffix(publicURL, "/") + fmt.Sprintf(LogoutCallbackPath, name)
+	default:
+		return ""
+	}
+}
+
+// CheckLogoutCallbackURL checks the address the issuer named name sends the browser back to
+// after a logout: an absolute URL as CheckKeyURL wants it, whose path ends with
+// LogoutCallbackPath, the route that receives it (a reverse proxy may add a prefix).
+func CheckLogoutCallbackURL(name, address string) error {
+	if err := CheckKeyURL(address); err != nil {
+		return err
+	}
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return err
+	}
+	if want := fmt.Sprintf(LogoutCallbackPath, name); !strings.HasSuffix(parsed.Path, want) {
+		return fmt.Errorf("the path of %q must end with %s", address, want)
+	}
+	if parsed.Fragment != "" || parsed.RawQuery != "" {
+		return fmt.Errorf("%q must have no query or fragment", address)
+	}
+	return nil
 }
 
 // HasLogin reports whether one issuer of cfg has a login block.
@@ -324,7 +366,7 @@ func (cfg OAuth2Config) Validate() error {
 			}
 		}
 		if issuer.Login != nil {
-			problems = append(problems, issuer.Login.validate(key+".login", issuer.Audience)...)
+			problems = append(problems, issuer.Login.validate(key+".login", issuer.Name, issuer.Audience)...)
 		}
 	}
 	return errors.Join(problems...)
@@ -332,7 +374,7 @@ func (cfg OAuth2Config) Validate() error {
 
 // validate checks a login block on its own; the checks that need the rest of the configuration
 // (auth.type, sessions, public-url) are in ValidateLogin.
-func (login OIDCLogin) validate(key string, audience []string) []error {
+func (login OIDCLogin) validate(key, name string, audience []string) []error {
 	var problems []error
 	add := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
 	switch {
@@ -350,6 +392,11 @@ func (login OIDCLogin) validate(key string, audience []string) []error {
 	if login.RedirectURL != "" {
 		if err := CheckKeyURL(login.RedirectURL); err != nil {
 			add("%s.redirect-url: %v", key, err)
+		}
+	}
+	if login.LogoutRedirectURL != "" {
+		if err := CheckLogoutCallbackURL(name, login.LogoutRedirectURL); err != nil {
+			add("%s.logout-redirect-url: %v", key, err)
 		}
 	}
 	return problems

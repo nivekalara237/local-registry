@@ -621,7 +621,7 @@ ui:
   public-url: https://ui.corp.example
 ```
 
-At the provider, register the callback **exactly**: `https://registry.corp.example/auth/oidc/corp/callback`, that is `public-url`, then `/auth/oidc/<name>/callback`.
+At the provider, register the callback **exactly**: `https://registry.corp.example/auth/oidc/corp/callback`, that is `public-url`, then `/auth/oidc/<name>/callback`. To offer the [logout at the provider](#log-out-at-the-provider), register its return address too: `https://registry.corp.example/auth/oidc/corp/logout/callback`.
 
 | Key of `login` | Required | What it means |
 | --- | --- | --- |
@@ -632,6 +632,7 @@ At the provider, register the callback **exactly**: `https://registry.corp.examp
 | `redirect` | no | The login by redirect. Default: `true`. |
 | `self-login` | no | The login form of the web interface. Default: `false`. |
 | `redirect-url` | no | Where the provider sends the browser back. Default: `public-url` followed by `/auth/oidc/<name>/callback`. https, or http towards `localhost`. |
+| `logout-redirect-url` | no | Where the provider sends the browser back after the [logout at the provider](#log-out-at-the-provider) (`post_logout_redirect_uri`). Default: `public-url` followed by `/auth/oidc/<name>/logout/callback`. https, or http towards `localhost`, without query; its path ends with `/auth/oidc/<name>/logout/callback` (a reverse proxy may add a prefix). Without it nor `public-url`, the logout at the provider is not offered. |
 
 The server refuses to start when:
 
@@ -639,7 +640,8 @@ The server refuses to start when:
 - a `login` block is set with another `auth.type`;
 - `client-id` is not in the `audience`, or `client-secret` is empty;
 - `redirect` and `self-login` are both off;
-- a redirect login has neither `redirect-url` nor `public-url`.
+- a redirect login has neither `redirect-url` nor `public-url`;
+- `logout-redirect-url` is not https (or http towards `localhost`), has a query, or its path does not end with `/auth/oidc/<name>/logout/callback`.
 
 **Where the browser lands.** After the login, the browser goes back to the page it started from (`return_to`), in the web interface: `ui.public-url`, then `ui.base-path`, then that page. Without `ui.public-url`, it goes to that path on the registry itself. When the login fails, the same address gets `?login_error=`:
 
@@ -664,16 +666,35 @@ Prefer the redirect. Turn on the self-login when browsers cannot reach the provi
 
 - **The session follows `auth.session`**: `idle-timeout` and `absolute-timeout`, not the expiry of the ID token.
 - **Roles are read once**, from the ID token, at the login. They stay as they were until the session ends: a role removed at the provider takes effect at the next login. Lower `absolute-timeout` if that matters to you.
-- **The logout is local**: `DELETE /auth/session` ends the session of the registry. The person stays logged in at the provider, so the next redirect login may not ask for the password.
+- **Two logouts**: `DELETE /auth/session` ends the session of the registry only; the person stays logged in at the provider, so the next redirect login may not ask for the password. The [logout at the provider](#log-out-at-the-provider) ends both.
 - **The browser may publish** with its session, if its permissions allow it: see [Writes with the cookie](security.md#writes-with-the-cookie).
+
+### Log out at the provider
+
+The web interface may offer a second logout, which also ends the session at the provider (OpenID Connect RP-Initiated Logout). It is offered when:
+
+- the provider announces an `end_session_endpoint` in its discovery document: Keycloak and Casdoor do, Dex does not;
+- the registry knows where the provider sends the browser back: `logout-redirect-url`, or `public-url` followed by `/auth/oidc/<name>/logout/callback`. Register this address **exactly** at the provider (Keycloak: **Valid post logout redirect URIs**).
+
+`GET /capabilities` then shows `logout` for this provider. What happens:
+
+1. The web interface submits a form to `POST /auth/oidc/<name>/logout`, with the `csrfToken` of the session.
+2. The registry ends the session. The browser then posts the ID token of the login to the provider (`id_token_hint`), in the body of a form, never in a URL: the provider logs the person out without asking.
+3. The provider sends the browser back to `logout-redirect-url`; the registry sends it on to the web interface, at the page it started from, with `?logout=done`.
+
+For this, the registry keeps the ID token of each OIDC session in memory (1.5 to 3 KB a session), and never shows, logs nor audits it. The ID token has often expired at the logout (5 minutes at Keycloak): the standard asks providers to accept it anyway.
+
+Without a session (it expired, or the registry restarted), the browser still goes to the provider, without the ID token: the provider asks the person to confirm. When the logout is refused, the session stays, and the web interface gets `?logout_error=failed`: a wrong `csrfToken` (a `csrf_refused` event in the audit log), a session that is not an OIDC login of this provider, or a provider out of reach (the server log says why).
 
 ### Check the login
 
 1. `local-registry config` shows one line per login, without the secret:
 
    ```
-   auth.oauth2.issuers[corp].login   client-id local-registry; redirect on, callback https://registry.corp.example/auth/oidc/corp/callback; self-login off; scopes openid email profile
+   auth.oauth2.issuers[corp].login   client-id local-registry; redirect on, callback https://registry.corp.example/auth/oidc/corp/callback; self-login off; scopes openid email profile; logout callback https://registry.corp.example/auth/oidc/corp/logout/callback
    ```
+
+   `logout callback none` means the logout at the provider is not offered: set `public-url` or `logout-redirect-url`. Whether the provider offers it shows in `GET /capabilities` once the server runs.
 
 2. `GET /capabilities` lists the logins for the web interface, under `auth.oidc`. See [OIDC login](../reference/api/index.md#oidc-login).
 3. In a browser, open `https://registry.corp.example/auth/oidc/corp/login`, log in, and check who you are: the web interface shows it, or `GET /whoami` with the cookie answers `"method": "oidc"` and the `roles` read in the ID token.
@@ -707,7 +728,7 @@ A login that succeeds but gives too few permissions is not refused: `/whoami` sh
 ### Keycloak login
 
 1. In the client `local-registry`: turn on **Client authentication** and **Standard flow** (redirect), and **Direct access grants** for the self-login only.
-2. **Valid redirect URIs**: the callback, such as `https://registry.corp.example/auth/oidc/keycloak/callback`. **Web origins**: leave empty, the browser never calls Keycloak from a script.
+2. **Valid redirect URIs**: the callback, such as `https://registry.corp.example/auth/oidc/keycloak/callback`. **Valid post logout redirect URIs**: the return of the logout, such as `https://registry.corp.example/auth/oidc/keycloak/logout/callback`. **Web origins**: leave empty, the browser never calls Keycloak from a script.
 3. **Advanced → Proof Key for Code Exchange Code Challenge Method**: `S256`.
 4. **Put the roles in the ID token.** Keycloak writes `realm_access.roles` in the access token only. **Clients → local-registry → Client scopes → local-registry-dedicated → Add mapper → By configuration → User Realm Role**: *Token Claim Name* `realm_access.roles`, *Multivalued* on, *Add to ID token* on. Without it, everybody gets the permissions open to any token.
 5. Copy the secret from **Credentials**, and give it to the registry in `OIDC_CLIENT_SECRET`.
@@ -753,9 +774,11 @@ oauth2:
           scopes: [openid, email, profile, groups]   # without groups, Dex sends no groups
 ```
 
+Dex has no `end_session_endpoint`: the logout at the provider is not offered, and the web interface only offers the logout of the registry.
+
 ### Casdoor login
 
-In the application, add the callback to **Redirect URLs**, and tick **Authorization code** (and **Password** for the self-login). The client id and secret are on the same page. After a first login, check with `/whoami` that the `roles` path reads the ID token as expected.
+In the application, add the callback to **Redirect URLs**, and tick **Authorization code** (and **Password** for the self-login). For the logout at the provider, add its return address (`…/auth/oidc/<name>/logout/callback`) to **Redirect URLs** too. The client id and secret are on the same page. After a first login, check with `/whoami` that the `roles` path reads the ID token as expected.
 
 The `auth.oidc` section of older configurations is ignored: `local-registry config` shows `set, not read: configure the login of an issuer in auth.oauth2.issuers[].login`. `auth.type: ldap`, planned to check passwords against a directory, is not implemented yet.
 

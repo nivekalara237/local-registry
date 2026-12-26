@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 
@@ -28,6 +29,8 @@ import (
 type Verifier interface {
 	VerifyIDToken(ctx context.Context, issuerName, token, nonce string) (*auth.Principal, error)
 	LoginEndpoints(ctx context.Context, issuerName string) (oauth2.Endpoints, error)
+	// KnownLoginEndpoints returns the endpoints kept from the last discovery, without reading it.
+	KnownLoginEndpoints(issuerName string) oauth2.Endpoints
 }
 
 // Failure is a refused login; Reason says why, for the audit log, never with a secret.
@@ -94,6 +97,17 @@ type login struct {
 	client      credentials
 	scopes      []string
 	callbackURL string
+	// logoutCallbackURL is the post_logout_redirect_uri of a logout at the issuer; "" when
+	// unknown or invalid: the logout at the issuer is then not offered.
+	logoutCallbackURL string
+}
+
+// Identity is the outcome of a successful login: the caller, and the ID token that named it,
+// kept in the session for the logout at the issuer (id_token_hint). The ID token is a
+// credential: it is never logged, audited, nor sent to the browser.
+type Identity struct {
+	Principal *auth.Principal
+	IDToken   string
 }
 
 // Service runs the logins of the issuers that have one.
@@ -125,6 +139,15 @@ func New(cfg *auth.OAuth2Config, publicURL string, verifier Verifier) (*Service,
 			scopes:      block.Scopes,
 			callbackURL: block.CallbackURL(issuer.Name, publicURL),
 		}
+		if logoutCallback := block.LogoutCallbackURL(issuer.Name, publicURL); logoutCallback != "" {
+			// logout-redirect-url was checked with the configuration; a default built from a
+			// public-url that does not fit only turns the logout at the issuer off.
+			if err := auth.CheckLogoutCallbackURL(issuer.Name, logoutCallback); err != nil {
+				slog.Warn("oidc: no logout at the issuer: invalid logout callback", "issuer", issuer.Name, "error", err)
+			} else {
+				entry.logoutCallbackURL = logoutCallback
+			}
+		}
 		if entry.provider.Redirect && entry.callbackURL == "" {
 			return nil, fmt.Errorf("oidc: issuer %q: a redirect login needs public-url or redirect-url", issuer.Name)
 		}
@@ -143,8 +166,17 @@ func (s *Service) Providers() []Provider {
 	return providers
 }
 
-// Run purges the expired redirect logins until ctx ends.
-func (s *Service) Run(ctx context.Context) { s.pending.run(ctx) }
+// Run reads the discovery document of each issuer once, so that LogoutOffered knows its
+// end_session_endpoint before the first login (an issuer out of reach is read again at the
+// first login), then purges the expired redirect logins until ctx ends.
+func (s *Service) Run(ctx context.Context) {
+	go func() {
+		for _, name := range s.order {
+			_, _ = s.verifier.LoginEndpoints(ctx, name) // a failure is logged there
+		}
+	}()
+	s.pending.run(ctx)
+}
 
 // BeginRedirect starts a redirect login with the issuer named issuerName: it keeps a new state,
 // nonce and PKCE verifier for PendingTTL, and returns the address of the issuer's login page to
@@ -201,7 +233,7 @@ type Callback struct {
 // returned for this issuer, less than PendingTTL ago, and not used yet. It trades the code for
 // an ID token, verifies it with the nonce of the login, and returns the caller and the path to
 // bring the browser back to (also when the login is refused, once the state is known).
-func (s *Service) FinishRedirect(ctx context.Context, issuerName string, callback Callback) (*auth.Principal, string, error) {
+func (s *Service) FinishRedirect(ctx context.Context, issuerName string, callback Callback) (*Identity, string, error) {
 	entry, found := s.logins[issuerName]
 	if !found || !entry.provider.Redirect {
 		return nil, "", ErrNoLogin
@@ -212,6 +244,8 @@ func (s *Service) FinishRedirect(ctx context.Context, issuerName string, callbac
 		return nil, "", &Failure{Reason: "state unknown, used or expired", LoginError: LoginExpired}
 	case pending.issuer != issuerName:
 		return nil, "", refuse("state of another issuer")
+	case pending.logout:
+		return nil, "", refuse("state of a logout")
 	case callback.Issuer != "" && callback.Issuer != entry.issuerURL:
 		// RFC 9207: the answer comes from another issuer than the one the login went to (mix-up).
 		return nil, pending.returnTo, refuse("iss parameter mismatch")
@@ -231,7 +265,10 @@ func (s *Service) FinishRedirect(ctx context.Context, issuerName string, callbac
 		return nil, pending.returnTo, err
 	}
 	principal, err := s.verifier.VerifyIDToken(ctx, issuerName, idToken, pending.nonce)
-	return principal, pending.returnTo, err
+	if err != nil {
+		return nil, pending.returnTo, err
+	}
+	return &Identity{Principal: principal, IDToken: idToken}, pending.returnTo, nil
 }
 
 // CancelRedirect forgets the redirect login of state, if any, so that it cannot end anymore,
@@ -245,7 +282,7 @@ func (s *Service) CancelRedirect(state string) string {
 
 // SelfLogin checks username and password at the issuer named issuerName (password grant) and
 // returns the caller its ID token names. The password is neither kept nor logged.
-func (s *Service) SelfLogin(ctx context.Context, issuerName, username, password string) (*auth.Principal, error) {
+func (s *Service) SelfLogin(ctx context.Context, issuerName, username, password string) (*Identity, error) {
 	entry, found := s.logins[issuerName]
 	if !found || !entry.provider.SelfLogin {
 		return nil, ErrNoLogin
@@ -263,7 +300,92 @@ func (s *Service) SelfLogin(ctx context.Context, issuerName, username, password 
 	}
 	// The password grant carries no nonce: the ID token comes straight from the token endpoint,
 	// over https, in answer to this request.
-	return s.verifier.VerifyIDToken(ctx, issuerName, idToken, "")
+	principal, err := s.verifier.VerifyIDToken(ctx, issuerName, idToken, "")
+	if err != nil {
+		return nil, err
+	}
+	return &Identity{Principal: principal, IDToken: idToken}, nil
+}
+
+// ErrNoLogout is returned for an issuer that offers no logout: no end_session_endpoint in its
+// discovery document, or no post_logout_redirect_uri known (public-url, logout-redirect-url).
+var ErrNoLogout = errors.New("no logout at the issuer")
+
+// LogoutRequest is a logout at the issuer (OpenID Connect RP-Initiated Logout 1.0 §2): the
+// browser is sent to EndSession with Parameters.
+type LogoutRequest struct {
+	// EndSession is the end_session_endpoint of the issuer.
+	EndSession string
+	// Parameters are client_id, post_logout_redirect_uri, state and, when known,
+	// id_token_hint. The ID token is a credential: send them in a POST body, never in a URL.
+	Parameters url.Values
+}
+
+// BeginLogout starts a logout at the issuer named issuerName: it keeps a new state for
+// PendingTTL with returnTo (see CleanReturnTo), and returns where to send the browser.
+// idToken, the ID token of the session ("" when unknown), becomes id_token_hint: the issuer
+// then logs the person out without asking. Without it, the issuer asks for a confirmation.
+func (s *Service) BeginLogout(ctx context.Context, issuerName, returnTo, idToken string) (*LogoutRequest, error) {
+	entry, found := s.logins[issuerName]
+	if !found {
+		return nil, ErrNoLogin
+	}
+	if entry.logoutCallbackURL == "" {
+		return nil, ErrNoLogout
+	}
+	returnTo, err := CleanReturnTo(returnTo)
+	if err != nil {
+		return nil, err
+	}
+	endpoints, err := s.verifier.LoginEndpoints(ctx, issuerName)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	if endpoints.EndSession == "" {
+		return nil, ErrNoLogout
+	}
+	state, kept := s.pending.add(pendingLogin{issuer: issuerName, returnTo: returnTo, logout: true})
+	if !kept {
+		return nil, ErrBusy
+	}
+	parameters := url.Values{
+		"client_id":                {entry.client.clientID},
+		"post_logout_redirect_uri": {entry.logoutCallbackURL},
+		"state":                    {state},
+	}
+	if idToken != "" {
+		parameters.Set("id_token_hint", idToken)
+	}
+	return &LogoutRequest{EndSession: endpoints.EndSession, Parameters: parameters}, nil
+}
+
+// FinishLogout ends a logout at the issuer named issuerName, when the issuer sends the browser
+// back, and returns the path of the web interface to bring it back to. A state unknown, used,
+// expired, of a login or of another issuer gives the root of the web interface: the logout at
+// the issuer happened anyway, and the state grants nothing. ErrNoLogin for an unknown issuer.
+func (s *Service) FinishLogout(issuerName, state string) (string, error) {
+	if _, found := s.logins[issuerName]; !found {
+		return "", ErrNoLogin
+	}
+	pending, found := s.pending.take(state)
+	if !found || !pending.logout || pending.issuer != issuerName {
+		return "/", nil
+	}
+	return pending.returnTo, nil
+}
+
+// LogoutOffered reports whether the issuer named issuerName offers the logout at the issuer: a
+// post_logout_redirect_uri is known, and its last discovery gave an end_session_endpoint. It
+// never waits for the issuer.
+func (s *Service) LogoutOffered(issuerName string) bool {
+	entry, found := s.logins[issuerName]
+	return found && entry.logoutCallbackURL != "" && s.verifier.KnownLoginEndpoints(issuerName).EndSession != ""
+}
+
+// LogoutCallbackURL returns the post_logout_redirect_uri of the issuer named issuerName, ""
+// when the logout at the issuer is not offered.
+func (s *Service) LogoutCallbackURL(issuerName string) string {
+	return s.logins[issuerName].logoutCallbackURL
 }
 
 // CleanReturnTo checks the path a redirect login brings the browser back to, so that a login

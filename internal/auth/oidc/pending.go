@@ -20,15 +20,19 @@ const (
 	purgeInterval = time.Minute
 )
 
-// pendingLogin is a redirect login between the login route and the callback. Only the server
-// knows nonce and verifier: the issuer only ever sees the nonce inside the ID token it signs,
-// and the challenge derived from the verifier.
+// pendingLogin is a redirect login between the login route and the callback, or a logout at
+// the issuer between the logout route and its callback. Only the server knows nonce and
+// verifier: the issuer only ever sees the nonce inside the ID token it signs, and the
+// challenge derived from the verifier.
 type pendingLogin struct {
 	issuer   string
 	nonce    string
 	verifier string
 	returnTo string
-	created  time.Time
+	// logout marks a logout at the issuer (RP-Initiated Logout) rather than a login: its state
+	// only brings the browser back to returnTo, and a login callback refuses it.
+	logout  bool
+	created time.Time
 }
 
 // pendingStore keeps the redirect logins in progress, in memory, by the sha256 of their state:

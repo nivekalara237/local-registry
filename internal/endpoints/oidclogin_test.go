@@ -37,9 +37,20 @@ type fakeIdP struct {
 	down atomic.Bool
 	// deny makes the login page send the browser back with error=access_denied.
 	deny atomic.Bool
+	// noEndSession leaves end_session_endpoint out of the discovery document (as Dex does).
+	noEndSession bool
 	// codes are the codes handed out, with the nonce and the PKCE challenge of their login.
 	mutex sync.Mutex
 	codes map[string][2]string
+	// lastIDToken is the last ID token handed out, guarded by mutex.
+	lastIDToken string
+}
+
+// issuedIDToken returns the last ID token fake handed out.
+func (fake *fakeIdP) issuedIDToken() string {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	return fake.lastIDToken
 }
 
 func newFakeIdP(t *testing.T) *fakeIdP {
@@ -53,7 +64,11 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		if nonce != "" {
 			claims["nonce"] = nonce
 		}
-		return fake.signer.Sign(t, claims)
+		token := fake.signer.Sign(t, claims)
+		fake.mutex.Lock()
+		fake.lastIDToken = token
+		fake.mutex.Unlock()
+		return token
 	}
 	fake.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -71,10 +86,14 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 			}
 			http.Redirect(w, r, query.Get("redirect_uri")+"?"+back.Encode(), http.StatusFound)
 		case "/.well-known/openid-configuration":
-			_ = json.NewEncoder(w).Encode(map[string]string{
+			document := map[string]string{
 				"issuer": fake.server.URL, "jwks_uri": fake.server.URL + "/keys",
 				"authorization_endpoint": fake.server.URL + "/authorize", "token_endpoint": fake.server.URL + "/token",
-			})
+			}
+			if !fake.noEndSession {
+				document["end_session_endpoint"] = fake.server.URL + "/logout"
+			}
+			_ = json.NewEncoder(w).Encode(document)
 		case "/token":
 			if fake.down.Load() {
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -469,5 +488,45 @@ func TestOIDCCapabilities(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "kc-secret") || strings.Contains(rec.Body.String(), oidcClientID) || strings.Contains(rec.Body.String(), fake.server.URL) {
 		t.Errorf("capabilities reveal the client or the issuer: %s", rec.Body)
+	}
+}
+
+// TestOIDCCapabilitiesLogout checks auth.oidc[].logout: announced once the discovery gave an
+// end_session_endpoint and the logout callback is known, never otherwise.
+func TestOIDCCapabilitiesLogout(t *testing.T) {
+	logoutOf := func(h http.Handler) any {
+		_, res := testutil.Do(t, h, testutil.Call{Method: "GET", Target: "/capabilities"})
+		authBlock, _ := res["auth"].(map[string]any)
+		logins, _ := authBlock["oidc"].([]any)
+		if len(logins) != 1 {
+			t.Fatalf("capabilities: auth %v", res["auth"])
+		}
+		return logins[0].(map[string]any)["logout"]
+	}
+
+	fake := newFakeIdP(t)
+	_, h := readServer(t, oidcConfig(fake))
+	oidcSession(t, h) // the first login reads the discovery document (the server reads it at start)
+	if got := logoutOf(h); got != "/auth/oidc/kc/logout" {
+		t.Errorf("logout = %v, want /auth/oidc/kc/logout", got)
+	}
+
+	// No end_session_endpoint (Dex).
+	dex := newFakeIdP(t)
+	dex.noEndSession = true
+	_, h = readServer(t, oidcConfig(dex))
+	oidcSession(t, h)
+	if got := logoutOf(h); got != nil {
+		t.Errorf("issuer without end_session_endpoint: logout = %v", got)
+	}
+
+	// No logout callback: neither public-url nor logout-redirect-url.
+	cfg := oidcConfig(newFakeIdP(t))
+	cfg.PublicURL = ""
+	cfg.Auth.OAuth2.Issuers[0].Login.RedirectURL = "https://registry.example.com/auth/oidc/kc/callback"
+	_, h = readServer(t, cfg)
+	oidcSession(t, h)
+	if got := logoutOf(h); got != nil {
+		t.Errorf("no logout callback: logout = %v", got)
 	}
 }

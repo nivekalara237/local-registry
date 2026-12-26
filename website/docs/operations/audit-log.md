@@ -44,7 +44,7 @@ Events:
 | `permission_denied` | Valid credentials without the permission the route needs (`403`) | `method`, `path`, `permission`, `status`, caller |
 | `session_login` | A browser logged in (`auth.session.enable`) | `subject`, `user_agent`; `method: oidc` and `issuer` for an [OIDC login](authentication.md#oidc) |
 | `session_login_failed` | A login refused: `400`, `401`, `403`, `429`, `502`, or `303` for a redirect login sent back with a `login_error` | `status`, `error`, `user_agent`, `username` (Basic, self-login), `reason` (OAuth2, OIDC); `method: oidc`, `issuer` and `login_error` for an OIDC login |
-| `session_logout` | A browser logged out | `subject`, `user_agent` |
+| `session_logout` | A browser logged out | `subject`, `user_agent`; for the logout at an OIDC provider, also `provider_logout: true` and `issuer` |
 | `session_expired` | A request came with the cookie of an expired session | `subject`, `user_agent` |
 | `csrf_refused` | A write came with the session cookie, without its anti-CSRF token or with another one (`403`) | `method`, `path`, `status`, `reason` (`token missing`, `token mismatch`), `subject`, `user_agent` |
 | `upload` | A file is accepted into staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, caller |

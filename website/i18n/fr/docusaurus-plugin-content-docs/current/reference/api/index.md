@@ -181,17 +181,35 @@ Seulement avec `auth.type: oidc`, pour les émetteurs qui ont un bloc `login` ; 
 | `429 too many failed logins: retry later` | 5 échecs en une minute depuis cette adresse pour cet utilisateur ; `Retry-After` donne l'attente. |
 | `502 identity provider unavailable: retry later` | Le fournisseur est injoignable. |
 
-La déconnexion est `DELETE /auth/session`, comme pour toute session. `GET /capabilities` liste les connexions que l'interface web peut proposer, dans l'ordre de la configuration, sans client id ni secret :
+La déconnexion du registry est `DELETE /auth/session`, comme pour toute session. `GET /capabilities` liste les connexions que l'interface web peut proposer, dans l'ordre de la configuration, sans client id ni secret :
 
 ```json
 "auth": {
   "schemes": ["bearer"],
   "session": true,
   "oidc": [
-    {"name": "keycloak", "label": "Keycloak", "redirect": true, "selfLogin": false, "login": "/auth/oidc/keycloak/login"}
+    {"name": "keycloak", "label": "Keycloak", "redirect": true, "selfLogin": false,
+     "login": "/auth/oidc/keycloak/login", "logout": "/auth/oidc/keycloak/logout"}
   ]
 }
 ```
+
+`logout` n'est présent que si le fournisseur propose la [déconnexion chez le fournisseur](../../operations/authentication.md#se-déconnecter-chez-le-fournisseur) (son `end_session_endpoint`) et que le registry sait où il revient.
+
+**Déconnexion chez le fournisseur** : l'interface web envoie un formulaire (une navigation de page, pas un `fetch`) à `POST /auth/oidc/{name}/logout`, avec `Content-Type: application/x-www-form-urlencoded` et les champs `csrf_token` (le `csrfToken` de la session) et `return_to` (un chemin de l'interface web, `/` par défaut) ; 4 Kio au plus. La page qui l'envoie ne doit pas utiliser `Referrer-Policy: no-referrer` : le navigateur enverrait alors `Origin: null`, refusée en `403`.
+
+1. Avec une session de ce fournisseur et son `csrfToken`, la session se termine et le registry répond `200` avec une page qui poste `id_token_hint`, `client_id`, `post_logout_redirect_uri` et `state` à l'`end_session_endpoint` du fournisseur. Sans session, il répond `303` vers l'`end_session_endpoint`, sans `id_token_hint` : le fournisseur demande une confirmation.
+2. Le fournisseur renvoie le navigateur vers `GET /auth/oidc/{name}/logout/callback?state=…`, qui répond `303` vers `ui.public-url` + `ui.base-path` + `return_to`, avec `?logout=done`. Un state inconnu mène à la racine de l'interface web.
+
+| Statut | Quand |
+| --- | --- |
+| `303` vers l'interface web avec `?logout_error=failed` | Un `csrf_token` faux ou absent, une session qui n'est pas une connexion OIDC de ce fournisseur, ou un fournisseur injoignable. La session reste ouverte. |
+| `400 sessions need https` | Du http simple vers un autre hôte que `localhost` ou une adresse de loopback. |
+| `400 invalid return_to` | `return_to` n'est pas un chemin de ce site. |
+| `403` | L'`Origin` de la page n'est ni dans `cors.allowed-origins` ni celle du serveur. |
+| `404 no logout at issuer "<name>"` | Pas d'émetteur de ce nom, pas d'`end_session_endpoint`, ou pas d'adresse de retour connue. |
+| `415` | Pas un formulaire (`application/x-www-form-urlencoded`). |
+| `503 too many logins in progress: retry later` | Comme pour la connexion par redirection ; `Retry-After: 60`. |
 
 ## Méthodes
 

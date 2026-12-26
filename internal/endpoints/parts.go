@@ -748,6 +748,9 @@ type oidcLogin struct {
 	// Login is the path of the login route of the issuer: GET it to log in by redirect (with
 	// ?return_to=/path), POST it a user name and a password to self-login.
 	Login string `json:"login"`
+	// Logout is the path of the logout at the issuer (a form: csrf_token, return_to), only when
+	// the issuer offers it (end_session_endpoint) and the server knows where it comes back.
+	Logout string `json:"logout,omitempty"`
 }
 
 // oidcLogins lists the OIDC logins, in the order of the configuration.
@@ -755,7 +758,11 @@ func (s *uploader) oidcLogins() []oidcLogin {
 	providers := s.oidc.Providers()
 	logins := make([]oidcLogin, 0, len(providers))
 	for _, provider := range providers {
-		logins = append(logins, oidcLogin{Provider: provider, Login: OIDCPathPrefix + url.PathEscape(provider.Name) + "/login"})
+		login := oidcLogin{Provider: provider, Login: OIDCPathPrefix + url.PathEscape(provider.Name) + "/login"}
+		if s.oidc.LogoutOffered(provider.Name) {
+			login.Logout = OIDCPathPrefix + url.PathEscape(provider.Name) + "/logout"
+		}
+		logins = append(logins, login)
 	}
 	return logins
 }

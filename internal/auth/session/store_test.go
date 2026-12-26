@@ -82,6 +82,23 @@ func TestAbsoluteTimeout(t *testing.T) {
 	}
 }
 
+// TestSessionKeepsTheIDToken checks that an OIDC session keeps its ID token, for the logout at
+// the issuer, and that the other sessions have none.
+func TestSessionKeepsTheIDToken(t *testing.T) {
+	store, _ := newTestStore(auth.SessionConfig{})
+	oidcID, _, _ := store.CreateWithIDToken(alice, "header.payload.signature")
+	if found, _ := store.Lookup(oidcID); found.IDToken != "header.payload.signature" {
+		t.Errorf("OIDC session: ID token %q", found.IDToken)
+	}
+	basicID, _, _ := store.Create(alice)
+	if found, _ := store.Lookup(basicID); found.IDToken != "" {
+		t.Error("a session opened without an ID token has one")
+	}
+	if ended := store.Delete(oidcID); ended == nil || ended.IDToken != "header.payload.signature" {
+		t.Error("Delete must return the session with its ID token, for the logout at the issuer")
+	}
+}
+
 func TestMaxPerUserDropsTheOldest(t *testing.T) {
 	store, fake := newTestStore(auth.SessionConfig{MaxPerUser: 2})
 	first, _, _ := store.Create(alice)

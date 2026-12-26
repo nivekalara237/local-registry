@@ -98,6 +98,18 @@ func TestLoginDefaults(t *testing.T) {
 	if got := (OIDCLogin{RedirectURL: "https://lr.example.com/cb"}).CallbackURL("kc", "https://other.example.com"); got != "https://lr.example.com/cb" {
 		t.Errorf("redirect-url = %q", got)
 	}
+
+	// The logout callback: logout-redirect-url, else public-url, else none (no logout at the issuer).
+	if got := (OIDCLogin{}).LogoutCallbackURL("kc", "https://registry.example.com/"); got != "https://registry.example.com/auth/oidc/kc/logout/callback" {
+		t.Errorf("logout callback from public-url = %q", got)
+	}
+	logoutURL := "https://lr.example.com/registry/auth/oidc/kc/logout/callback"
+	if got := (OIDCLogin{LogoutRedirectURL: logoutURL}).LogoutCallbackURL("kc", "https://other.example.com"); got != logoutURL {
+		t.Errorf("logout-redirect-url = %q", got)
+	}
+	if got := (OIDCLogin{}).LogoutCallbackURL("kc", ""); got != "" {
+		t.Errorf("no public-url: logout callback = %q, want none", got)
+	}
 }
 
 func TestLoginValidate(t *testing.T) {
@@ -111,6 +123,18 @@ func TestLoginValidate(t *testing.T) {
 		"no secret":           {func(l *OIDCLogin) { l.ClientSecret = "" }, "login.client-secret is required"},
 		"both modes off":      {func(l *OIDCLogin) { l.Redirect = &off }, "redirect and self-login are both off"},
 		"http redirect url":   {func(l *OIDCLogin) { l.RedirectURL = "http://lr.example.com/cb" }, "must use https"},
+		"http logout url": {func(l *OIDCLogin) {
+			l.LogoutRedirectURL = "http://lr.example.com/auth/oidc/corp-sso/logout/callback"
+		}, "logout-redirect-url: \"http://lr.example.com/auth/oidc/corp-sso/logout/callback\" must use https"},
+		"logout url of another route": {func(l *OIDCLogin) {
+			l.LogoutRedirectURL = "https://lr.example.com/auth/oidc/corp-sso/callback"
+		}, "must end with /auth/oidc/corp-sso/logout/callback"},
+		"logout url of another issuer": {func(l *OIDCLogin) {
+			l.LogoutRedirectURL = "https://lr.example.com/auth/oidc/other/logout/callback"
+		}, "must end with /auth/oidc/corp-sso/logout/callback"},
+		"logout url with a query": {func(l *OIDCLogin) {
+			l.LogoutRedirectURL = "https://lr.example.com/auth/oidc/corp-sso/logout/callback?x=1"
+		}, "must have no query or fragment"},
 	}
 	for name, tc := range cases {
 		cfg := loginIssuer()
@@ -121,6 +145,12 @@ func TestLoginValidate(t *testing.T) {
 	}
 	if err := loginIssuer().WithDefaults().Validate(); err != nil {
 		t.Errorf("valid login: %v", err)
+	}
+	// A reverse proxy may put the registry under a prefix.
+	withLogout := loginIssuer()
+	withLogout.Issuers[0].Login.LogoutRedirectURL = "https://lr.example.com/registry/auth/oidc/corp-sso/logout/callback"
+	if err := withLogout.WithDefaults().Validate(); err != nil {
+		t.Errorf("valid logout-redirect-url: %v", err)
 	}
 }
 

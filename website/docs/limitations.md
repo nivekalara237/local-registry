@@ -33,7 +33,7 @@ These guarantees hold under two conditions:
 - **One upload token per server.** Every holder of the upload token shares it, and it holds every permission. Use [Basic users or OAuth2 tokens](operations/authentication.md) to tell publishers apart.
 - **Permissions apply to the whole registry.** `read` and `publish` cannot be limited to one product yet.
 - **No LDAP yet.** Passwords are checked by Basic users, or by an identity provider with the [OIDC login](operations/authentication.md#oidc).
-- **The OIDC login keeps the roles of the login.** A role removed at the provider takes effect at the next login, and the logout does not end the session at the provider.
+- **The OIDC login keeps the roles of the login.** A role removed at the provider takes effect at the next login. The logout of the registry does not end the session at the provider; the [logout at the provider](operations/authentication.md#log-out-at-the-provider) does, when the provider offers it (not Dex).
 - **A revoked OAuth2 token stays valid until it expires**: the server checks tokens locally, without asking the provider.
 - **Without TLS, the token travels in clear text.** Run HTTPS in the server or in a proxy. See [Security](operations/security.md).
 - **`X-Forwarded-For` is recorded, not verified.**

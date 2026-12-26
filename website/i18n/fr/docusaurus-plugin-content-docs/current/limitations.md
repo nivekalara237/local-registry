@@ -33,7 +33,7 @@ Ces garanties tiennent à deux conditions :
 - **Un token d'upload par serveur.** Tous les détenteurs du token d'upload le partagent, et il porte toutes les permissions. Utilisez des [utilisateurs Basic ou des tokens OAuth2](operations/authentication.md) pour distinguer les éditeurs.
 - **Les permissions valent pour tout le registry.** `read` et `publish` ne peuvent pas encore être limités à un produit.
 - **Pas encore de LDAP.** Les mots de passe sont vérifiés par les utilisateurs Basic, ou par un fournisseur d'identité avec la [connexion OIDC](operations/authentication.md#oidc).
-- **La connexion OIDC garde les rôles de la connexion.** Un rôle retiré chez le fournisseur prend effet à la connexion suivante, et la déconnexion ne termine pas la session chez le fournisseur.
+- **La connexion OIDC garde les rôles de la connexion.** Un rôle retiré chez le fournisseur prend effet à la connexion suivante. La déconnexion du registry ne termine pas la session chez le fournisseur ; la [déconnexion chez le fournisseur](operations/authentication.md#se-déconnecter-chez-le-fournisseur) le fait, quand le fournisseur la propose (pas Dex).
 - **Un token OAuth2 révoqué reste valide jusqu'à son expiration** : le serveur vérifie les tokens localement, sans interroger le fournisseur.
 - **Sans TLS, le token circule en clair.** Activez HTTPS dans le serveur ou dans un proxy. Consultez [Sécurité](operations/security.md).
 - **`X-Forwarded-For` est enregistré, pas vérifié.**
