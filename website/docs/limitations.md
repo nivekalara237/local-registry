@@ -29,8 +29,12 @@ These guarantees hold under two conditions:
 ### Access control
 
 - **Signed downloads (`storage-downloads: redirect`) need clients that follow redirects (`curl -L`) and reach the bucket.** A signed URL may show in the logs of a proxy until it expires.
-- **Reads are public.** Everything under `bin.local/assets/` and `assets/` can be downloaded without authentication. Restrict access at the network level, or with an authenticating proxy, if releases are confidential.
-- **One token per server.** Every publisher shares the same upload token. There are no per-user tokens, scopes or per-product permissions. The audit log tells publications apart by address and time, not by publisher.
+- **Reads are public by default.** Everything under `bin.local/assets/` and `assets/` can be downloaded without authentication, unless the server runs with `--anonymous-read=false`. See [Protect the reads](operations/security.md#protect-the-reads).
+- **One upload token per server.** Every holder of the upload token shares it, and it holds every permission. Use [Basic users or OAuth2 tokens](operations/authentication.md) to tell publishers apart.
+- **Permissions apply to the whole registry.** `read` and `publish` cannot be limited to one product yet.
+- **No LDAP yet.** Passwords are checked by Basic users, or by an identity provider with the [OIDC login](operations/authentication.md#oidc).
+- **The OIDC login keeps the roles of the login.** A role removed at the provider takes effect at the next login. The logout of the registry does not end the session at the provider; the [logout at the provider](operations/authentication.md#log-out-at-the-provider) does, when the provider offers it (not Dex).
+- **A revoked OAuth2 token stays valid until it expires**: the server checks tokens locally, without asking the provider.
 - **Without TLS, the token travels in clear text.** Run HTTPS in the server or in a proxy. See [Security](operations/security.md).
 - **`X-Forwarded-For` is recorded, not verified.**
 

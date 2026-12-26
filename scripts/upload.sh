@@ -2,7 +2,8 @@
 # Uploads a release to the local registry, then publishes the version: the files listed in a
 # goreleaser artifacts.json (run it after `goreleaser release`), or every file of a directory.
 #
-# Usage: upload.sh [--latest] [--dry-run] [--root DIR] [--version V] [--product-file F] <product> [artifacts.json | DIR]
+# Usage: upload.sh [--latest] [--dry-run] [--root DIR] [--version V] [--product-file F]
+#                  [--jwt-token T | --basic USER:PASSWORD] <product> [artifacts.json | DIR]
 #   --latest     also make this version the product's latest (publish?latest=true)
 #   --dry-run    print what would be sent, send nothing (no token needed)
 #   --root DIR   directory the "path" fields are relative to (goreleaser's working directory);
@@ -10,11 +11,15 @@
 #   --version V  version to publish; default: "tag" (else "version") of metadata.json
 #   --product-file F  product card (registry.yaml, required by the server); default: the
 #                registry.yaml of the root (or DIR), else of the current directory
+#   --jwt-token T  authenticate with a JWT (auth.type oauth2) instead of the upload token
+#   --basic USER:PASSWORD  authenticate as a Basic user (auth.type basic) instead
 #   The default is dist/artifacts.json; with --root, ROOT/dist/artifacts.json, else ROOT as
 #   a DIR. A DIR holding an artifacts.json means that file.
 #
 #   LOCAL_REGISTRY_URL           e.g. http://localhost:8077
-#   LOCAL_REGISTRY_UPLOAD_TOKEN  the server's token; sent on stdin, never on a command line
+#   LOCAL_REGISTRY_UPLOAD_TOKEN  the server's token, used without --jwt-token nor --basic
+#   The credentials reach curl on stdin, never on its command line; but --jwt-token and --basic
+#   stay in the shell history and in ps: prefer them from a variable (--basic "$USER_PASS").
 #
 # With artifacts.json, each file is sent under its "name" (its "path" is only where it is
 # read from), with X-Checksum-Sha256 when the entry carries a sha256 checksum. Build outputs
@@ -29,10 +34,10 @@
 set -euo pipefail
 
 die() { echo "upload.sh: $*" >&2; exit 1; }
-usage() { sed -n '4,14s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '4,22s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 
 # shellcheck disable=SC1007
-latest=false dry=false root= version= productfile=
+latest=false dry=false root= version= productfile= jwt= basic=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--latest) latest=true ;;
@@ -43,6 +48,10 @@ while [ $# -gt 0 ]; do
 	--version=*) version=${1#*=} ;;
 	--product-file) [ $# -ge 2 ] || usage; productfile=$2; shift ;;
 	--product-file=*) productfile=${1#*=} ;;
+	--jwt-token) [ $# -ge 2 ] || usage; jwt=$2; shift ;;
+	--jwt-token=*) jwt=${1#*=} ;;
+	--basic) [ $# -ge 2 ] || usage; basic=$2; shift ;;
+	--basic=*) basic=${1#*=} ;;
 	-h | --help) usage ;;
 	--) shift; break ;;
 	-*) echo "upload.sh: unknown option $1" >&2; usage ;;
@@ -77,12 +86,24 @@ command -v curl >/dev/null || die "curl is required"
 if ! $dry; then
 	url=${LOCAL_REGISTRY_URL:?LOCAL_REGISTRY_URL is not set}
 	url=${url%/}
-	: "${LOCAL_REGISTRY_UPLOAD_TOKEN:?LOCAL_REGISTRY_UPLOAD_TOKEN is not set}"
 fi
 
-# call <curl args...>: sends the token on stdin, prints the server's error body on failure.
+# authorization: the Authorization header, from --jwt-token, --basic, else the upload token.
+[ -z "$jwt" ] || [ -z "$basic" ] || die "--jwt-token and --basic are exclusive: pass one"
+if [ -n "$jwt" ]; then
+	authorization="Bearer $jwt"
+elif [ -n "$basic" ]; then
+	case $basic in *:*) ;; *) die "--basic wants USER:PASSWORD" ;; esac
+	command -v base64 >/dev/null || die "base64 is required for --basic"
+	authorization="Basic $(printf '%s' "$basic" | base64 | tr -d '\r\n')"
+elif ! $dry; then
+	authorization="Bearer ${LOCAL_REGISTRY_UPLOAD_TOKEN:?LOCAL_REGISTRY_UPLOAD_TOKEN is not set (or pass --jwt-token or --basic)}"
+fi
+unset jwt basic
+
+# call <curl args...>: sends the credentials on stdin, prints the server's error body on failure.
 call() {
-	if ! resp=$(printf 'Authorization: Bearer %s\n' "$LOCAL_REGISTRY_UPLOAD_TOKEN" |
+	if ! resp=$(printf 'Authorization: %s\n' "$authorization" |
 		curl --fail-with-body -sS -H @- "$@"); then
 		echo "$resp" >&2
 		exit 1

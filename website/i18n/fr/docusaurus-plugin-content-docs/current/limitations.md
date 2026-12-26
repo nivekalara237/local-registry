@@ -29,8 +29,12 @@ Ces garanties tiennent à deux conditions :
 ### Contrôle d'accès
 
 - **Les téléchargements signés (`storage-downloads: redirect`) exigent des clients qui suivent les redirections (`curl -L`) et joignent le bucket.** Une URL signée peut apparaître dans les logs d'un proxy jusqu'à son expiration.
-- **Les lectures sont publiques.** Tout ce qui est sous `bin.local/assets/` et `assets/` se télécharge sans authentification. Restreignez l'accès au niveau réseau, ou par un proxy qui authentifie, si les releases sont confidentielles.
-- **Un token par serveur.** Tous les éditeurs partagent le même token d'upload. Il n'y a ni token par utilisateur, ni portée, ni permission par produit. Le journal d'audit distingue les publications par adresse et par date, pas par éditeur.
+- **Les lectures sont publiques par défaut.** Tout ce qui est sous `bin.local/assets/` et `assets/` se télécharge sans authentification, sauf si le serveur tourne avec `--anonymous-read=false`. Consultez [Protéger les lectures](operations/security.md#protéger-les-lectures).
+- **Un token d'upload par serveur.** Tous les détenteurs du token d'upload le partagent, et il porte toutes les permissions. Utilisez des [utilisateurs Basic ou des tokens OAuth2](operations/authentication.md) pour distinguer les éditeurs.
+- **Les permissions valent pour tout le registry.** `read` et `publish` ne peuvent pas encore être limités à un produit.
+- **Pas encore de LDAP.** Les mots de passe sont vérifiés par les utilisateurs Basic, ou par un fournisseur d'identité avec la [connexion OIDC](operations/authentication.md#oidc).
+- **La connexion OIDC garde les rôles de la connexion.** Un rôle retiré chez le fournisseur prend effet à la connexion suivante. La déconnexion du registry ne termine pas la session chez le fournisseur ; la [déconnexion chez le fournisseur](operations/authentication.md#se-déconnecter-chez-le-fournisseur) le fait, quand le fournisseur la propose (pas Dex).
+- **Un token OAuth2 révoqué reste valide jusqu'à son expiration** : le serveur vérifie les tokens localement, sans interroger le fournisseur.
 - **Sans TLS, le token circule en clair.** Activez HTTPS dans le serveur ou dans un proxy. Consultez [Sécurité](operations/security.md).
 - **`X-Forwarded-For` est enregistré, pas vérifié.**
 

@@ -44,8 +44,13 @@ func TestAuthenticate(t *testing.T) {
 		t.Fatalf("right credentials: %v", err)
 	}
 	if principal.Subject != "basic:alice" || principal.Name != "alice" || principal.Method != auth.AuthMethodBasic ||
-		!slices.Equal(principal.Scopes, []string{"read", "publish"}) {
+		!slices.Equal(principal.Permissions, []string{"read", "publish"}) {
 		t.Errorf("principal = %+v", principal)
+	}
+	// Without scopes, a user may only read.
+	if principal, err := authenticator.Authenticate(context.Background(), basicRequest("bob", "other")); err != nil ||
+		!slices.Equal(principal.Permissions, auth.DefaultPermissions) {
+		t.Errorf("bob = %+v, %v", principal, err)
 	}
 
 	refused := map[string]*http.Request{
@@ -64,6 +69,26 @@ func TestAuthenticate(t *testing.T) {
 	}
 	if _, err := authenticator.Authenticate(context.Background(), headerRequest("")); !errors.Is(err, auth.ErrMissingCredentials) {
 		t.Errorf("no header: err = %v, want ErrMissingCredentials", err)
+	}
+}
+
+func TestUserPermissions(t *testing.T) {
+	// permissions is another name for scopes.
+	authenticator := newAuthenticator(t, auth.BasicConfig{Users: []auth.BasicUser{
+		{Username: "ci", Password: encoded("pw"), Permissions: auth.Scopes{"publish"}},
+	}})
+	if principal, err := authenticator.Authenticate(context.Background(), basicRequest("ci", "pw")); err != nil ||
+		!slices.Equal(principal.Permissions, []string{"publish"}) {
+		t.Errorf("permissions: %+v, %v", principal, err)
+	}
+
+	for name, user := range map[string]auth.BasicUser{
+		"typo":                   {Username: "alice", Password: encoded("pw"), Scopes: auth.Scopes{"read", "pubish"}},
+		"scopes and permissions": {Username: "alice", Password: encoded("pw"), Scopes: auth.Scopes{"read"}, Permissions: auth.Scopes{"publish"}},
+	} {
+		if _, err := NewBasicAuth(auth.BasicConfig{Users: []auth.BasicUser{user}}); err == nil || !strings.Contains(err.Error(), "alice") {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }
 
@@ -89,7 +114,7 @@ func TestUsersFiles(t *testing.T) {
 		}
 		authenticator := newAuthenticator(t, auth.BasicConfig{File: path})
 		principal, err := authenticator.Authenticate(context.Background(), basicRequest("alice", "pw-a"))
-		if err != nil || !slices.Equal(principal.Scopes, []string{"read", "publish"}) {
+		if err != nil || !slices.Equal(principal.Permissions, []string{"read", "publish"}) {
 			t.Errorf("%s alice: %+v, %v", name, principal, err)
 		}
 		if _, err := authenticator.Authenticate(context.Background(), basicRequest("bob", "pw-b")); err != nil {

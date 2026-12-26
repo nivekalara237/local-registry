@@ -125,7 +125,7 @@ A page can read an API from another origin only if the API allows it. The server
 - **Server only, without `cors.allowed-origins`:** no origin is allowed.
 - **With `cors.allowed-origins`:** exactly these origins. Add the interface's own origin to the list if it must keep working. `allowed-origins: []` allows none.
 
-Only reads are allowed from a browser: `GET` and `HEAD`, without cookies. A page may send an `Authorization` header, to read a server started with `--anonymous-read=false` or to call `/whoami`, and may read `WWW-Authenticate` on a `401`. The upload and publish routes never get the CORS headers, so a web page cannot publish, even with a token. `*` is refused: each origin is written in full, such as `https://ui.corp.example`, without a path.
+Without login sessions, only reads are allowed from a browser: `GET` and `HEAD`, without cookies. A page may send an `Authorization` header, to read a server started with `--anonymous-read=false` or to call `/whoami`, and may read `WWW-Authenticate` on a `401`. The upload and publish routes never get the CORS headers, so a web page cannot publish, even with a token. With [login sessions](./security.md#login-sessions), these origins may also log in, send the session cookie, write with it and its anti-CSRF token (see [Writes with the cookie](./security.md#writes-with-the-cookie)), and submit the [logout at the provider](./authentication.md#log-out-at-the-provider). `*` is refused: each origin is written in full, such as `https://ui.corp.example`, without a path.
 
 **An interface deployed elsewhere,** for a server-only build:
 
@@ -146,7 +146,7 @@ cors:
 
 With a base path, every path but `/healthz` and `/config.json` is under it, such as `/registry/assets/<file>`. See [Base path](#base-path).
 
-Only `GET` and `HEAD` are allowed. Each answer carries a `Content-Security-Policy` that only allows the interface's own files and requests to `ui.api-url`.
+Only `GET` and `HEAD` are allowed. Each answer carries a `Content-Security-Policy` that only allows the interface's own files, and requests and forms to `ui.api-url` (the [logout at the provider](./authentication.md#log-out-at-the-provider) is a form posted to the API).
 
 ## Probes
 

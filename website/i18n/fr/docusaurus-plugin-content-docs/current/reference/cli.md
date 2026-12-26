@@ -58,7 +58,7 @@ Les options s'écrivent `--port 8077` ou `--port=8077` ; un seul tiret (`-port`)
 | `--public-url` | `LOCAL_REGISTRY_PUBLIC_URL` | — | Adresse par laquelle les clients joignent le serveur, comme `https://registry.corp.example` (un préfixe de chemin est permis). Rend absolues les URL de téléchargement écrites par le serveur. Vide : URL relatives. |
 | `--disable-generate-token` | `LOCAL_REGISTRY_DISABLE_GENERATE_TOKEN` | `true` | `=false` : génère un jeton de dépôt aléatoire au démarrage quand aucun n'est configuré. |
 | `--debug` | `LOCAL_REGISTRY_DEBUG` | `false` | Écrit des messages de debug sur la sortie d'erreur : opérations de stockage, progression des uploads et des téléchargements. Jamais dans le journal d'audit. Consultez [Supervision](../operations/monitoring.md#sortie-de-debug). |
-| `--anonymous-read` | `LOCAL_REGISTRY_ANONYMOUS_READ` | `true` | `false` : toutes les routes exigent les identifiants d'un éditeur, sauf `/healthz`, `/livez`, `/capabilities` et `/registry/json-schema`. Consultez [Protéger les lectures](../operations/security.md#protéger-les-lectures). |
+| `--anonymous-read` | `LOCAL_REGISTRY_ANONYMOUS_READ` | `true` | `false` : toute lecture exige des identifiants qui portent la permission `read`, sauf `/healthz`, `/livez`, `/capabilities` et `/registry/json-schema`. Consultez [Protéger les lectures](../operations/security.md#protéger-les-lectures). |
 | `--disable-ui` | `LOCAL_REGISTRY_DISABLE_UI` | `false` | `true` : ne démarre pas l'interface web, même dans le build `-ui`. Les autres réglages de l'interface sont uniquement dans le [fichier de configuration](#interface-web-et-cors). |
 | `--storage-type` | `LOCAL_REGISTRY_STORAGE_TYPE` | `disk` | Où sont rangées les versions publiées : `disk` (l'asset path) ou `s3` (un bucket). |
 | `--storage-staging` | `LOCAL_REGISTRY_STORAGE_STAGING` | `local` pour `disk` | Où les fichiers déposés attendent leur publication : `local` (l'asset path) ou `remote` (le stockage de `storage-type`). `remote` exige un stockage objet. |
@@ -147,17 +147,23 @@ Seul le fichier de configuration contient la section `auth`, à part le jeton, q
 
 | Clé | Défaut | Description |
 | --- | --- | --- |
-| `auth.type` | `token` | `token` : le jeton de dépôt seul. `basic` : les utilisateurs ci-dessous, plus le jeton s'il est défini. <Soon /> `jwt`, `oidc` et `ldap` ne sont pas encore implémentés. |
+| `auth.type` | `token` | `token` : le jeton de dépôt seul. `basic` : les utilisateurs ci-dessous, plus le jeton s'il est défini. `oauth2` (alias `jwt`) : les tokens des émetteurs ci-dessous, plus le jeton de dépôt s'il est défini. `oidc` : comme `oauth2`, plus la connexion de l'interface web auprès des émetteurs qui ont un bloc `login` ; exige `auth.session.enable`. <Soon /> `ldap` n'est pas encore implémenté. |
 | `auth.token.value` | — | Le jeton de dépôt. Recommandé plutôt que `upload-token`, qui reste un raccourci et pourra être déprécié. |
-| `auth.basic.users` | — | Liste de `username`, `password` (base64, voir ci-dessous) et `scopes` (une liste, ou `read,publish`). `${VAR}` est développé dans `password`. |
+| `auth.basic.users` | — | Liste de `username`, `password` (base64, voir ci-dessous) et `scopes` (ou `permissions` : une liste, ou `read,publish`). Sans scopes, l'utilisateur peut seulement lire. `${VAR}` est développé dans `password`. |
 | `auth.basic.file` | — | Fichier d'utilisateurs : `.csv` (`username,password,scopes`), `.json` ou `.yaml`. `${VAR}` est développé. |
-| `auth.session.enable` | `false` | Sessions de connexion : un navigateur se connecte une fois et lit avec un cookie. Consultez [Sessions de connexion](../operations/security.md#sessions-de-connexion). |
+| `auth.oauth2.issuers` | — | Les émetteurs de confiance : `name`, `issuer`, `audience` (obligatoires), `jwks-url` ou `public-key-file` (sinon découverte), `algorithms`, `claims`, `permissions`, `required-claims`. `${VAR}` est développé dans `public-key-file`. Consultez [OAuth2](../operations/authentication.md#oauth2). |
+| `auth.oauth2.issuers[].login` | — | Avec `auth.type: oidc`, la connexion des personnes auprès de cet émetteur : `client-id` et `client-secret` (obligatoires ; `${VAR}` est développé dans le secret), `label`, `scopes` (défaut `openid, email, profile`), `redirect` (défaut `true`), `self-login` (défaut `false`), `redirect-url` (défaut `public-url` + `/auth/oidc/<name>/callback`), `logout-redirect-url` (défaut `public-url` + `/auth/oidc/<name>/logout/callback`). Consultez [OIDC](../operations/authentication.md#oidc). |
+| `auth.oauth2.clock-skew` | `60s` | Tolérance sur les dates d'un token. |
+| `auth.oauth2.jwks-refresh` | `1h` | Fréquence à laquelle les clés des émetteurs sont récupérées à nouveau. |
+| `auth.oauth2.token.scheme`, `auth.oauth2.token.max-size` | `Bearer`, `16384` | Le schéma `Authorization` des tokens, et le plus long token lu, en octets. |
+| `auth.session.enable` | `false` | Sessions de connexion : un navigateur se connecte une fois, puis utilise un cookie. Exigé par `auth.type: oidc`. Consultez [Sessions de connexion](../operations/security.md#sessions-de-connexion). |
 | `auth.session.idle-timeout` | `1h` | Termine une session inutilisée depuis cette durée. |
 | `auth.session.absolute-timeout` | `24h` | Termine une session cette durée après la connexion, même active. |
 | `auth.session.max-per-user` | `10` | Sessions par appelant ; au-delà, une nouvelle connexion supprime la plus ancienne. |
-| `auth.jwt`, `auth.oidc`, `auth.ldap` | — | <Soon /> Acceptées, pas lues : préparées pour plus tard. |
+| `auth.oidc` | — | Acceptée, ignorée : la connexion se configure dans `auth.oauth2.issuers[].login`. |
+| `auth.ldap` | — | <Soon /> Acceptée, pas lue : préparée pour plus tard. |
 
-Un mot de passe Basic est stocké **encodé en base64, pas hashé** : `printf '%s' 'le-mot-de-passe' | base64`. Consultez [Utilisateurs (authentification Basic)](../operations/security.md#utilisateurs-authentification-basic).
+Un mot de passe Basic est stocké **encodé en base64, pas hashé** : `printf '%s' 'le-mot-de-passe' | base64`. Les permissions (`read`, `publish`, `delete`, `update-product`) sont vérifiées : un nom inconnu arrête le serveur. Consultez [Authentification](../operations/authentication.md).
 
 ## Jeton de dépôt
 
@@ -165,7 +171,7 @@ Le jeton est lu dans `LOCAL_REGISTRY_UPLOAD_TOKEN`, sinon dans `auth.token.value
 
 | Situation | Effet |
 | --- | --- |
-| Ni jeton, ni utilisateurs Basic | Les routes de dépôt répondent `403`. Le démarrage affiche `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled` sur stderr. |
+| Ni jeton, ni utilisateurs Basic, ni émetteur OAuth2 | Les routes de dépôt répondent `403`. Le démarrage affiche `LOCAL_REGISTRY_UPLOAD_TOKEN is not set: upload is disabled` sur stderr. |
 | Jeton ou mots de passe dans un fichier lisible par d'autres utilisateurs | Le démarrage avertit `warning: <file> holds the upload token or passwords but is readable by other users (mode <mode>): chmod 600 <file>` (`holds passwords` pour un fichier d'utilisateurs). |
 | Jeton ou utilisateurs définis, serveur à l'écoute sur une adresse autre que loopback, sans TLS | Le démarrage avertit `warning: upload is enabled on <address> without TLS: the token or the passwords travel in clear text (use --tls-cert/--tls-key or a TLS reverse proxy)` et démarre quand même, pour un reverse proxy TLS. |
 
@@ -242,7 +248,7 @@ auth.type               token                               default
 mode                    server-only                         this binary holds no web interface
 ```
 
-`-` signifie vide. La dernière ligne, `mode`, indique si l'interface web démarre (`with-ui`) ou non (`server-only`), et pourquoi. Dans le build `-ui`, `ui.public-url`, `ui.api-url` et `cors.allowed-origins` affichent les valeurs calculées à partir des défauts. `upload-token` vaut `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only` ou `set (token_id …); generation skipped`. Le jeton lui-même n'est jamais affiché. Sa source peut valoir `config file (auth.token.value)`. Avec `auth.type: basic`, `auth.basic.users` liste les noms d'utilisateurs (`2: alice, bob`) et `auth.basic.file` le fichier d'utilisateurs ; une section `auth.jwt`, `auth.oidc` ou `auth.ldap` affiche `set, not read: not implemented yet`. Aucun mot de passe n'est affiché.
+`-` signifie vide. La dernière ligne, `mode`, indique si l'interface web démarre (`with-ui`) ou non (`server-only`), et pourquoi. Dans le build `-ui`, `ui.public-url`, `ui.api-url` et `cors.allowed-origins` affichent les valeurs calculées à partir des défauts. `upload-token` vaut `not set: upload disabled`, `set (token_id …)`, `generated at startup, printed on stdout only` ou `set (token_id …); generation skipped`. Le jeton lui-même n'est jamais affiché. Sa source peut valoir `config file (auth.token.value)`. Avec `auth.type: basic`, `auth.basic.users` liste les noms d'utilisateurs (`2: alice, bob`) et `auth.basic.file` le fichier d'utilisateurs. Avec une section `auth.oauth2`, une ligne par émetteur : `auth.oauth2.issuers[<nom>]` avec l'URL de l'émetteur, ses audiences, l'origine de ses clés et ses algorithmes ; avec un bloc `login`, une ligne `auth.oauth2.issuers[<nom>].login` avec son client id, l'état de la redirection (et son callback) et du self-login, et ses scopes, jamais son secret. Une section `auth.oidc` affiche `set, not read: configure the login of an issuer in auth.oauth2.issuers[].login`, une section `auth.ldap` `set, not read: not implemented yet`. Aucun mot de passe n'est affiché.
 
 ## Erreurs de configuration
 
@@ -281,8 +287,10 @@ Toute erreur arrête le programme avant son démarrage, avec le code de sortie `
 | `cors.allowed-origins: "<origin>" must be an origin such as https://ui.example.com: …` | `*`, un chemin, ou un schéma manquant. |
 | `config file <file>: unknown setting "<key>"` | Clé inconnue dans le fichier. |
 | `upload-token and auth.token.value are both set in the configuration file: keep auth.token.value` | Deux jetons dans le même fichier. |
-| `auth: <raison>` | Une section `auth` invalide : une clé inconnue (comme `password_hash` dans un utilisateur), `auth.type "<x>"` inconnu ou `not implemented yet`, `basic: no user configured`, `user "<nom>" is defined twice`, `username "<nom>" contains ':'`, `the password of user "<nom>" is not standard base64`, ou un fichier d'utilisateurs absent, illisible ou d'extension inconnue. |
-| `anonymous-read=false needs credentials to read with: …` | Personne ne pourrait lire : définissez un jeton ou des utilisateurs Basic. |
+| `auth: <raison>` | Une section `auth` invalide : une clé inconnue (comme `password_hash` dans un utilisateur), `auth.type "<x>"` inconnu ou `not implemented yet`, `basic: no user configured`, `user "<nom>" is defined twice`, `username "<nom>" contains ':'`, `the password of user "<nom>" is not standard base64`, `unknown permission "<x>"`, ou un fichier d'utilisateurs absent, illisible ou d'extension inconnue. |
+| `auth.type oauth2 needs auth.oauth2.issuers`, `auth.oauth2.issuers[<nom>]…: <raison>` | Un émetteur invalide : `audience` manquante, `issuer` utilisé deux fois, http simple vers un autre hôte que `localhost`, un algorithme comme `HS256`, `jwks-url` et `public-key-file` ensemble, une entrée de `permissions` qui n'accorde rien. Tous les problèmes sont listés d'un coup. |
+| `auth.type oidc needs a login block on one issuer of auth.oauth2.issuers`, `auth.type oidc needs login sessions: set auth.session.enable: true`, `auth.oauth2.issuers[].login is read with auth.type oidc only …`, `auth.oauth2.issuers[<nom>].login…: <raison>` | Une connexion invalide : `client-id` ou `client-secret` absent, un `client-id` absent de l'`audience`, `redirect` et `self-login` tous deux désactivés, une connexion par redirection sans `public-url` ni `redirect-url`, un callback en http simple vers un autre hôte que `localhost`. |
+| `anonymous-read=false needs credentials to read with: …` | Personne ne pourrait lire : définissez un jeton, des utilisateurs Basic ou des émetteurs OAuth2. |
 | `config file <file>: <reason>` | Fichier absent, illisible ou YAML invalide. |
 | `unknown flag: --<x>`, `unexpected argument "<x>" for "local-registry serve"`, `unknown command "<x>" for "local-registry"` | Erreur de ligne de commande. |
 
@@ -295,14 +303,29 @@ Avec `--tls-cert` et `--tls-key`, le serveur ne parle que HTTPS : TLS 1.2 ou plu
 Au démarrage, sur stdout :
 
 ```
-##################################################
-##          Local Registry Server               ##
-##################################################
+           ▗▄██▄▖
+       ▗▄▟████████▙▄▖
+    ▄▄████████████████▄▄
+▗▄▟██████████████████████▙▄▖
+▄▛▀██████████████████████▀▜▄
+███▙▄▀▜██████████████▛▀▄▞▀ ▐
+███████▄▞▀████████▀▚▄▀▘    ▐
+██████████▙▄▀▜▛▀▄▞▀  ▄▟▄▖  ▐    Local Registry
+█████████████▌▐▀ ▗▄█████▀▄ ▐    Self-hosted registry
+█████████████▌▐  ▙▄▀█▀▄▟██ ▐
+█████████████▌▐  ███▐█████ ▐
+█████████████▌▐  ███▐████▛ ▐
+▝▀▜██████████▌▐  ▀▜█▐█▀▘▄▖▀▘
+    ▝▀███████▌▐     ▗▄▀▘
+        ▀▜███▌▐  ▄▞▀
+           ▝▀▌▐▀▘
 
 Listen      : https://0.0.0.0:8443
 Start At    : 2026-10-10 10:56:12.091998 +0200 CEST m=+0.003639167
 Assets Path : /srv/registry
 ```
+
+Dans un terminal, le logo est en couleurs ; il est en texte simple quand la sortie standard n'est pas un terminal (`docker logs`, un fichier, un pipe), quand `NO_COLOR` est défini, ou quand `TERM` vaut `dumb`.
 
 `Listen` montre le schéma et l'adresse réellement utilisés. Ensuite, une ligne par requête sur stderr :
 

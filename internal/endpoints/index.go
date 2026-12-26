@@ -45,6 +45,11 @@ type IndexVersion struct {
 	Prerelease      bool    `json:"prerelease"`
 	SecurityUpdates bool    `json:"securityUpdates"`
 	Deprecated      any     `json:"deprecated"`
+	// PublishedBy, LastUpdatedBy, DeletedAt and DeletedBy are copied from release.json.
+	PublishedBy   string  `json:"publishedBy"`
+	LastUpdatedBy *string `json:"lastUpdatedBy"`
+	DeletedAt     *string `json:"deletedAt"`
+	DeletedBy     *string `json:"deletedBy"`
 }
 
 // ProductSummary is one product of GET /products.
@@ -114,6 +119,7 @@ func BuildIndex(ctx context.Context, l core.Layout, product string) (*ProductInd
 		idx.Versions = append(idx.Versions, IndexVersion{
 			Version: d.Version, Tag: d.Tag, PublishedAt: d.PublishedAt,
 			Prerelease: d.Prerelease, SecurityUpdates: d.SecurityUpdates, Deprecated: d.Deprecated,
+			PublishedBy: d.PublishedBy, LastUpdatedBy: d.LastUpdatedBy, DeletedAt: d.DeletedAt, DeletedBy: d.DeletedBy,
 		})
 		idx.UpdatedAt = max(idx.UpdatedAt, d.PublishedAt)
 		if d.PublishedAt > cardFrom.PublishedAt {
@@ -328,6 +334,7 @@ func ReadReleaseDocument(ctx context.Context, l core.Layout, product, version st
 //
 //	GET /products                        every product, with its latest version
 //	GET /products/search 				 products by many criteria
+//	GET /releases/search?publishedBy=    versions published by one caller
 //	GET /{product}/index                 index.json of a product
 //	GET /{product}/releases/{version}    release.json of a version ("latest" allowed)
 func AddProductRoutes(reg *core.Registry) {
@@ -360,6 +367,16 @@ func AddProductRoutes(reg *core.Registry) {
 		}
 
 		core.WriteJSON(w, http.StatusOK, p)
+	})
+
+	reg.Mux.HandleFunc("GET "+ReleaseSearchPath, func(w http.ResponseWriter, r *http.Request) {
+		page, err := searchReleases(r, l)
+		if err != nil {
+			core.WriteError(w, r, err)
+			return
+		}
+		setNextLink(w, r, page.Cursor)
+		core.WriteJSON(w, http.StatusOK, page)
 	})
 }
 

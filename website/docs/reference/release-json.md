@@ -27,11 +27,20 @@ To find a file, look in `artifacts`. Each entry describes a file and gives its d
   "builtAt": "2026-10-10T20:01:27+02:00",
   "publishedAt": "2026-10-10T18:05:02Z",
   "publishedBy": "e2186dbdb1bb",
+  "lastUpdatedBy": null,
+  "deletedAt": null,
+  "deletedBy": null,
   "deprecated": false,
   "securityUpdates": true,
   "changes": [
-    { "kind": "added", "description": "CSV export" },
-    { "kind": "security", "description": "bump golang.org/x/net" }
+    {
+      "kind": "added",
+      "description": "CSV export"
+    },
+    {
+      "kind": "security",
+      "description": "bump golang.org/x/net"
+    }
   ],
   "artifacts": [
     {
@@ -91,6 +100,9 @@ To find a file, look in `artifacts`. Each entry describes a file and gives its d
 | `builtAt` | string or null | `date` of `metadata.json`, as GoReleaser wrote it. |
 | `publishedAt` | string | Server clock at publish, UTC, RFC 3339. |
 | `publishedBy` | string | Who published the version. With the upload token: its `token_id`, the first 12 hex digits of its sha256, never the token. With a user: `<method>:<user name>`, such as `basic:alice`. |
+| `lastUpdatedBy` | null | Reserved: who last changed the version after its publish. No route changes a published version yet, so it is always `null`. |
+| `deletedAt` | null | Reserved: when the version was deleted, UTC, RFC 3339. Always `null` for now. |
+| `deletedBy` | null | Reserved: who deleted the version, in the form of `publishedBy`. Always `null` for now. |
 | `deprecated` | boolean or string | `deprecated` of `registry.yaml`: `false`, `true` or a message. |
 | `securityUpdates` | boolean | `true` when one of `changes` has kind `security`. |
 | `changes` | list | Release notes from `CHANGELOG.md`, in order; `[]` without it. See [CHANGELOG.md](./changelog-format.md). |

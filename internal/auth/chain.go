@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 )
@@ -35,5 +36,10 @@ func (c Chain) Authenticate(ctx context.Context, req *http.Request) (*Principal,
 			return authenticator.Authenticate(ctx, req)
 		}
 	}
+	accepted := make([]string, 0, len(c))
+	for _, authenticator := range c {
+		accepted = append(accepted, authenticator.Scheme())
+	}
+	slog.DebugContext(ctx, "auth: no authenticator for the scheme of the Authorization header", "scheme", scheme, "accepted", accepted)
 	return nil, ErrInvalidCredentials
 }

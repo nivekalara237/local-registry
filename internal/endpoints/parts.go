@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nivekalara237/local-registry/internal/auth"
+	"github.com/nivekalara237/local-registry/internal/auth/oidc"
 	"github.com/nivekalara237/local-registry/internal/core"
 	regfs "github.com/nivekalara237/local-registry/internal/fs"
 	"github.com/nivekalara237/local-registry/internal/progress"
@@ -721,6 +724,10 @@ func (s *uploader) capabilities() map[string]any {
 	if s.reg.Layout.SignedDownloadTTL() > 0 {
 		downloadMode = "redirect"
 	}
+	authBlock := map[string]any{"schemes": s.loginSchemes(), "session": s.loginSessions != nil}
+	if s.oidc != nil {
+		authBlock["oidc"] = s.oidcLogins()
+	}
 	return map[string]any{
 		"uploads": map[string]any{
 			"sessions":             s.authChain.Enabled(),
@@ -730,8 +737,34 @@ func (s *uploader) capabilities() map[string]any {
 			"max_simple_file_size": s.cfg.MaxFileSize,
 		},
 		"downloads": map[string]any{"ranges": true, "mode": downloadMode},
-		"auth":      map[string]any{"schemes": s.loginSchemes(), "session": s.loginSessions != nil},
+		"auth":      authBlock,
 	}
+}
+
+// oidcLogin is one OIDC login in GET /capabilities: what the web interface needs to show its
+// button or its form. Never a client id, a secret or an address of the issuer.
+type oidcLogin struct {
+	oidc.Provider
+	// Login is the path of the login route of the issuer: GET it to log in by redirect (with
+	// ?return_to=/path), POST it a user name and a password to self-login.
+	Login string `json:"login"`
+	// Logout is the path of the logout at the issuer (a form: csrf_token, return_to), only when
+	// the issuer offers it (end_session_endpoint) and the server knows where it comes back.
+	Logout string `json:"logout,omitempty"`
+}
+
+// oidcLogins lists the OIDC logins, in the order of the configuration.
+func (s *uploader) oidcLogins() []oidcLogin {
+	providers := s.oidc.Providers()
+	logins := make([]oidcLogin, 0, len(providers))
+	for _, provider := range providers {
+		login := oidcLogin{Provider: provider, Login: OIDCPathPrefix + url.PathEscape(provider.Name) + "/login"}
+		if s.oidc.LogoutOffered(provider.Name) {
+			login.Logout = OIDCPathPrefix + url.PathEscape(provider.Name) + "/logout"
+		}
+		logins = append(logins, login)
+	}
+	return logins
 }
 
 // loginSchemes are the accepted Authorization schemes in lower case, such as basic and bearer;
@@ -759,7 +792,7 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 	mux.HandleFunc("GET /capabilities", func(w http.ResponseWriter, r *http.Request) {
 		core.WriteJSON(w, http.StatusOK, s.capabilities())
 	})
-	mux.HandleFunc("POST /{product}/artifacts/{version}/uploads", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	s.handle("POST /{product}/artifacts/{version}/uploads", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		response, session, err := s.openSession(w, r)
 		if err != nil {
 			refused(w, r, "upload_session_refused", err, nil)
@@ -770,24 +803,24 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			"parts_count": session.PartsCount, "upload_id": session.UploadID,
 		})
 		core.WriteJSON(w, http.StatusCreated, response)
-	}))
-	mux.HandleFunc("PUT /{product}/artifacts/{version}/uploads/{id}/parts/{number}", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	s.handle("PUT /{product}/artifacts/{version}/uploads/{id}/parts/{number}", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		part, err := s.putPart(w, r)
 		if err != nil {
 			core.WriteError(w, r, err) // no audit per part: there may be thousands
 			return
 		}
 		core.WriteJSON(w, http.StatusOK, part)
-	}))
-	mux.HandleFunc("GET /{product}/artifacts/{version}/uploads/{id}", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	s.handle("GET /{product}/artifacts/{version}/uploads/{id}", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		response, err := s.sessionStatus(r)
 		if err != nil {
 			core.WriteError(w, r, err)
 			return
 		}
 		core.WriteJSON(w, http.StatusOK, response)
-	}))
-	mux.HandleFunc("POST /{product}/artifacts/{version}/uploads/{id}/complete", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	s.handle("POST /{product}/artifacts/{version}/uploads/{id}/complete", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		result, session, err := s.completeSession(w, r)
 		if err != nil {
 			refused(w, r, "upload_refused", err, sessionFields(r, session))
@@ -799,8 +832,8 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			"chunked": true, "parts_count": session.PartsCount, "upload_id": session.UploadID,
 		})
 		core.WriteJSON(w, http.StatusCreated, result)
-	}))
-	mux.HandleFunc("DELETE /{product}/artifacts/{version}/uploads/{id}", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	s.handle("DELETE /{product}/artifacts/{version}/uploads/{id}", auth.PermissionPublish, func(w http.ResponseWriter, r *http.Request) {
 		session, err := s.abortSession(r)
 		if err != nil {
 			refused(w, r, "upload_session_refused", err, sessionFields(r, session))
@@ -811,5 +844,5 @@ func (s *uploader) addSessionRoutes(refused func(w http.ResponseWriter, r *http.
 			"upload_id": session.UploadID,
 		})
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	})
 }

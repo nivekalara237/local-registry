@@ -42,6 +42,7 @@ const sidebars: SidebarsConfig = {
         'operations/install',
         'operations/configuration',
         'operations/web-interface',
+        'operations/authentication',
         'operations/security',
         'operations/quotas-and-staging',
         'operations/audit-log',

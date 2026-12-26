@@ -45,7 +45,7 @@ auth:
     value: replace-with-the-output-of-openssl-rand-hex-32
 ```
 
-Only the file holds the `auth` section: the authentication method (`auth.type`), the token, and the users of Basic authentication. See [Authentication methods](security.md#authentication-methods) and [Users (Basic authentication)](security.md#users-basic-authentication).
+Only the file holds the `auth` section: the authentication method (`auth.type`), the token, the users of Basic authentication and the issuers of OAuth2 tokens. See [Authentication](authentication.md).
 
 The file is checked strictly:
 
@@ -114,8 +114,8 @@ storage-s3-path-style   false                               default
 | `port` | `8077` | `0` picks a free port: useful in tests only. |
 | `tls-cert`, `tls-key` | none | Both or neither. With them, the server speaks HTTPS only. Without them, put a TLS reverse proxy in front. See [Security](security.md). |
 | `public-url` | none | The address clients use, such as `https://registry.corp.example`. It makes download URLs absolute. Set it whenever the server sits behind a proxy or another host name. `artifacts.json` and `release.json` are written at publish time, so they change only for versions published after you set it; `POST /releases/…` uses it at once. |
-| `auth.token.value` (or `upload-token`) | none | Without it, and without Basic users, the registry is read-only: upload routes answer `403`. |
-| `auth.type` | `token` | `basic` adds users with a password. See [Security](security.md#users-basic-authentication). |
+| `auth.token.value` (or `upload-token`) | none | Without it, and without Basic users or OAuth2 issuers, the registry is read-only: upload routes answer `403`. |
+| `auth.type` | `token` | `basic` adds users with a password, `oauth2` accepts the tokens of your identity provider or CI. See [Authentication](authentication.md). |
 | `anonymous-read` | `true` | `false` makes every read need credentials. Set it for confidential releases. See [Protect the reads](security.md#protect-the-reads). |
 | `audit-log` | `<asset-path>/bin.local/audit.log` | Move it to your log volume if you collect logs there. It cannot be placed in a public tree. See [Audit log](audit-log.md). |
 | Quotas and `staging-ttl` | see [Quotas and staging](quotas-and-staging.md) | Protect the disk from oversized or abandoned uploads. |

@@ -14,7 +14,9 @@ curl -fsS http://localhost:8077/healthz
 ```
 
 ```json
-{"status":"ok"}
+{
+  "status": "ok"
+}
 ```
 
 `/healthz` answers `200` as soon as the server accepts requests. It needs no token, even with `--anonymous-read=false`, and reads nothing on disk. `/livez` gives the same answer, under the name Kubernetes uses. Use it as the liveness and readiness probe, the Docker `HEALTHCHECK` (built into the image), or the load balancer check. The [web interface](./web-interface.md) has its own `/healthz` on its port (`3000`); a request of the interface that succeeds (its files, its probe) is logged at the debug level only.
@@ -28,14 +30,29 @@ It does not check the disk. Watch free space separately (see [What to alert on](
 On startup, the server prints a banner on standard output:
 
 ```
-##################################################
-##          Local Registry Server               ##
-##################################################
+           ▗▄██▄▖
+       ▗▄▟████████▙▄▖
+    ▄▄████████████████▄▄
+▗▄▟██████████████████████▙▄▖
+▄▛▀██████████████████████▀▜▄
+███▙▄▀▜██████████████▛▀▄▞▀ ▐
+███████▄▞▀████████▀▚▄▀▘    ▐
+██████████▙▄▀▜▛▀▄▞▀  ▄▟▄▖  ▐    Local Registry
+█████████████▌▐▀ ▗▄█████▀▄ ▐    Self-hosted registry
+█████████████▌▐  ▙▄▀█▀▄▟██ ▐
+█████████████▌▐  ███▐█████ ▐
+█████████████▌▐  ███▐████▛ ▐
+▝▀▜██████████▌▐  ▀▜█▐█▀▘▄▖▀▘
+    ▝▀███████▌▐     ▗▄▀▘
+        ▀▜███▌▐  ▄▞▀
+           ▝▀▌▐▀▘
 
 Listen      : http://127.0.0.1:8077
 Start At    : 2026-10-18 10:56:12.091998 +0200 CEST m=+0.003639167
 Assets Path : /srv/registry
 ```
+
+In a terminal, the logo is in colours; it is plain text when standard output is not a terminal (`docker logs`, a file, a pipe), when `NO_COLOR` is set, or when `TERM` is `dumb`.
 
 `Listen` shows the scheme and the address actually bound: with `--port 0`, the port the system picked.
 

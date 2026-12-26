@@ -24,7 +24,7 @@ func sessionConfig(protectReads bool) endpoints.UploadConfig {
 		Auth: &auth.AuthConfig{
 			Type: auth.AuthMethodBasic,
 			Basic: auth.BasicConfig{Users: []auth.BasicUser{
-				{Username: "alice", Password: base64.StdEncoding.EncodeToString([]byte("alice-pw"))},
+				{Username: "alice", Password: base64.StdEncoding.EncodeToString([]byte("alice-pw")), Scopes: auth.Scopes{"read", "publish"}},
 			}},
 			Session: auth.SessionConfig{Enable: true},
 		},
@@ -84,14 +84,66 @@ func TestCookieReadsProtectedRoutes(t *testing.T) {
 		t.Fatalf("read with the cookie: status %d", rec.Code)
 	}
 
-	// A write needs the Authorization header: the cookie alone is refused (CSRF).
+	// A write with the cookie needs the anti-CSRF token of the session (see TestCookieWrites).
 	put := testutil.Call{Method: "PUT", Target: "/gitlab/artifacts/v0.1.0/files/a.bin", Body: "x", Header: withCookie(cookie)}
-	if rec, _ := testutil.Do(t, h, put); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("write with the cookie only: status %d, want 401", rec.Code)
+	if rec, _ := testutil.Do(t, h, put); rec.Code != http.StatusForbidden {
+		t.Fatalf("write with the cookie only: status %d, want 403", rec.Code)
 	}
 	put.Header["Authorization"] = basicHeader("alice", "alice-pw")["Authorization"]
 	if rec, _ := testutil.Do(t, h, put); rec.Code != http.StatusCreated {
 		t.Fatalf("write with the header: status %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCookieWrites(t *testing.T) {
+	for _, protectReads := range []bool{false, true} {
+		auditPath, h := readServer(t, sessionConfig(protectReads))
+		rec, res := testutil.Do(t, h, testutil.Call{Method: "POST", Target: loginURL, Header: basicHeader("alice", "alice-pw")})
+		cookie := sessionCookieOf(t, rec.Result().Cookies())
+		csrfToken, _ := res["csrfToken"].(string)
+		if len(csrfToken) != 43 {
+			t.Fatalf("login answer: csrfToken %q, want 32 bytes in base64url", csrfToken)
+		}
+		// /whoami gives the token of the session of the cookie, and none to a header.
+		if _, res := testutil.Do(t, h, testutil.Call{Method: "GET", Target: "/whoami", Header: withCookie(cookie)}); res["csrfToken"] != csrfToken {
+			t.Errorf("whoami with the cookie: csrfToken %v, want the one of the login", res["csrfToken"])
+		}
+		if _, res := testutil.Do(t, h, testutil.Call{Method: "GET", Target: "/whoami", Header: basicHeader("alice", "alice-pw")}); res["csrfToken"] != nil {
+			t.Errorf("whoami with the header: csrfToken %v, want none", res["csrfToken"])
+		}
+
+		put := func(token string) int {
+			header := withCookie(cookie)
+			if token != "" {
+				header[endpoints.CSRFHeader] = token
+			}
+			rec, _ := testutil.Do(t, h, testutil.Call{Method: "PUT", Target: "/gitlab/artifacts/v0.1.0/files/a.bin", Body: "x", Header: header})
+			return rec.Code
+		}
+		if status := put(""); status != http.StatusForbidden {
+			t.Errorf("protectReads %v, no token: status %d, want 403", protectReads, status)
+		}
+		if status := put(strings.Repeat("A", 43)); status != http.StatusForbidden {
+			t.Errorf("protectReads %v, wrong token: status %d, want 403", protectReads, status)
+		}
+		if status := put(csrfToken); status != http.StatusCreated {
+			t.Errorf("protectReads %v, with the token: status %d, want 201", protectReads, status)
+		}
+
+		var refused []map[string]any
+		for _, event := range testutil.ReadAudit(t, auditPath) {
+			if event["event"] == "csrf_refused" {
+				refused = append(refused, event)
+			}
+			for _, value := range event {
+				if text, ok := value.(string); ok && strings.Contains(text, csrfToken) {
+					t.Errorf("the audit log reveals the anti-CSRF token: %v", event)
+				}
+			}
+		}
+		if len(refused) != 2 || refused[0]["reason"] != "token missing" || refused[1]["reason"] != "token mismatch" || refused[0]["subject"] != "basic:alice" {
+			t.Errorf("protectReads %v: csrf_refused events = %v", protectReads, refused)
+		}
 	}
 }
 
@@ -217,7 +269,7 @@ func TestCapabilitiesAuth(t *testing.T) {
 		_, res := testutil.Do(t, h, testutil.Call{Method: "GET", Target: "/capabilities"})
 		authBlock, _ := res["auth"].(map[string]any)
 		schemes, _ := authBlock["schemes"].([]any)
-		if !slices.Equal(schemes, tc.schemes) || authBlock["session"] != tc.session {
+		if _, hasOIDC := authBlock["oidc"]; !slices.Equal(schemes, tc.schemes) || authBlock["session"] != tc.session || hasOIDC {
 			t.Errorf("%s: auth = %v", tc.name, res["auth"])
 		}
 	}

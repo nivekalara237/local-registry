@@ -22,17 +22,62 @@ Dans cet exemple, `product` identifie le produit. Le champ `latest` indique sa v
   "displayName": "Bridge",
   "description": "Sonar Bridge: bridge between SonarQube and internal tools.",
   "license": "Proprietary",
-  "owners": [{ "name": "Platform team", "email": "platform@corp.example" }],
-  "links": [{ "name": "source", "url": "https://git.corp.example/platform/sonar-bridge" }],
+  "owners": [
+    {
+      "name": "Platform team",
+      "email": "platform@corp.example"
+    }
+  ],
+  "links": [
+    {
+      "name": "source",
+      "url": "https://git.corp.example/platform/sonar-bridge"
+    }
+  ],
   "keywords": ["sonar", "cli"],
-  "labels": { "domain": "quality" },
+  "labels": {
+    "domain": "quality"
+  },
   "install": "curl -fsSL https://registry.corp.example/… | tar xz\n",
   "latest": "v1.4.2",
   "updatedAt": "2026-10-12T08:00:00Z",
   "versions": [
-    { "version": "v1.5.0-rc.1", "tag": "v1.5.0-rc.1", "publishedAt": "2026-10-12T08:00:00Z", "prerelease": true, "securityUpdates": false, "deprecated": false },
-    { "version": "v1.4.2", "tag": "v1.4.2", "publishedAt": "2026-10-10T18:05:02Z", "prerelease": false, "securityUpdates": true, "deprecated": false },
-    { "version": "v1.4.1", "tag": "v1.4.1", "publishedAt": "2026-09-30T14:22:10Z", "prerelease": false, "securityUpdates": false, "deprecated": "use v1.4.2: CSV export is broken" }
+    {
+      "version": "v1.5.0-rc.1",
+      "tag": "v1.5.0-rc.1",
+      "publishedAt": "2026-10-12T08:00:00Z",
+      "prerelease": true,
+      "securityUpdates": false,
+      "deprecated": false,
+      "publishedBy": "e2186dbdb1bb",
+      "lastUpdatedBy": null,
+      "deletedAt": null,
+      "deletedBy": null
+    },
+    {
+      "version": "v1.4.2",
+      "tag": "v1.4.2",
+      "publishedAt": "2026-10-10T18:05:02Z",
+      "prerelease": false,
+      "securityUpdates": true,
+      "deprecated": false,
+      "publishedBy": "e2186dbdb1bb",
+      "lastUpdatedBy": null,
+      "deletedAt": null,
+      "deletedBy": null
+    },
+    {
+      "version": "v1.4.1",
+      "tag": "v1.4.1",
+      "publishedAt": "2026-09-30T14:22:10Z",
+      "prerelease": false,
+      "securityUpdates": false,
+      "deprecated": "use v1.4.2: CSV export is broken",
+      "publishedBy": "e2186dbdb1bb",
+      "lastUpdatedBy": null,
+      "deletedAt": null,
+      "deletedBy": null
+    }
   ]
 }
 ```
@@ -65,6 +110,8 @@ Chaque entrée de `versions`, copiée du [`release.json`](./release-json.md) de 
 | `prerelease` | booléen | Pré-version semver. |
 | `securityUpdates` | booléen | La version a une note de version `security`. |
 | `deprecated` | booléen ou chaîne | `false`, `true` ou un message. |
+| `publishedBy` | chaîne | Qui a publié la version, comme dans [release.json](./release-json.md) : le `token_id` du jeton de dépôt, ou `<méthode>:<utilisateur>`. Vide dans un `index.json` écrit avant l'ajout de ce champ, jusqu'à la prochaine publication du produit. |
+| `lastUpdatedBy`, `deletedAt`, `deletedBy` | null | Réservés, copiés de `release.json` : toujours `null` pour l'instant. |
 
 ## Règles
 

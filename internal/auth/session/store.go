@@ -25,8 +25,17 @@ type Session struct {
 	Principal  auth.Principal
 	CreatedAt  time.Time
 	LastSeenAt time.Time
-	// ExpiresAt is CreatedAt plus the absolute timeout: the session ends then, however active.
+	// ExpiresAt is CreatedAt plus the absolute timeout, or the end of the credentials when it
+	// comes first: the session ends then, however active.
 	ExpiresAt time.Time
+	// CSRFToken is the anti-CSRF token of the session: a write authenticated by the cookie must
+	// repeat it in a header. Random, given to the browser at the login and by /whoami, never
+	// in a cookie: a page of another site cannot read it.
+	CSRFToken string
+	// IDToken is the ID token of an OIDC login, sent back to the issuer as id_token_hint when
+	// the person logs out there too; empty for the other logins. It never leaves the server
+	// otherwise: not in /whoami, the audit log, the logs or a URL.
+	IDToken string
 }
 
 // State is the outcome of Store.Lookup.
@@ -49,11 +58,18 @@ type Store struct {
 
 	mu       sync.Mutex
 	sessions map[[sha256.Size]byte]*Session
+	// sessionsBySubject indexes sessions by Principal.Subject, so a login only looks at the
+	// sessions of its caller (see dropOldest). It holds the same *Session values as sessions.
+	sessionsBySubject map[string]map[[sha256.Size]byte]*Session
 }
 
 // NewStore returns an empty store with the limits of cfg (defaults for its zero values).
 func NewStore(cfg auth.SessionConfig) *Store {
-	return &Store{cfg: cfg.WithDefaults(), now: time.Now, sessions: map[[sha256.Size]byte]*Session{}}
+	return &Store{
+		cfg: cfg.WithDefaults(), now: time.Now,
+		sessions:          map[[sha256.Size]byte]*Session{},
+		sessionsBySubject: map[string]map[[sha256.Size]byte]*Session{},
+	}
 }
 
 // Config returns the limits the store applies.
@@ -63,40 +79,79 @@ func (s *Store) Config() auth.SessionConfig { return s.cfg }
 // always new: an id sent by the browser is never reused (session fixation). Beyond MaxPerUser
 // sessions of the same subject, the oldest are dropped.
 func (s *Store) Create(principal auth.Principal) (string, *Session, error) {
+	return s.CreateWithIDToken(principal, "")
+}
+
+// CreateWithIDToken is Create for an OIDC login: the session also keeps idToken, the ID token
+// the issuer gave, for the logout at the issuer.
+func (s *Store) CreateWithIDToken(principal auth.Principal, idToken string) (string, *Session, error) {
 	raw := make([]byte, idBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return "", nil, err
 	}
 	id := base64.RawURLEncoding.EncodeToString(raw)
+	csrfRaw := make([]byte, idBytes)
+	if _, err := rand.Read(csrfRaw); err != nil {
+		return "", nil, err
+	}
 	now := s.now()
-	created := &Session{Principal: principal, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(s.cfg.AbsoluteTimeout)}
+	created := &Session{
+		Principal: principal, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(s.cfg.AbsoluteTimeout),
+		CSRFToken: base64.RawURLEncoding.EncodeToString(csrfRaw),
+		IDToken:   idToken,
+	}
+	// A session never outlives the credentials it was opened with, such as the exp of a JWT.
+	if !principal.ExpiresAt.IsZero() && principal.ExpiresAt.Before(created.ExpiresAt) {
+		created.ExpiresAt = principal.ExpiresAt
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions[hashID(id)] = created
+	s.add(hashID(id), created)
 	s.dropOldest(principal.Subject)
 	return id, created, nil
 }
 
 // dropOldest removes the oldest sessions of subject beyond MaxPerUser. s.mu is held.
 func (s *Store) dropOldest(subject string) {
-	for {
+	ofSubject := s.sessionsBySubject[subject]
+	for len(ofSubject) > s.cfg.MaxPerUser {
 		var oldestKey [sha256.Size]byte
 		var oldest *Session
-		count := 0
-		for key, session := range s.sessions {
-			if session.Principal.Subject != subject {
-				continue
-			}
-			count++
+		for key, session := range ofSubject {
 			if oldest == nil || session.CreatedAt.Before(oldest.CreatedAt) {
 				oldestKey, oldest = key, session
 			}
 		}
-		if count <= s.cfg.MaxPerUser {
-			return
-		}
-		delete(s.sessions, oldestKey)
+		s.remove(oldestKey)
+	}
+}
+
+// add stores session under key, in sessions and in its subject's index. s.mu is held.
+func (s *Store) add(key [sha256.Size]byte, session *Session) {
+	s.sessions[key] = session
+	subject := session.Principal.Subject
+	ofSubject := s.sessionsBySubject[subject]
+	if ofSubject == nil {
+		ofSubject = map[[sha256.Size]byte]*Session{}
+		s.sessionsBySubject[subject] = ofSubject
+	}
+	ofSubject[key] = session
+}
+
+// remove deletes the session of key from sessions and from its subject's index, and drops
+// the index of a subject left without sessions. No-op when key is unknown. s.mu is held.
+func (s *Store) remove(key [sha256.Size]byte) {
+	session, found := s.sessions[key]
+	if !found {
+		return
+	}
+	delete(s.sessions, key)
+	subject := session.Principal.Subject
+	ofSubject := s.sessionsBySubject[subject]
+	delete(ofSubject, key)
+	if len(ofSubject) == 0 {
+		delete(s.sessionsBySubject, subject)
 	}
 }
 
@@ -113,7 +168,7 @@ func (s *Store) Lookup(id string) (*Session, State) {
 		return nil, Unknown
 	}
 	if s.expired(found, now) {
-		delete(s.sessions, key)
+		s.remove(key)
 		return found, Expired
 	}
 	found.LastSeenAt = now
@@ -126,7 +181,7 @@ func (s *Store) Delete(id string) *Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	found := s.sessions[key]
-	delete(s.sessions, key)
+	s.remove(key)
 	return found
 }
 
@@ -145,7 +200,7 @@ func (s *Store) Purge() int {
 	removed := 0
 	for key, session := range s.sessions {
 		if s.expired(session, now) {
-			delete(s.sessions, key)
+			s.remove(key)
 			removed++
 		}
 	}

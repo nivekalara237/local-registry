@@ -82,6 +82,23 @@ func TestAbsoluteTimeout(t *testing.T) {
 	}
 }
 
+// TestSessionKeepsTheIDToken checks that an OIDC session keeps its ID token, for the logout at
+// the issuer, and that the other sessions have none.
+func TestSessionKeepsTheIDToken(t *testing.T) {
+	store, _ := newTestStore(auth.SessionConfig{})
+	oidcID, _, _ := store.CreateWithIDToken(alice, "header.payload.signature")
+	if found, _ := store.Lookup(oidcID); found.IDToken != "header.payload.signature" {
+		t.Errorf("OIDC session: ID token %q", found.IDToken)
+	}
+	basicID, _, _ := store.Create(alice)
+	if found, _ := store.Lookup(basicID); found.IDToken != "" {
+		t.Error("a session opened without an ID token has one")
+	}
+	if ended := store.Delete(oidcID); ended == nil || ended.IDToken != "header.payload.signature" {
+		t.Error("Delete must return the session with its ID token, for the logout at the issuer")
+	}
+}
+
 func TestMaxPerUserDropsTheOldest(t *testing.T) {
 	store, fake := newTestStore(auth.SessionConfig{MaxPerUser: 2})
 	first, _, _ := store.Create(alice)
@@ -114,6 +131,62 @@ func TestDeleteAndPurge(t *testing.T) {
 	fake.advance(2 * time.Minute)
 	if removed := store.Purge(); removed != 1 || store.Len() != 0 {
 		t.Fatalf("Purge removed %d, %d left", removed, store.Len())
+	}
+}
+
+// checkSubjectIndex fails when sessionsBySubject does not hold exactly the sessions of the store.
+func checkSubjectIndex(t *testing.T, store *Store) {
+	t.Helper()
+	indexed := 0
+	for subject, ofSubject := range store.sessionsBySubject {
+		if len(ofSubject) == 0 {
+			t.Errorf("subject %q kept in the index without sessions", subject)
+		}
+		for key, session := range ofSubject {
+			if store.sessions[key] != session || session.Principal.Subject != subject {
+				t.Errorf("subject %q indexes a session the store does not hold", subject)
+			}
+			indexed++
+		}
+	}
+	if indexed != len(store.sessions) {
+		t.Errorf("the index holds %d sessions, the store %d", indexed, len(store.sessions))
+	}
+}
+
+// TestSubjectIndexFollowsTheStore removes sessions by every path (max-per-user, logout,
+// expiry seen by Lookup, Purge) and checks the index after each.
+func TestSubjectIndexFollowsTheStore(t *testing.T) {
+	store, fake := newTestStore(auth.SessionConfig{MaxPerUser: 2, IdleTimeout: time.Minute})
+	bob := auth.Principal{Subject: "basic:bob"}
+	carol := auth.Principal{Subject: "basic:carol"}
+	for range 3 {
+		_, _, _ = store.Create(alice)
+		fake.advance(time.Second)
+	}
+	bobID, _, _ := store.Create(bob)
+	carolID, _, _ := store.Create(carol)
+	checkSubjectIndex(t, store)
+	if got := len(store.sessionsBySubject["basic:alice"]); got != 2 {
+		t.Fatalf("alice has %d sessions in the index, want 2 (max-per-user)", got)
+	}
+
+	store.Delete(bobID)
+	checkSubjectIndex(t, store)
+	if _, found := store.sessionsBySubject["basic:bob"]; found {
+		t.Fatal("bob stays in the index after his only session was deleted")
+	}
+
+	fake.advance(2 * time.Minute)
+	if _, state := store.Lookup(carolID); state != Expired {
+		t.Fatalf("carol: state %v, want Expired", state)
+	}
+	checkSubjectIndex(t, store)
+
+	store.Purge()
+	checkSubjectIndex(t, store)
+	if store.Len() != 0 || len(store.sessionsBySubject) != 0 {
+		t.Fatalf("after Purge: %d sessions, %d subjects", store.Len(), len(store.sessionsBySubject))
 	}
 }
 
@@ -162,5 +235,31 @@ func TestLoginLimiter(t *testing.T) {
 	limiter.Purge()
 	if len(limiter.failures) != 0 {
 		t.Fatal("Purge kept a stale key")
+	}
+}
+
+func TestSessionEndsWithTheCredentials(t *testing.T) {
+	store, fake := newTestStore(auth.SessionConfig{IdleTimeout: time.Hour})
+	jwtCaller := auth.Principal{Subject: "oauth2:corp:alice", Method: auth.AuthMethodOAuth2, ExpiresAt: fake.now().Add(10 * time.Minute)}
+	id, created, err := store.Create(jwtCaller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created.ExpiresAt.Equal(jwtCaller.ExpiresAt) {
+		t.Errorf("ExpiresAt = %v, want the exp of the token %v", created.ExpiresAt, jwtCaller.ExpiresAt)
+	}
+	fake.advance(10 * time.Minute)
+	if _, state := store.Lookup(id); state != Expired {
+		t.Errorf("after the exp of the token: state %v, want Expired", state)
+	}
+
+	// Credentials that outlive absolute-timeout do not lengthen the session.
+	jwtCaller.ExpiresAt = fake.now().Add(48 * time.Hour)
+	_, created, err = store.Create(jwtCaller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fake.now().Add(auth.DefaultSessionAbsoluteTimeout); !created.ExpiresAt.Equal(want) {
+		t.Errorf("ExpiresAt = %v, want absolute-timeout %v", created.ExpiresAt, want)
 	}
 }

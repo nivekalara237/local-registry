@@ -40,11 +40,13 @@ Events:
 
 | `event` | When | Other fields |
 | --- | --- | --- |
-| `auth_failed` | `401` or `403` on an upload route, or on a read with `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent` |
-| `session_login` | A browser logged in (`auth.session.enable`) | `subject`, `user_agent` |
-| `session_login_failed` | A login refused: `400`, `401`, `403`, `429` | `status`, `error`, `user_agent`, `username` (Basic) |
-| `session_logout` | A browser logged out | `subject`, `user_agent` |
+| `auth_failed` | `401` or `403` on an upload route, or on a read with `--anonymous-read=false` | `method`, `path`, `status`, `error`, `authorization_sent`, `reason` (OAuth2) |
+| `permission_denied` | Valid credentials without the permission the route needs (`403`) | `method`, `path`, `permission`, `status`, caller |
+| `session_login` | A browser logged in (`auth.session.enable`) | `subject`, `user_agent`; `method: oidc` and `issuer` for an [OIDC login](authentication.md#oidc) |
+| `session_login_failed` | A login refused: `400`, `401`, `403`, `429`, `502`, or `303` for a redirect login sent back with a `login_error` | `status`, `error`, `user_agent`, `username` (Basic, self-login), `reason` (OAuth2, OIDC); `method: oidc`, `issuer` and `login_error` for an OIDC login |
+| `session_logout` | A browser logged out | `subject`, `user_agent`; for the logout at an OIDC provider, also `provider_logout: true` and `issuer` |
 | `session_expired` | A request came with the cookie of an expired session | `subject`, `user_agent` |
+| `csrf_refused` | A write came with the session cookie, without its anti-CSRF token or with another one (`403`) | `method`, `path`, `status`, `reason` (`token missing`, `token mismatch`), `subject`, `user_agent` |
 | `upload` | A file is accepted into staging | `product`, `version`, `name`, `size`, `sha256`, `replaced`, caller |
 | `upload_refused` | A file is refused after authentication | `product`, `version`, `name`, `status`, `error`, caller |
 | `publish` | A version is published | `product`, `version`, `latest`, `files`, caller |
@@ -56,7 +58,8 @@ Events:
 - `files` of a `publish` event lists `{name, size, sha256}` for every published file, including the files the server writes: the rewritten `artifacts.json`, `artifacts.goreleaser.json`, `release.json` and a generated `checksums.txt`.
 - For a `500`, `error` holds the real cause. The client only received `internal error`.
 - `authorization_sent` tells a missing header apart from wrong credentials.
-- The caller is `token_id` for the upload token (the first 12 hex digits of its sha256), or `principal` for a user of `auth.type: basic`, such as `"principal":"basic:alice"`. Never a secret.
+- `reason` says why an OAuth2 token was refused (`expired`, `audience mismatch`, `unknown issuer "…"`…), while the client only gets a generic `401`. It never holds the token. See [When a token is refused](authentication.md#when-a-token-is-refused). For an OIDC login, see [When a login is refused](authentication.md#when-a-login-is-refused).
+- The caller is `token_id` for the upload token (the first 12 hex digits of its sha256), or `principal` for a user: `"principal":"basic:alice"`, or `"principal":"oauth2:<issuer>:<sub>"` with `email` when the token holds one. Never a secret.
 
 Example lines:
 
@@ -76,6 +79,12 @@ jq -r 'select(.event=="publish") | "\(.time) \(.product)/\(.version) latest=\(.l
 
 # Failed authentications, by source address
 jq -r 'select(.event=="auth_failed") | .forwarded_for // .remote' $LOG | sort | uniq -c | sort -rn
+
+# Why OAuth2 tokens were refused, most frequent first
+jq -r 'select(.event=="auth_failed" and .reason) | .reason' $LOG | sort | uniq -c | sort -rn
+
+# Who tried something without the permission
+jq -r 'select(.event=="permission_denied") | "\(.time) \(.principal // .token_id) needs \(.permission) for \(.method) \(.path)"' $LOG
 
 # Why publishes were refused
 jq -r 'select(.event=="publish_refused") | "\(.time) \(.product)/\(.version) \(.status) \(.error)"' $LOG

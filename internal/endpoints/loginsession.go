@@ -2,6 +2,8 @@ package endpoints
 
 import (
 	"context"
+	"crypto/subtle"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -26,6 +28,9 @@ const (
 	// window of its own.
 	UIRequestHeader = "X-Requested-With"
 	UIRequestValue  = "localreui"
+	// CSRFHeader carries the anti-CSRF token of the session (csrfToken of the login answer and
+	// of /whoami) on a write authenticated by the session cookie.
+	CSRFHeader = "X-CSRF-Token"
 	// sessionChallenge is the WWW-Authenticate of a 401 to the web interface in session mode.
 	sessionChallenge = "Session"
 )
@@ -79,13 +84,13 @@ func (s *uploader) login(w http.ResponseWriter, r *http.Request) {
 	sessions := s.loginSessions
 	w.Header().Set("Cache-Control", "no-store")
 	if !isSecureRequest(r) && !isLoopbackHost(r.Host) {
-		s.recordLoginFailure(r, http.StatusBadRequest, "sessions need https")
+		s.recordLoginFailure(r, http.StatusBadRequest, "sessions need https", "")
 		core.WriteError(w, r, core.Errorf(http.StatusBadRequest, "sessions need https"))
 		return
 	}
 	limiterKey := loginLimiterKey(r)
 	if wait := sessions.limiter.Wait(limiterKey); wait > 0 {
-		s.recordLoginFailure(r, http.StatusTooManyRequests, "too many failed logins")
+		s.recordLoginFailure(r, http.StatusTooManyRequests, "too many failed logins", "")
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 		core.WriteError(w, r, core.Errorf(http.StatusTooManyRequests, "too many failed logins: retry later"))
 		return
@@ -96,25 +101,48 @@ func (s *uploader) login(w http.ResponseWriter, r *http.Request) {
 		if status == http.StatusUnauthorized {
 			sessions.limiter.Fail(limiterKey)
 		}
-		s.recordLoginFailure(r, status, message)
+		s.recordLoginFailure(r, status, message, refusalReason(err))
 		s.writeAuthError(w, r, err)
 		return
 	}
 	sessions.limiter.Succeed(limiterKey)
+	s.openLoginSession(w, r, principal, "", nil)
+}
 
+// openLoginSession opens a login session for principal (see startLoginSession) and answers 200
+// with the caller, as /whoami.
+func (s *uploader) openLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, idToken string, extra map[string]any) {
+	if created := s.startLoginSession(w, r, principal, idToken, extra); created != nil {
+		caller := whoAmIOf(principal)
+		caller.CSRFToken = created.CSRFToken
+		core.WriteJSON(w, http.StatusOK, caller)
+	}
+}
+
+// startLoginSession opens a login session for principal, sets its cookie and records a
+// session_login event, with the extra audit fields, if any, and returns the session. idToken is
+// the ID token of an OIDC login, kept in the session for the logout at the issuer ("" for the
+// other logins). It answers 500 and returns nil when the session cannot be opened; the caller
+// answers otherwise.
+func (s *uploader) startLoginSession(w http.ResponseWriter, r *http.Request, principal *auth.Principal, idToken string, extra map[string]any) *session.Session {
+	sessions := s.loginSessions
 	// The id is always new: the session of a cookie sent with the login ends (fixation).
 	if previous, err := r.Cookie(SessionCookieName); err == nil {
 		sessions.store.Delete(previous.Value)
 	}
-	id, _, err := sessions.store.Create(*principal)
+	id, created, err := sessions.store.CreateWithIDToken(*principal, idToken)
 	if err != nil {
 		core.WriteError(w, r, core.Errorf(http.StatusInternalServerError, "cannot open a session"))
-		return
+		return nil
 	}
-	setSessionCookie(w, id, sessions.store.Config().AbsoluteTimeout)
+	setSessionCookie(w, id, created.ExpiresAt.Sub(created.CreatedAt))
 	r = r.WithContext(auth.WithPrincipal(r.Context(), principal))
-	s.reg.Audit.Record(r, "session_login", sessionAuditFields(r, principal))
-	core.WriteJSON(w, http.StatusOK, whoAmIOf(principal))
+	fields := sessionAuditFields(r, principal)
+	for key, value := range extra {
+		fields[key] = value
+	}
+	s.reg.Audit.Record(r, "session_login", fields)
+	return created
 }
 
 // logout ends the session of the cookie, if any, and clears the cookie. It always answers 204,
@@ -130,11 +158,14 @@ func (s *uploader) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// authenticateReader checks the caller of a read (GET or HEAD): the Authorization header first,
-// as authenticate; without it, the session cookie. An unknown or expired cookie answers 401 and
-// clears the cookie. Without a header nor a cookie, it answers as authenticate.
-func (s *uploader) authenticateReader(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
-	if s.loginSessions == nil || r.Header.Get("Authorization") != "" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+// authenticateCaller checks the caller of a request: the Authorization header first, as
+// authenticate; without it, the session cookie. A read (GET or HEAD) needs the cookie only; a
+// write also needs the anti-CSRF token of the session in CSRFHeader, otherwise 403 and a
+// csrf_refused event: a page of another site makes the browser send the cookie, but cannot
+// read the token. An unknown or expired cookie answers 401 and clears the cookie. Without a
+// header nor a cookie, it answers as authenticate.
+func (s *uploader) authenticateCaller(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	if s.loginSessions == nil || r.Header.Get("Authorization") != "" {
 		return s.authenticate(w, r)
 	}
 	cookie, err := r.Cookie(SessionCookieName)
@@ -144,9 +175,19 @@ func (s *uploader) authenticateReader(w http.ResponseWriter, r *http.Request) (*
 	found, state := s.loginSessions.store.Lookup(cookie.Value)
 	switch state {
 	case session.Valid:
-		return r.WithContext(auth.WithPrincipal(r.Context(), &found.Principal)), true
+		if !isReadMethod(r.Method) && !s.checkCSRF(w, r, found) {
+			return r, false
+		}
+		debugAuthenticated(r, &found.Principal, "session cookie")
+		ctx := auth.WithPrincipal(r.Context(), &found.Principal)
+		return r.WithContext(context.WithValue(ctx, csrfTokenKey{}, found.CSRFToken)), true
 	case session.Expired:
+		slog.DebugContext(r.Context(), "auth: session expired: idle or absolute timeout reached, or the credentials of the login ended",
+			"subject", found.Principal.Subject, "method", r.Method, "path", r.URL.Path)
 		s.reg.Audit.Record(r, "session_expired", sessionAuditFields(r, &found.Principal))
+	default:
+		slog.DebugContext(r.Context(), "auth: session cookie unknown: logged out, purged after expiry, or opened before a restart or on another instance",
+			"method", r.Method, "path", r.URL.Path)
 	}
 	clearSessionCookie(w)
 	unauthorized := core.Errorf(http.StatusUnauthorized, "session expired or unknown: log in again")
@@ -155,11 +196,58 @@ func (s *uploader) authenticateReader(w http.ResponseWriter, r *http.Request) (*
 	return r, false
 }
 
+// checkCSRF reports whether the write r, authenticated by the cookie of current, carries the
+// anti-CSRF token of the session. Otherwise it answers 403 and records a csrf_refused event,
+// with the caller but never a token.
+func (s *uploader) checkCSRF(w http.ResponseWriter, r *http.Request, current *session.Session) bool {
+	sent := r.Header.Get(CSRFHeader)
+	if sent != "" && subtle.ConstantTimeCompare([]byte(sent), []byte(current.CSRFToken)) == 1 {
+		return true
+	}
+	reason := "token missing"
+	if sent != "" {
+		reason = "token mismatch"
+	}
+	slog.DebugContext(r.Context(), "auth: write with the session cookie refused: "+CSRFHeader+" "+reason,
+		"subject", current.Principal.Subject, "method", r.Method, "path", r.URL.Path)
+	fields := sessionAuditFields(r, &current.Principal)
+	fields["method"], fields["path"], fields["status"], fields["reason"] = r.Method, r.URL.Path, http.StatusForbidden, reason
+	s.reg.Audit.Record(r, "csrf_refused", fields)
+	core.WriteError(w, r, core.Errorf(http.StatusForbidden, "%s required: a write with the session cookie must send the csrfToken of the login or of /whoami", CSRFHeader))
+	return false
+}
+
+// csrfTokenKey keeps in the request context the anti-CSRF token of the session that
+// authenticated it, for /whoami.
+type csrfTokenKey struct{}
+
+// csrfTokenOf returns the anti-CSRF token of the session that authenticated r, "" when r was
+// not authenticated by a session cookie.
+func csrfTokenOf(r *http.Request) string {
+	token, _ := r.Context().Value(csrfTokenKey{}).(string)
+	return token
+}
+
+// isReadMethod reports whether method only reads: GET or HEAD.
+func isReadMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
+}
+
 // recordLoginFailure audits a refused login, with the user name tried but never a secret.
-func (s *uploader) recordLoginFailure(r *http.Request, status int, message string) {
-	fields := map[string]any{"status": status, "error": message, "user_agent": r.UserAgent()}
+func (s *uploader) recordLoginFailure(r *http.Request, status int, message, reason string) {
+	fields := map[string]any{}
 	if username, _, ok := r.BasicAuth(); ok {
 		fields["username"] = username
+	}
+	s.recordLoginFailureWith(r, status, message, reason, fields)
+}
+
+// recordLoginFailureWith audits a refused login with fields, such as the user name tried and
+// the issuer of an OIDC login; never a secret.
+func (s *uploader) recordLoginFailureWith(r *http.Request, status int, message, reason string, fields map[string]any) {
+	fields["status"], fields["error"], fields["user_agent"] = status, message, r.UserAgent()
+	if reason != "" {
+		fields["reason"] = reason
 	}
 	s.reg.Audit.Record(r, "session_login_failed", fields)
 }

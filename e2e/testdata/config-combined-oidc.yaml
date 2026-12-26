@@ -1,0 +1,70 @@
+asset-path: $HOME/.bridge/registry
+ui:
+  port: 3000
+  enable: true
+  host: localhost
+  base-path: /ui
+cors:
+  allowed-origins:
+    - http://localhost:3003
+    - http://localhost:3000
+auth:
+  type: oidc
+  # OIDC logs browsers in with a session cookie.
+  session:
+    enable: true
+  oauth2:
+    issuers:
+      - name: keycloak
+        issuer: http://localhost:8180/realms/main
+        # The ID tokens are made for the client: its id must be in the audience.
+        audience: [local-registry]
+        claims:
+          name: preferred_username
+          email: email
+          roles: realm_access.roles
+          permissions: scope
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publishers]}
+        login:
+          client-id: local-registry
+          # Read from the environment: export KC_CLIENT_SECRET from ../test-lab/authz/kc/.env.
+          client-secret: ${KC_CLIENT_SECRET}
+          label: Keycloak
+          # Login form of the web interface: POST /auth/oidc/keycloak/login (password grant,
+          # "Direct access grants" of the client).
+          self-login: true
+          # Redirect to the Keycloak login page ("Standard flow" of the client). Keycloak sends
+          # the browser back to redirect-url, registered as is in the redirectUris of the client
+          # (test-lab/authz/kc/realm/main-realm.json).
+          redirect: true
+          redirect-url: http://localhost:8077/auth/oidc/keycloak/callback
+          # Where Keycloak sends the browser back after the logout at Keycloak
+          # (post.logout.redirect.uris of the client, in test-lab/authz/kc/realm/main-realm.json).
+          logout-redirect-url: http://localhost:8077/auth/oidc/keycloak/logout/callback
+      - name: dex
+        issuer: http://localhost:5556/dex
+        # The ID tokens are made for the client: its id must be in the audience.
+        audience: [ local-registry ]
+        claims:
+          name: name
+          email: email
+          roles: groups
+        permissions:
+          read: { any-token: true }
+          publish: { roles: [ lr-publishers ] }
+        login:
+          client-id: local-registry
+          # Read from the environment: export DEX_CLIENT_SECRET from ../test-lab/authz/dex/.env.
+          client-secret: ${DEX_CLIENT_SECRET}
+          label: Dex (LDAP)
+          # Dex puts the groups claim in the ID token only when the groups scope is asked for.
+          scopes: [ openid, email, profile, groups ]
+          # Login form of the web interface: POST /auth/oidc/dex/login (password grant, through
+          # the passwordConnector ldap of Dex).
+          self-login: true
+          # Redirect to the Dex login page. Dex sends the browser back to redirect-url,
+          # registered as is in the redirectURIs of the client (test-lab/authz/dex/config.yaml).
+          redirect: true
+          redirect-url: http://localhost:8077/auth/oidc/dex/callback

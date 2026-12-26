@@ -82,10 +82,10 @@ func (a *BasicAuthenticator) Authenticate(_ context.Context, request *http.Reque
 		return nil, auth.ErrInvalidCredentials
 	}
 	return &auth.Principal{
-		Subject: "basic:" + user.Username,
-		Name:    user.Username,
-		Method:  auth.AuthMethodBasic,
-		Scopes:  slices.Clone(user.Scopes),
+		Subject:     "basic:" + user.Username,
+		Name:        user.Username,
+		Method:      auth.AuthMethodBasic,
+		Permissions: user.GrantedPermissions(),
 	}, nil
 }
 
@@ -101,6 +101,12 @@ func checkUser(user auth.BasicUser) error {
 	}
 	if _, err := base64.StdEncoding.DecodeString(user.Password); err != nil {
 		return fmt.Errorf("the password of user %q is not standard base64 (printf '%%s' 'the-password' | base64)", user.Username)
+	}
+	if len(user.Scopes) > 0 && len(user.Permissions) > 0 {
+		return fmt.Errorf("user %q: set scopes or permissions, not both", user.Username)
+	}
+	if err := auth.CheckPermissions(slices.Concat(user.Scopes, user.Permissions)); err != nil {
+		return fmt.Errorf("user %q: %v", user.Username, err)
 	}
 	return nil
 }

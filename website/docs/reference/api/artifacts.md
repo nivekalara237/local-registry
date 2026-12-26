@@ -27,9 +27,25 @@ curl -s https://registry.corp.example/bridge/artifacts
 
 ```json
 [
-  {"internal_type": 36, "name": "metadata.json", "path": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/metadata.json", "type": "Metadata"},
-  {"extra": {"Checksum": "sha256:3f1c…", "Format": "tar.gz", "ID": "bridge"}, "goarch": "amd64", "goos": "linux", "internal_type": 1,
-   "name": "bridge_1.4.2_linux_amd64.tar.gz", "path": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/bridge_1.4.2_linux_amd64.tar.gz", "type": "Archive"}
+  {
+    "internal_type": 36,
+    "name": "metadata.json",
+    "path": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/metadata.json",
+    "type": "Metadata"
+  },
+  {
+    "extra": {
+      "Checksum": "sha256:3f1c…",
+      "Format": "tar.gz",
+      "ID": "bridge"
+    },
+    "goarch": "amd64",
+    "goos": "linux",
+    "internal_type": 1,
+    "name": "bridge_1.4.2_linux_amd64.tar.gz",
+    "path": "https://registry.corp.example/bridge/artifacts/v1.4.2/files/bridge_1.4.2_linux_amd64.tar.gz",
+    "type": "Archive"
+  }
 ]
 ```
 
@@ -77,7 +93,18 @@ curl -s "https://registry.corp.example/artifacts/metadatas/bridge?version=v1.4.2
 ```
 
 ```json
-{"project_name": "bridge", "tag": "v1.4.2", "previous_tag": "v1.4.1", "version": "1.4.2", "commit": "9c9d7664ceef…", "date": "2026-10-10T20:01:27+02:00", "runtime": {"goos": "linux", "goarch": "amd64"}}
+{
+  "project_name": "bridge",
+  "tag": "v1.4.2",
+  "previous_tag": "v1.4.1",
+  "version": "1.4.2",
+  "commit": "9c9d7664ceef…",
+  "date": "2026-10-10T20:01:27+02:00",
+  "runtime": {
+    "goos": "linux",
+    "goarch": "amd64"
+  }
+}
 ```
 
 | Status | Cause |
@@ -97,8 +124,18 @@ curl -s https://registry.corp.example/artifacts/all
 
 ```json
 [
-  {"provider": "bridge", "artifacts_json": "[…]", "metadata_json": "", "checksums_text": ""},
-  {"provider": "v1.4.2", "artifacts_json": "[…]", "metadata_json": "{\"tag\":\"v1.4.2\",…}", "checksums_text": "3f1c…  bridge_1.4.2_linux_amd64.tar.gz\n…"}
+  {
+    "provider": "bridge",
+    "artifacts_json": "[…]",
+    "metadata_json": "",
+    "checksums_text": ""
+  },
+  {
+    "provider": "v1.4.2",
+    "artifacts_json": "[…]",
+    "metadata_json": "{\"tag\":\"v1.4.2\",…}",
+    "checksums_text": "3f1c…  bridge_1.4.2_linux_amd64.tar.gz\n…"
+  }
 ]
 ```
 
@@ -129,7 +166,9 @@ curl -s http://localhost:8077/healthz
 ```
 
 ```json
-{"status": "ok"}
+{
+  "status": "ok"
+}
 ```
 
 It always answers `200`; it does not check the disk.

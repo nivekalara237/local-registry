@@ -51,7 +51,9 @@ jobs:
           LOCAL_REGISTRY_TEST_S3_ENDPOINT: http://127.0.0.1:8333
           AWS_ACCESS_KEY_ID: testkey # test credentials of the SeaweedFS above, not a secret
           AWS_SECRET_ACCESS_KEY: testsecret
-        run: go test -race -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
+        run: |
+          coverpkg=$(go list ./... | grep -v -e '/e2e/tools/' -e '/internal/testutil' | paste -sd, -)
+          go test -race -count=1 -covermode=atomic -coverpkg="$coverpkg" -coverprofile=coverage.out ./...
       - name: coverage summary
         run: go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

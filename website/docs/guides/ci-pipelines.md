@@ -93,6 +93,10 @@ Define `LOCAL_REGISTRY_UPLOAD_TOKEN` as a masked and protected variable, then pr
 
 Also choose the GoReleaser image tag that matches the version your project uses.
 
+## Without a stored secret
+
+GitHub Actions and GitLab CI can hand each job a short-lived token signed by the platform, describing the repository and the branch it runs for. With `auth.type: oauth2`, the registry accepts these tokens: no upload token to store, rotate or leak, and `publishedBy` names the exact pipeline. See [GitLab CI](../operations/authentication.md#gitlab-ci) and [GitHub Actions](../operations/authentication.md#github-actions) for the configuration of both sides, then publish with `scripts/upload.sh --jwt-token "$TOKEN"`.
+
 ## Files without GoReleaser
 
 If your product is built without GoReleaser, replace the GoReleaser step with the commands that produce your files. Then pass a directory holding the artifacts to publish, and the target version.

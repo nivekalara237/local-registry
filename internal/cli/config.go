@@ -21,7 +21,7 @@ func newConfigCmd() *cobra.Command {
 		Long: `Resolve the configuration exactly as 'serve' would (flags, environment, configuration
 file, defaults), validate it, and print each setting with its source. No secret is printed:
 for the upload token, only whether it is set and its token_id, as written in the audit log;
-for auth.type basic, only the user names.
+for auth.type basic, only the user names; for auth.type oauth2, the trusted issuers.
 ` + configHelp,
 		Example: `  local-registry config --config /etc/local-registry/config.yaml
   LOCAL_REGISTRY_PORT=9000 local-registry config --asset-path /srv/registry`,

@@ -77,6 +77,7 @@ func TestRoutesOnEveryBackend(t *testing.T) {
 				{"GET", "/gitlab/index", http.StatusOK},
 				{"GET", "/products", http.StatusOK},
 				{"GET", "/products/search?q=gitlab", http.StatusOK},
+				{"GET", "/releases/search?publishedBy=1ec1c26b50d5", http.StatusOK},
 				{"GET", "/artifacts/metadatas/gitlab", http.StatusOK},
 				{"POST", "/releases/gitlab/v0.1.0", http.StatusOK},
 			} {
@@ -411,7 +412,7 @@ func TestReadsOfObjectStoreAreCached(t *testing.T) {
 	testutil.PutAll(t, h, "v0.1.0", files)
 	testutil.PublishOK(t, h, "/gitlab/artifacts/v0.1.0/publish?latest=true")
 
-	reads := []string{"/products", "/gitlab/index", "/products/search?q=gitlab"}
+	reads := []string{"/products", "/gitlab/index", "/products/search?q=gitlab", "/releases/search?publishedBy=1ec1c26b50d5"}
 	get := func() {
 		t.Helper()
 		for _, target := range reads {

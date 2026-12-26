@@ -1,0 +1,39 @@
+asset-path: $HOME/.bridge/registry
+ui:
+  port: 3000
+  enable: true
+  host: localhost
+  base-path: /ui
+cors:
+  allowed-origins:
+    - http://localhost:3003
+    - http://localhost:3000
+auth:
+  type: jwt
+  token:
+    value: ${LR_UPLOAD_TOKEN}          # optionnel : le token d'upload reste accepté à côté
+  oauth2:
+    issuers:
+      - name: casdoor
+        issuer: http://localhost:8010   # = "iss" des jetons, au caractère près
+        audience: ["16ad37411920f4b7642f"]
+        algorithms: [RS256]
+        claims:
+          subject: sub                  # UUID de l'utilisateur chez Casdoor
+          name: name                    # nom d'utilisateur Casdoor
+          email: email
+          roles: roles.name                 # ["<org>/lr-publishers", ...]
+          permissions: permissions.name
+        permissions:
+          read:
+            any-token: true
+          publish:
+            roles: publishers
+            permissions:
+            - permission_publish
+          delete:
+            roles: publishers
+            permissions:
+            - permission_delete
+  session:
+    enable: true

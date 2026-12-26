@@ -4,6 +4,8 @@
 #   e2e/hurl/run.sh                     build, start a server on an empty asset path, run every scenario
 #   e2e/hurl/run.sh products.hurl       run only these scenarios (seed/ always runs first)
 #   e2e/hurl/run.sh auth/basic.hurl     run only these auth scenarios (see below)
+#   e2e/hurl/run.sh jwt/jwt.hurl        run only these jwt scenarios (see below)
+#   e2e/hurl/run.sh oidc/redirect.hurl  run only these oidc scenarios (see below)
 #   URL=https://registry.example.com e2e/hurl/run.sh products.hurl
 #                                       run against a running server: no build, no seed, no auth/
 #
@@ -11,29 +13,44 @@
 # restarted on the same data with a configuration file holding the basic user alice, login
 # sessions (auth.session.enable), and --anonymous-read=false.
 #
+# The scenarios of jwt/ run last, on a server restarted with auth.type oauth2: one issuer whose
+# ES256 key e2e/tools/jwtsign makes for the run, login sessions and --anonymous-read=false.
+# The tokens are signed by the same tool, before the scenarios run.
+#
+# The scenarios of oidc/ run after them, on a server restarted with auth.type oidc: one issuer,
+# played by e2e/tools/fakeidp on IDP_PORT (default 18095), with the redirect login and the
+# self-login, the logout at the issuer, login sessions, --anonymous-read=false, and
+# ui.public-url http://localhost:3000/ui where the redirect login and the logout bring the
+# browser back.
+#
 # Environment:
 #   PORT          port of the local server (default 18090)
+#   IDP_PORT      port of the fake identity provider of the oidc scenarios (default 18095)
 #   HURL_REPORT   directory for the HTML and JUnit reports (default: none)
 #   HURL_OPTS     extra hurl options, such as --very-verbose
 #
-# The upload token and alice's password are drawn for the run and handed to hurl through a
-# secrets file: they never appear on a command line nor in the reports.
+# The upload token, the passwords, the client secret and the JWTs are drawn for the run and handed to hurl
+# through a secrets file: they never appear on a command line nor in the reports.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 port=${PORT:-18090}
+idpPort=${IDP_PORT:-18095}
 work=$(mktemp -d)
 pid=
+idpPid=
 # generated holds the file of upload-sessions.hurl and its parts, made for the run: --file-root
 # only lets hurl read under $here.
 generated="$here/fixtures/.generated"
 
 cleanup() {
-  if [ -n "$pid" ]; then
-    kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-  fi
+  for running in "$pid" "$idpPid"; do
+    if [ -n "$running" ]; then
+      kill "$running" 2>/dev/null || true
+      wait "$running" 2>/dev/null || true
+    fi
+  done
   rm -rf "$work" "$generated"
 }
 trap cleanup EXIT
@@ -43,16 +60,22 @@ command -v hurl >/dev/null || { echo "hurl is not installed: https://hurl.dev/do
 cd "$here"
 scenarios=()
 authScenarios=()
+jwtScenarios=()
+oidcScenarios=()
 if [ "$#" -gt 0 ]; then
   for scenario in "$@"; do
     case $scenario in
       auth/*) authScenarios+=("$scenario") ;;
+      jwt/*) jwtScenarios+=("$scenario") ;;
+      oidc/*) oidcScenarios+=("$scenario") ;;
       *) scenarios+=("$scenario") ;;
     esac
   done
 else
   scenarios=(*.hurl)
   authScenarios=(auth/*.hurl)
+  jwtScenarios=(jwt/*.hurl)
+  oidcScenarios=(oidc/*.hurl)
 fi
 
 report=()
@@ -65,7 +88,7 @@ fi
 # typically after an editor reformatted it: the server would only answer 422.
 checkFixtures() {
   local hurl line want file got bad=0
-  for hurl in *.hurl seed/*.hurl auth/*.hurl; do
+  for hurl in *.hurl seed/*.hurl auth/*.hurl jwt/*.hurl oidc/*.hurl; do
     want=
     while IFS= read -r line; do
       case $line in
@@ -188,6 +211,7 @@ auth:
     users:
       - username: alice
         password: $(printf '%s' "$alicePassword" | base64)
+        scopes: [read, publish]
   session:
     enable: true
 YAML
@@ -201,6 +225,127 @@ YAML
     fi
     hurl --test --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${authReport[@]+"${authReport[@]}"} ${HURL_OPTS:-} "${authScenarios[@]}" || status=$?
     [ "$status" -eq 0 ] || printServerLog
+  fi
+fi
+
+if [ "${#jwtScenarios[@]}" -gt 0 ] && [ "$status" -eq 0 ]; then
+  if [ -n "${URL:-}" ]; then
+    echo "skipping ${jwtScenarios[*]}: they need a server started by this script" >&2
+  else
+    # jwtsign plays the identity provider: the key of the issuer, and a key it does not trust.
+    (cd "$repo" && go build -o "$work/jwtsign" ./e2e/tools/jwtsign)
+    mkdir -p "$work/issuer" "$work/foreign"
+    "$work/jwtsign" keygen "$work/issuer"
+    "$work/jwtsign" keygen "$work/foreign"
+    issuer=https://sso.e2e.example.com/realms/main
+
+    # claimsOf prints the claims of a token: claimsOf <iss> <aud> <sub> <name> <groups as JSON>.
+    claimsOf() {
+      printf '{"iss":"%s","aud":"%s","sub":"%s","preferred_username":"%s","email":"%s@example.com","groups":%s}' \
+        "$1" "$2" "$3" "$4" "$4" "$5"
+    }
+    # signWith prints a JWT: signWith <key dir> <ttl> <claims>.
+    signWith() { "$work/jwtsign" sign -key "$work/$1/issuer-key.pem" -ttl "$2" "$3"; }
+    alice=$(claimsOf "$issuer" local-registry u-alice alice '["lr-publish"]')
+    {
+      printf 'jwt_alice=%s\n' "$(signWith issuer 5m "$alice")"
+      printf 'jwt_bob=%s\n' "$(signWith issuer 5m "$(claimsOf "$issuer" local-registry u-bob bob '[]')")"
+      printf 'jwt_expired=%s\n' "$(signWith issuer -1h "$alice")"
+      printf 'jwt_other_audience=%s\n' "$(signWith issuer 5m "$(claimsOf "$issuer" other-app u-alice alice '["lr-publish"]')")"
+      printf 'jwt_other_issuer=%s\n' "$(signWith issuer 5m "$(claimsOf https://evil.example.com local-registry u-alice alice '["lr-publish"]')")"
+      printf 'jwt_foreign_key=%s\n' "$(signWith foreign 5m "$alice")"
+    } >>"$secrets"
+    (umask 077 && cat >"$work/config-jwt.yaml" <<YAML
+auth:
+  type: oauth2
+  oauth2:
+    issuers:
+      - name: corp-sso
+        issuer: $issuer
+        audience: [local-registry]
+        public-key-file: $work/issuer/issuer.pem
+        claims: {name: preferred_username, email: email, roles: groups}
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publish]}
+  session:
+    enable: true
+YAML
+    )
+    stopServer
+    startServer --config "$work/config-jwt.yaml" --anonymous-read=false
+    jwtReport=()
+    if [ -n "${HURL_REPORT:-}" ]; then
+      jwtReport=(--report-html "$HURL_REPORT/html-jwt" --report-junit "$HURL_REPORT/junit-jwt.xml")
+    fi
+    hurl --test --file-root "$here" --secrets-file "$secrets" --variable "url=$url" ${jwtReport[@]+"${jwtReport[@]}"} ${HURL_OPTS:-} "${jwtScenarios[@]}" || status=$?
+    [ "$status" -eq 0 ] || printServerLog
+  fi
+fi
+
+if [ "${#oidcScenarios[@]}" -gt 0 ] && [ "$status" -eq 0 ]; then
+  if [ -n "${URL:-}" ]; then
+    echo "skipping ${oidcScenarios[*]}: they need a server started by this script" >&2
+  else
+    idpURL="http://127.0.0.1:$idpPort"
+    if curl -fsS -o /dev/null "$idpURL/healthz" 2>/dev/null; then
+      echo "port $idpPort is already in use: set IDP_PORT" >&2
+      exit 1
+    fi
+    # fakeidp plays the identity provider: the client secret and the passwords of alice and bob
+    # reach it, and the server, through the environment only.
+    (cd "$repo" && go build -o "$work/fakeidp" ./e2e/tools/fakeidp)
+    clientSecret=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    oidcAlice=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+    oidcBob=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+    printf 'oidc_alice_password=%s\noidc_bob_password=%s\n' "$oidcAlice" "$oidcBob" >>"$secrets"
+    FAKEIDP_CLIENT_SECRET=$clientSecret FAKEIDP_PASSWORDS="alice=$oidcAlice,bob=$oidcBob" \
+      "$work/fakeidp" -addr "127.0.0.1:$idpPort" \
+      -post-logout-redirect-uri "$url/auth/oidc/fake/logout/callback" >"$work/fakeidp.log" 2>&1 &
+    idpPid=$!
+    unset oidcAlice oidcBob
+    for _ in $(seq 50); do
+      curl -fsS -o /dev/null "$idpURL/healthz" 2>/dev/null && break
+      kill -0 "$idpPid" 2>/dev/null || { cat "$work/fakeidp.log" >&2; exit 1; }
+      sleep 0.1
+    done
+    (umask 077 && cat >"$work/config-oidc.yaml" <<YAML
+ui:
+  public-url: http://localhost:3000
+  base-path: /ui
+auth:
+  type: oidc
+  oauth2:
+    issuers:
+      - name: fake
+        issuer: $idpURL
+        audience: [local-registry]
+        claims: {name: preferred_username, email: email, roles: groups}
+        permissions:
+          read: {any-token: true}
+          publish: {roles: [lr-publish]}
+        login:
+          client-id: local-registry
+          client-secret: \${OIDC_CLIENT_SECRET}
+          label: Fake IdP
+          self-login: true
+  session:
+    enable: true
+YAML
+    )
+    stopServer
+    OIDC_CLIENT_SECRET=$clientSecret startServer --config "$work/config-oidc.yaml" --anonymous-read=false
+    unset clientSecret
+    oidcReport=()
+    if [ -n "${HURL_REPORT:-}" ]; then
+      oidcReport=(--report-html "$HURL_REPORT/html-oidc" --report-junit "$HURL_REPORT/junit-oidc.xml")
+    fi
+    hurl --test --file-root "$here" --secrets-file "$secrets" --variable "url=$url" --variable "idp_url=$idpURL" ${oidcReport[@]+"${oidcReport[@]}"} ${HURL_OPTS:-} "${oidcScenarios[@]}" || status=$?
+    if [ "$status" -ne 0 ]; then
+      printServerLog
+      echo "--- fakeidp log" >&2
+      cat "$work/fakeidp.log" >&2
+    fi
   fi
 fi
 exit "$status"

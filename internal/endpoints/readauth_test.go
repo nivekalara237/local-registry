@@ -35,7 +35,9 @@ func TestProtectedReads(t *testing.T) {
 		Token:        testutil.TestToken,
 		ProtectReads: true,
 		Auth: &auth.AuthConfig{Type: auth.AuthMethodBasic, Basic: auth.BasicConfig{Users: []auth.BasicUser{
-			{Username: "alice", Password: base64.StdEncoding.EncodeToString([]byte("alice-pw"))},
+			{Username: "alice", Password: base64.StdEncoding.EncodeToString([]byte("alice-pw")), Scopes: auth.Scopes{"read", "publish"}},
+			{Username: "reader", Password: base64.StdEncoding.EncodeToString([]byte("reader-pw"))},
+			{Username: "writer", Password: base64.StdEncoding.EncodeToString([]byte("writer-pw")), Scopes: auth.Scopes{"publish"}},
 		}}},
 	})
 
@@ -48,11 +50,21 @@ func TestProtectedReads(t *testing.T) {
 		{"wrong password", testutil.Call{Method: "GET", Target: "/products", Header: basicHeader("alice", "wrong")}, http.StatusUnauthorized},
 		{"legacy POST read", testutil.Call{Method: "POST", Target: "/releases/gitlab/latest"}, http.StatusUnauthorized},
 		{"file download", testutil.Call{Method: "GET", Target: "/gitlab/artifacts/v0.1.0/files/a.bin"}, http.StatusUnauthorized},
+		{"release search", testutil.Call{Method: "GET", Target: "/releases/search?publishedBy=basic:alice"}, http.StatusUnauthorized},
+		{"release search, user", testutil.Call{Method: "GET", Target: "/releases/search?publishedBy=basic:alice", Header: basicHeader("reader", "reader-pw")}, http.StatusOK},
 		{"user", testutil.Call{Method: "GET", Target: "/products", Header: basicHeader("alice", "alice-pw")}, http.StatusOK},
 		{"upload token", testutil.Call{Method: "GET", Target: "/products", Token: testutil.TestToken}, http.StatusOK},
 		{"public capabilities", testutil.Call{Method: "GET", Target: "/capabilities"}, http.StatusOK},
 		{"public schema", testutil.Call{Method: "GET", Target: "/registry/json-schema"}, http.StatusOK},
 		{"write still checked", testutil.Call{Method: "PUT", Target: "/gitlab/artifacts/v0.1.0/files/a.bin", Body: "x", Header: basicHeader("alice", "alice-pw")}, http.StatusCreated},
+		// Permissions: read for the reads, publish for the writes, none for /whoami.
+		{"reader reads", testutil.Call{Method: "GET", Target: "/products", Header: basicHeader("reader", "reader-pw")}, http.StatusOK},
+		{"reader cannot write", testutil.Call{Method: "PUT", Target: "/gitlab/artifacts/v0.1.0/files/b.bin", Body: "x", Header: basicHeader("reader", "reader-pw")}, http.StatusForbidden},
+		{"writer cannot read", testutil.Call{Method: "GET", Target: "/products", Header: basicHeader("writer", "writer-pw")}, http.StatusForbidden},
+		{"writer cannot POST a read", testutil.Call{Method: "POST", Target: "/releases/gitlab/latest", Header: basicHeader("writer", "writer-pw")}, http.StatusForbidden},
+		{"writer writes", testutil.Call{Method: "PUT", Target: "/gitlab/artifacts/v0.1.0/files/c.bin", Body: "x", Header: basicHeader("writer", "writer-pw")}, http.StatusCreated},
+		{"writer opens an upload session", testutil.Call{Method: "POST", Target: "/gitlab/artifacts/v0.1.0/uploads", Body: `{"name":"d.bin","size":1}`, Header: basicHeader("writer", "writer-pw")}, http.StatusCreated},
+		{"writer asks who it is", testutil.Call{Method: "GET", Target: "/whoami", Header: basicHeader("writer", "writer-pw")}, http.StatusOK},
 	}
 	for _, tc := range cases {
 		rec, _ := testutil.Do(t, h, tc.call)
@@ -70,8 +82,8 @@ func TestProtectedReads(t *testing.T) {
 			failures++
 		}
 	}
-	if failures != 4 {
-		t.Errorf("auth_failed events = %d, want 4 (one per refused read)", failures)
+	if failures != 5 {
+		t.Errorf("auth_failed events = %d, want 5 (one per refused read)", failures)
 	}
 }
 

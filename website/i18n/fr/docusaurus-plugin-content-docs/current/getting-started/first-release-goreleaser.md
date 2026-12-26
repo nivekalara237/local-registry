@@ -106,7 +106,12 @@ La première commande affiche la version courante et les versions du produit. La
 Pour chaque fichier, la description indique notamment sa plateforme, sa taille, son SHA-256 et son adresse de téléchargement :
 
 ```json
-{ "name": "bridge_1.4.2_linux_amd64.tar.gz", "os": "linux", "arch": "amd64", "sha256": "3f1c…" }
+{
+  "name": "bridge_1.4.2_linux_amd64.tar.gz",
+  "os": "linux",
+  "arch": "amd64",
+  "sha256": "3f1c…"
+}
 ```
 
 Ces deux documents sont le moyen stable pour les clients de trouver et de vérifier les fichiers. Consultez [Consommer les versions](../guides/consume-releases.md).

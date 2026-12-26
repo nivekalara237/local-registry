@@ -22,6 +22,8 @@ func sessionCORSHandler() http.Handler {
 	mux.HandleFunc("GET /products", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("POST "+endpoints.SessionPath, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("DELETE "+endpoints.SessionPath, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("POST /auth/oidc/kc/login", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("POST /auth/oidc/kc/logout", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("PUT /p/artifacts/v1/files/a", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusCreated) })
 	return corsMiddleware([]string{uiOrigin}, true, mux)
 }
@@ -50,15 +52,43 @@ func TestCORSWithLoginSessions(t *testing.T) {
 		}
 	}
 
-	// A write stays out of reach of every page.
-	rec = corsRequest(h, "OPTIONS", "/p/artifacts/v1/files/a", "Origin", uiOrigin, "Access-Control-Request-Method", "PUT")
-	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
-		t.Errorf("PUT preflight allowed: %v", rec.Header())
+	// A write from the allowed origins, with the session cookie and its anti-CSRF token only:
+	// no Authorization (webapp_server_test: without sessions, no write at all).
+	for _, method := range []string{"PUT", "POST", "DELETE"} {
+		rec = corsRequest(h, "OPTIONS", "/p/artifacts/v1/files/a", "Origin", uiOrigin, "Access-Control-Request-Method", method)
+		allowHeaders := rec.Header().Get("Access-Control-Allow-Headers")
+		if rec.Header().Get("Access-Control-Allow-Origin") != uiOrigin || rec.Header().Get("Access-Control-Allow-Credentials") != "true" ||
+			!strings.Contains(allowHeaders, endpoints.CSRFHeader) || strings.Contains(allowHeaders, "Authorization") {
+			t.Errorf("%s preflight: %v", method, rec.Header())
+		}
 	}
-	// POST and DELETE elsewhere are not allowed by the preflight.
-	rec = corsRequest(h, "OPTIONS", "/products", "Origin", uiOrigin, "Access-Control-Request-Method", "POST")
+	rec = corsRequest(h, "PUT", "/p/artifacts/v1/files/a", "Origin", uiOrigin, "Cookie", endpoints.SessionCookieName+"=s")
+	if rec.Code != http.StatusCreated || rec.Header().Get("Access-Control-Allow-Origin") != uiOrigin || rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+		t.Errorf("PUT with the cookie: status %d, %v", rec.Code, rec.Header())
+	}
+	// PATCH and the other methods stay out of reach.
+	rec = corsRequest(h, "OPTIONS", "/products", "Origin", uiOrigin, "Access-Control-Request-Method", "PATCH")
 	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
-		t.Errorf("POST preflight outside the login route: %v", rec.Header())
+		t.Errorf("PATCH preflight allowed: %v", rec.Header())
+	}
+}
+
+func TestCookieWriteFromAnotherOriginRefused(t *testing.T) {
+	h := sessionCORSHandler()
+	const write = "/p/artifacts/v1/files/a"
+	if rec := corsRequest(h, "PUT", write, "Origin", "https://evil.example", "Cookie", endpoints.SessionCookieName+"=s"); rec.Code != http.StatusForbidden {
+		t.Errorf("write with the cookie from a foreign origin: status %d, want 403", rec.Code)
+	}
+	// The server's own origin, a write with Authorization, and a write without Origin pass to
+	// the route, which checks the credentials.
+	if rec := corsRequest(h, "PUT", "http://localhost:8077"+write, "Origin", "http://localhost:8077", "Cookie", endpoints.SessionCookieName+"=s"); rec.Code != http.StatusCreated {
+		t.Errorf("own origin: status %d", rec.Code)
+	}
+	if rec := corsRequest(h, "PUT", write, "Origin", "https://evil.example", "Authorization", "Bearer x"); rec.Code != http.StatusCreated || rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("write with Authorization from a foreign origin: status %d, %v", rec.Code, rec.Header())
+	}
+	if rec := corsRequest(h, "PUT", write, "Cookie", endpoints.SessionCookieName+"=s"); rec.Code != http.StatusCreated {
+		t.Errorf("without Origin: status %d", rec.Code)
 	}
 }
 
@@ -150,5 +180,44 @@ func TestRequestLogHoldsNoSecret(t *testing.T) {
 		if strings.Contains(logged, secret) {
 			t.Errorf("the request log holds %q:\n%s", secret, logged)
 		}
+	}
+}
+
+func TestOIDCSelfLoginCORS(t *testing.T) {
+	h := sessionCORSHandler()
+	const selfLogin = "/auth/oidc/kc/login"
+
+	rec := corsRequest(h, "OPTIONS", selfLogin, "Origin", uiOrigin, "Access-Control-Request-Method", "POST")
+	if rec.Header().Get("Access-Control-Allow-Methods") != "POST" || rec.Header().Get("Access-Control-Allow-Credentials") != "true" ||
+		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Content-Type") {
+		t.Errorf("preflight of the self-login: %v", rec.Header())
+	}
+	rec = corsRequest(h, "POST", selfLogin, "Origin", uiOrigin)
+	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != uiOrigin {
+		t.Errorf("self-login from the web interface: status %d, %v", rec.Code, rec.Header())
+	}
+	// Login CSRF: a page of another site cannot log the browser in.
+	if rec := corsRequest(h, "POST", selfLogin, "Origin", "https://evil.example"); rec.Code != http.StatusForbidden {
+		t.Errorf("self-login from a foreign origin: status %d, want 403", rec.Code)
+	}
+	if rec := corsRequest(h, "POST", selfLogin); rec.Code != http.StatusOK {
+		t.Errorf("self-login without Origin (curl): status %d", rec.Code)
+	}
+}
+
+// TestOIDCLogoutCORS checks that only the allowed origins may post the logout at an issuer: a
+// page of another site cannot send the browser to the issuer's logout.
+func TestOIDCLogoutCORS(t *testing.T) {
+	h := sessionCORSHandler()
+	const logout = "/auth/oidc/kc/logout"
+	if rec := corsRequest(h, "POST", logout, "Origin", uiOrigin); rec.Code != http.StatusOK {
+		t.Errorf("logout from the web interface: status %d", rec.Code)
+	}
+	if rec := corsRequest(h, "POST", logout, "Origin", "https://evil.example"); rec.Code != http.StatusForbidden {
+		t.Errorf("logout from a foreign origin: status %d, want 403", rec.Code)
+	}
+	rec := corsRequest(h, "OPTIONS", logout, "Origin", uiOrigin, "Access-Control-Request-Method", "POST")
+	if rec.Header().Get("Access-Control-Allow-Methods") != "POST" {
+		t.Errorf("preflight of the logout: %v", rec.Header())
 	}
 }
