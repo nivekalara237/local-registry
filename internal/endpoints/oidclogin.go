@@ -146,6 +146,9 @@ func (s *uploader) oidcRedirectLogin(w http.ResponseWriter, r *http.Request) {
 		Name: OIDCStateCookieName, Value: state, Path: "/", MaxAge: int(oidc.PendingTTL.Seconds()),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
+	debugOIDC(r, "redirect login started", issuerName, "authorization_endpoint", withoutQuery(authorizationURL),
+		"redirect_uri", queryValue(authorizationURL, "redirect_uri"), "scope", queryValue(authorizationURL, "scope"),
+		"return_to", r.URL.Query().Get("return_to"))
 	http.Redirect(w, r, authorizationURL, http.StatusFound)
 }
 
@@ -164,6 +167,7 @@ func (s *uploader) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	})
 	auditFields := map[string]any{"method": string(auth.AuthMethodOIDC), "issuer": issuerName}
 	refuse := func(returnTo, loginError, reason string) {
+		debugOIDC(r, "redirect login refused", issuerName, "reason", reason, LoginErrorParameter, loginError)
 		fields := map[string]any{"method": string(auth.AuthMethodOIDC), "issuer": issuerName, LoginErrorParameter: loginError}
 		s.recordLoginFailureWith(r, http.StatusSeeOther, "redirect login refused", reason, fields)
 		http.Redirect(w, r, s.uiAddress(returnTo, loginError), http.StatusSeeOther)
@@ -175,6 +179,8 @@ func (s *uploader) oidcCallback(w http.ResponseWriter, r *http.Request) {
 
 	query := r.URL.Query()
 	callback := oidc.Callback{State: query.Get("state"), Code: query.Get("code"), Error: query.Get("error"), Issuer: query.Get("iss")}
+	debugOIDC(r, "callback received", issuerName, "code_sent", callback.Code != "", "state_sent", callback.State != "",
+		"error", callback.Error, "error_description", query.Get("error_description"), "iss", callback.Issuer)
 	cookie, err := r.Cookie(OIDCStateCookieName)
 	switch {
 	case callback.State == "":
@@ -209,6 +215,7 @@ func (s *uploader) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		refuse(returnTo, oidc.LoginErrorOf(err), reason)
 		return
 	}
+	debugOIDC(r, "redirect login done", issuerName, "subject", identity.Principal.Subject, "permissions", identity.Principal.Permissions)
 	if s.startLoginSession(w, r, identity.Principal, identity.IDToken, auditFields) != nil {
 		http.Redirect(w, r, s.uiAddress(returnTo, ""), http.StatusSeeOther)
 	}
@@ -261,6 +268,7 @@ func (s *uploader) oidcSelfLogin(w http.ResponseWriter, r *http.Request) {
 		return fields
 	}
 	refuse := func(status int, message, reason, username string) {
+		debugOIDC(r, "self-login refused", issuerName, "username", username, "status", status, "reason", reason)
 		s.recordLoginFailureWith(r, status, message, reason, auditFields(username))
 		core.WriteError(w, r, core.Errorf(status, "%s", message))
 	}
@@ -286,6 +294,7 @@ func (s *uploader) oidcSelfLogin(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusTooManyRequests, "too many failed logins: retry later", "", body.Username)
 		return
 	}
+	debugOIDC(r, "self-login attempt", issuerName, "username", body.Username)
 	identity, err := s.oidc.SelfLogin(r.Context(), issuerName, body.Username, body.Password)
 	switch {
 	case errors.Is(err, oidc.ErrNoLogin):
@@ -306,6 +315,7 @@ func (s *uploader) oidcSelfLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessions.limiter.Succeed(limiterKey)
+	debugOIDC(r, "self-login done", issuerName, "subject", identity.Principal.Subject, "permissions", identity.Principal.Permissions)
 	s.openLoginSession(w, r, identity.Principal, identity.IDToken, auditFields(""))
 }
 

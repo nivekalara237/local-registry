@@ -93,12 +93,14 @@ func (s *uploader) oidcLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	failed := func() {
+		debugOIDC(r, "logout failed: back to the web interface with "+LogoutErrorParameter+"="+LogoutFailed, issuerName)
 		http.Redirect(w, r, s.uiAddressWith(returnTo, LogoutErrorParameter, LogoutFailed), http.StatusSeeOther)
 	}
 
 	sessionID, current := s.logoutSession(r)
 	if current != nil {
 		if !isSessionOf(current, issuerName) {
+			debugOIDC(r, "logout refused: the session was not opened by this issuer", issuerName, "subject", current.Principal.Subject)
 			failed()
 			return
 		}
@@ -127,6 +129,9 @@ func (s *uploader) oidcLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	debugOIDC(r, "logout sent to the issuer", issuerName, "session", current != nil,
+		"end_session_endpoint", withoutQuery(logout.EndSession), "id_token_hint", logout.Parameters.Has("id_token_hint"),
+		"post_logout_redirect_uri", logout.Parameters.Get("post_logout_redirect_uri"))
 	if current != nil {
 		if ended := s.loginSessions.store.Delete(sessionID); ended != nil {
 			fields := sessionAuditFields(r, &ended.Principal)
@@ -188,6 +193,7 @@ func (s *uploader) oidcLogoutCallback(w http.ResponseWriter, r *http.Request) {
 	issuerName := r.PathValue("name")
 	setLoginHeaders(w)
 	returnTo, err := s.oidc.FinishLogout(issuerName, r.URL.Query().Get("state"))
+	debugOIDC(r, "logout callback", issuerName, "state_known", err == nil, "error", r.URL.Query().Get("error"))
 	if err != nil {
 		core.WriteError(w, r, core.Errorf(http.StatusNotFound, "no logout at issuer %q", issuerName))
 		return

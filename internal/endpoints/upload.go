@@ -326,9 +326,13 @@ func (s *uploader) allowed(w http.ResponseWriter, r *http.Request, permission au
 func (s *uploader) authenticate(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	principal, err := s.authorize(r)
 	if err != nil {
+		debugRefused(r, err)
 		s.auditAuthFailure(r, err)
 		s.writeAuthError(w, r, err)
 		return r, false
+	}
+	if _, already := auth.PrincipalFromContext(r.Context()); !already { // a protected read authenticated it first
+		debugAuthenticated(r, principal, "authorization header")
 	}
 	return r.WithContext(auth.WithPrincipal(r.Context(), principal)), true
 }

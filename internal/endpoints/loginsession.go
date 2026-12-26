@@ -3,6 +3,7 @@ package endpoints
 import (
 	"context"
 	"crypto/subtle"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -177,10 +178,16 @@ func (s *uploader) authenticateCaller(w http.ResponseWriter, r *http.Request) (*
 		if !isReadMethod(r.Method) && !s.checkCSRF(w, r, found) {
 			return r, false
 		}
+		debugAuthenticated(r, &found.Principal, "session cookie")
 		ctx := auth.WithPrincipal(r.Context(), &found.Principal)
 		return r.WithContext(context.WithValue(ctx, csrfTokenKey{}, found.CSRFToken)), true
 	case session.Expired:
+		slog.DebugContext(r.Context(), "auth: session expired: idle or absolute timeout reached, or the credentials of the login ended",
+			"subject", found.Principal.Subject, "method", r.Method, "path", r.URL.Path)
 		s.reg.Audit.Record(r, "session_expired", sessionAuditFields(r, &found.Principal))
+	default:
+		slog.DebugContext(r.Context(), "auth: session cookie unknown: logged out, purged after expiry, or opened before a restart or on another instance",
+			"method", r.Method, "path", r.URL.Path)
 	}
 	clearSessionCookie(w)
 	unauthorized := core.Errorf(http.StatusUnauthorized, "session expired or unknown: log in again")
@@ -201,6 +208,8 @@ func (s *uploader) checkCSRF(w http.ResponseWriter, r *http.Request, current *se
 	if sent != "" {
 		reason = "token mismatch"
 	}
+	slog.DebugContext(r.Context(), "auth: write with the session cookie refused: "+CSRFHeader+" "+reason,
+		"subject", current.Principal.Subject, "method", r.Method, "path", r.URL.Path)
 	fields := sessionAuditFields(r, &current.Principal)
 	fields["method"], fields["path"], fields["status"], fields["reason"] = r.Method, r.URL.Path, http.StatusForbidden, reason
 	s.reg.Audit.Record(r, "csrf_refused", fields)

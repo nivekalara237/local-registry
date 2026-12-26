@@ -62,17 +62,25 @@ func newReleaseSearchRegistry(t *testing.T) *core.Registry {
 	return reg
 }
 
+// releaseSearchResponse is the answer of GET /releases/search.
+type releaseSearchResponse struct {
+	code   int
+	page   endpoints.ReleaseQuery
+	header http.Header
+	body   string
+}
+
 // releaseSearchGet sends GET target, and decodes the page on a 200.
-func releaseSearchGet(t *testing.T, reg *core.Registry, target string) (int, endpoints.ReleaseQuery, http.Header, string) {
+func releaseSearchGet(t *testing.T, reg *core.Registry, target string) releaseSearchResponse {
 	t.Helper()
 	rec, _ := testutil.Do(t, reg.Mux, testutil.Call{Method: "GET", Target: target})
-	var page endpoints.ReleaseQuery
+	response := releaseSearchResponse{code: rec.Code, header: rec.Header(), body: rec.Body.String()}
 	if rec.Code == http.StatusOK {
-		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		if err := json.Unmarshal(rec.Body.Bytes(), &response.page); err != nil {
 			t.Fatalf("GET %s: %v: %s", target, err, rec.Body)
 		}
 	}
-	return rec.Code, page, rec.Header(), rec.Body.String()
+	return response
 }
 
 // releaseNames lists the items of a page as product@version, comma-separated.
@@ -95,19 +103,20 @@ func TestSearchReleasesByPublisher(t *testing.T) {
 		{"publishedBy=basic", ""}, // the exact value, not a prefix
 	}
 	for _, tc := range cases {
-		code, page, _, body := releaseSearchGet(t, reg, "/releases/search?"+tc.query)
-		if code != http.StatusOK || releaseNames(page) != tc.want || page.Items == nil {
-			t.Errorf("%s: %d %q, want %q (%s)", tc.query, code, releaseNames(page), tc.want, body)
+		response := releaseSearchGet(t, reg, "/releases/search?"+tc.query)
+		if response.code != http.StatusOK || releaseNames(response.page) != tc.want || response.page.Items == nil {
+			t.Errorf("%s: %d %q, want %q (%s)", tc.query, response.code, releaseNames(response.page), tc.want, response.body)
 		}
 	}
 
-	_, page, _, body := releaseSearchGet(t, reg, "/releases/search?publishedBy=basic:alice&limit=1")
+	response := releaseSearchGet(t, reg, "/releases/search?publishedBy=basic:alice&limit=1")
+	page, body := response.page, response.body
 	first := page.Items[0]
 	if page.APIVersion != "local-registry/v1" || page.Total != 3 || page.Limit != 1 || first.DisplayName != "The alpha" ||
 		first.PublishedAt != "2026-10-12T10:00:00Z" || first.PublishedBy != "basic:alice" || first.Prerelease || first.Deprecated != false {
 		t.Errorf("page = %s", body)
 	}
-	_, page, _, _ = releaseSearchGet(t, reg, "/releases/search?publishedBy=basic:alice")
+	page = releaseSearchGet(t, reg, "/releases/search?publishedBy=basic:alice").page
 	if !page.Items[1].Prerelease || page.Limit != 25 || page.Cursor != nil {
 		t.Errorf("rc item = %+v, limit %d, next %v", page.Items[1], page.Limit, page.Cursor)
 	}
@@ -116,14 +125,15 @@ func TestSearchReleasesByPublisher(t *testing.T) {
 func TestSearchReleasesPagination(t *testing.T) {
 	reg := newReleaseSearchRegistry(t)
 	for _, sort := range []string{"publishedAt", "-publishedAt"} {
-		_, whole, _, _ := releaseSearchGet(t, reg, "/releases/search?publishedBy=basic:alice&sort="+sort)
+		whole := releaseSearchGet(t, reg, "/releases/search?publishedBy=basic:alice&sort="+sort).page
 		var walked []string
 		target := "/releases/search?publishedBy=" + url.QueryEscape("basic:alice") + "&sort=" + url.QueryEscape(sort) + "&limit=2"
 		for pages := 0; target != ""; pages++ {
 			if pages == 5 {
 				t.Fatalf("%s: the pages do not end", sort)
 			}
-			code, page, header, body := releaseSearchGet(t, reg, target)
+			response := releaseSearchGet(t, reg, target)
+			code, page, header, body := response.code, response.page, response.header, response.body
 			if code != http.StatusOK || page.Total != 3 {
 				t.Fatalf("%s: GET %s: %d %s", sort, target, code, body)
 			}
@@ -147,7 +157,7 @@ func TestSearchReleasesPagination(t *testing.T) {
 
 func TestSearchReleasesRefusals(t *testing.T) {
 	reg := newReleaseSearchRegistry(t)
-	_, page, _, _ := releaseSearchGet(t, reg, "/releases/search?publishedBy=basic:alice&limit=1")
+	page := releaseSearchGet(t, reg, "/releases/search?publishedBy=basic:alice&limit=1").page
 	otherQuery := "/releases/search?publishedBy=oauth2:corp:bob&cursor=" + url.QueryEscape(*page.Cursor)
 	cases := []struct{ target, message string }{
 		{"/releases/search", "publishedBy is required"},
@@ -161,9 +171,9 @@ func TestSearchReleasesRefusals(t *testing.T) {
 		{otherQuery, "cursor does not match the query"},
 	}
 	for _, tc := range cases {
-		code, _, _, body := releaseSearchGet(t, reg, tc.target)
-		if code != http.StatusBadRequest || !strings.Contains(body, tc.message) {
-			t.Errorf("GET %s: %d %s, want 400 with %q", tc.target, code, body, tc.message)
+		response := releaseSearchGet(t, reg, tc.target)
+		if response.code != http.StatusBadRequest || !strings.Contains(response.body, tc.message) {
+			t.Errorf("GET %s: %d %s, want 400 with %q", tc.target, response.code, response.body, tc.message)
 		}
 	}
 }
@@ -173,8 +183,8 @@ func TestSearchReleasesRefusals(t *testing.T) {
 func TestSearchReleasesNextToLegacyRoute(t *testing.T) {
 	reg := newReleaseSearchRegistry(t)
 	endpoints.AddReleaseRoutes(reg, "")
-	if code, page, _, body := releaseSearchGet(t, reg, "/releases/search?publishedBy=oauth2:corp:bob"); code != http.StatusOK || releaseNames(page) != "bravo@v2.0.0" {
-		t.Errorf("GET: %d %s", code, body)
+	if response := releaseSearchGet(t, reg, "/releases/search?publishedBy=oauth2:corp:bob"); response.code != http.StatusOK || releaseNames(response.page) != "bravo@v2.0.0" {
+		t.Errorf("GET: %d %s", response.code, response.body)
 	}
 	rec, _ := testutil.Do(t, reg.Mux, testutil.Call{Method: "POST", Target: "/releases/search"})
 	if rec.Header().Get("Deprecation") != "true" {

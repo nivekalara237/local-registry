@@ -98,7 +98,8 @@ func newIssuerKeys(issuer auth.Issuer, refresh time.Duration, client *http.Clien
 // URLs CheckKeyURL accepts, so a redirect cannot downgrade to plain http.
 func newKeyClient() *http.Client {
 	return &http.Client{
-		Timeout: fetchTimeout,
+		Timeout:   fetchTimeout,
+		Transport: auth.ProviderTransport{},
 		CheckRedirect: func(request *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return errors.New("too many redirects")
@@ -200,7 +201,7 @@ func (k *issuerKeys) download(ctx context.Context) ([]publicKey, error) {
 		}
 		jwksURL = k.discoveredURL
 	}
-	data, err := k.get(ctx, jwksURL)
+	data, err := k.get(ctx, "jwks", jwksURL)
 	if err != nil {
 		// The provider may have moved its JWKS: discover again next time.
 		k.discoveredURL = ""
@@ -229,7 +230,7 @@ func (k *issuerKeys) discover(ctx context.Context) (string, error) {
 // issuer (OpenID Connect Discovery 1.0 §4.3), and keeps its login endpoints.
 func (k *issuerKeys) readDiscovery(ctx context.Context) (discoveryDocument, error) {
 	var document discoveryDocument
-	data, err := k.get(ctx, strings.TrimSuffix(k.issuer, "/")+"/.well-known/openid-configuration")
+	data, err := k.get(ctx, "discovery", strings.TrimSuffix(k.issuer, "/")+"/.well-known/openid-configuration")
 	if err != nil {
 		return document, err
 	}
@@ -296,8 +297,10 @@ func (k *issuerKeys) knownEndpoints() Endpoints {
 	return k.endpoints
 }
 
-// get reads url, which must answer 200 within maxKeyDocumentSize.
-func (k *issuerKeys) get(ctx context.Context, url string) ([]byte, error) {
+// get reads url, which must answer 200 within maxKeyDocumentSize. operation (discovery, jwks)
+// names the call in the debug log of the provider calls (see auth.ProviderTransport).
+func (k *issuerKeys) get(ctx context.Context, operation, url string) ([]byte, error) {
+	ctx = auth.WithProviderCall(ctx, k.name, operation)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err

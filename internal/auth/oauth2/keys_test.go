@@ -393,7 +393,7 @@ func TestKeyClientRefusesDowngrade(t *testing.T) {
 	}))
 	defer plain.Close()
 	keys := &issuerKeys{client: newKeyClient()}
-	if _, err := keys.get(context.Background(), plain.URL); err == nil || !strings.Contains(err.Error(), "https") {
+	if _, err := keys.get(context.Background(), "jwks", plain.URL); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Errorf("redirect to http: %v", err)
 	}
 }

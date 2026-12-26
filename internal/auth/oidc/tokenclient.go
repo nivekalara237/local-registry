@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/nivekalara237/local-registry/internal/auth"
 )
 
 const (
@@ -38,7 +40,8 @@ type tokenClient struct {
 
 func newTokenClient() *tokenClient {
 	return &tokenClient{client: &http.Client{
-		Timeout: tokenTimeout,
+		Timeout:   tokenTimeout,
+		Transport: auth.ProviderTransport{},
 		// A token endpoint answers, it does not redirect: following a redirect would send the
 		// code or the password elsewhere.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

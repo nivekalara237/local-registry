@@ -260,7 +260,7 @@ func (s *Service) FinishRedirect(ctx context.Context, issuerName string, callbac
 	if err != nil {
 		return nil, pending.returnTo, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	idToken, err := s.tokens.exchangeCode(ctx, endpoints.Token, entry.client, callback.Code, entry.callbackURL, pending.verifier)
+	idToken, err := s.tokens.exchangeCode(auth.WithProviderCall(ctx, issuerName, "code_exchange"), endpoints.Token, entry.client, callback.Code, entry.callbackURL, pending.verifier)
 	if err != nil {
 		return nil, pending.returnTo, err
 	}
@@ -294,7 +294,7 @@ func (s *Service) SelfLogin(ctx context.Context, issuerName, username, password 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	idToken, err := s.tokens.passwordGrant(ctx, endpoints.Token, entry.client, username, password, entry.scopes)
+	idToken, err := s.tokens.passwordGrant(auth.WithProviderCall(ctx, issuerName, "password_grant"), endpoints.Token, entry.client, username, password, entry.scopes)
 	if err != nil {
 		return nil, err
 	}
