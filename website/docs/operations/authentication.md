@@ -39,6 +39,112 @@ You choose the method with `auth.type` in the [configuration file](configuration
 
 The upload token keeps working next to Basic and OAuth2 when one is set: handy for an old pipeline, or as an emergency key.
 
+## Step by step: logging in and out
+
+This section follows a person, or a pipeline, from the first request to the logout, method by method, from the simplest to the most complete. The details of each setting come further down the page.
+
+### 1. A tool with a token or a password (Token, Basic)
+
+A tool such as `curl`, a script or a CI job has nothing to "log in" to: **every request carries the credentials**, and the registry checks them each time.
+
+```mermaid
+sequenceDiagram
+    participant C as Tool (curl, CI, script)
+    participant R as Local Registry
+    C->>R: PUT …/files/app.tar.gz with Authorization: Bearer <token> or Basic <user:password>
+    R->>R: who is it? may they publish?
+    R-->>C: 201 Created (or 401 bad credentials, 403 missing permission)
+```
+
+There is no logout: stop sending the credentials. To take access away, change the token or remove the user, then restart the server.
+
+### 2. A tool with a token from your provider (OAuth2)
+
+Same thing, except that the token comes from your identity provider or your CI, and expires after a few minutes. The tool asks the provider for a fresh token, then sends it on each request; the registry checks the signature locally. See the diagram in [OAuth2](#oauth2).
+
+### 3. A person in the web interface: the login session
+
+A browser does not send a password with every click. It **logs in once** and gets a cookie, the *login session* (`auth.session.enable: true`):
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (web interface)
+    participant R as Local Registry
+    B->>R: POST /auth/session with Basic or Bearer, once
+    R-->>B: 200: who you are, a csrfToken, and the session cookie
+    B->>R: GET /products (the cookie alone)
+    R-->>B: 200
+    B->>R: PUT …/files/app.tar.gz (the cookie + X-CSRF-Token)
+    R-->>B: 201
+    B->>R: DELETE /auth/session (log out)
+    R-->>B: 204, cookie cleared
+```
+
+- The cookie alone is enough to **read**. To **write**, the page also sends the `csrfToken` it received at the login: a page of another site makes the browser send the cookie, but cannot read that token.
+- The session ends at the logout, after `idle-timeout` without use (1 hour), after `absolute-timeout` (24 hours), or when the server restarts.
+
+See [Login sessions](security.md#login-sessions).
+
+### 4. A person with your provider's login page (OIDC)
+
+With OIDC, the person logs in **at the provider** (Keycloak, Casdoor, Dex…), and the registry opens the same login session as above. There are two ways in:
+
+- **Redirect** (recommended): the browser goes to the provider's login page and comes back. The registry never sees the password. See the diagram in [OIDC](#oidc).
+- **Self-login**: the web interface shows its own form, and the registry checks the password with the provider:
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (web interface)
+    participant R as Local Registry
+    participant P as Identity provider
+    B->>R: POST /auth/oidc/corp/login {"username", "password"}
+    R->>P: check them (password grant, client secret)
+    P-->>R: ID token
+    R->>R: check the ID token, read the roles, keep the ID token in the session
+    R-->>B: 200: who you are, a csrfToken, and the session cookie
+```
+
+Either way, the roles are read **once**, at the login, and the session then follows `auth.session`, not the expiry of the ID token: being still logged in an hour later is expected.
+
+### 5. Logging out
+
+The web interface has a single **Log out** button. What it does depends on the session:
+
+| Session | What the button does |
+| --- | --- |
+| Token, Basic, or an OIDC provider without logout (Dex) | Logs out of the registry only (`DELETE /auth/session`). |
+| OIDC, with a provider that offers the logout (Keycloak, Casdoor) | Logs out of the registry **and** of the provider. |
+
+The logout of the registry only:
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (web interface)
+    participant R as Local Registry
+    B->>R: DELETE /auth/session
+    R-->>B: 204, cookie cleared
+    Note over B: still logged in at the provider: the next redirect login may not ask for the password
+```
+
+The logout at the provider too:
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (web interface)
+    participant R as Local Registry
+    participant P as Identity provider
+    B->>R: POST /auth/oidc/corp/logout (form: csrf_token, return_to)
+    R->>R: check the origin and the csrfToken, end the session
+    R-->>B: 200: a page that posts the ID token to the provider at once
+    B->>P: POST end_session_endpoint (id_token_hint, client_id, state…)
+    P->>P: end the session at the provider
+    P-->>B: 302 to /auth/oidc/corp/logout/callback?state=…
+    B->>R: GET /auth/oidc/corp/logout/callback?state=…
+    R-->>B: 303 to the web interface with ?logout=done
+```
+
+If something goes wrong (a wrong `csrfToken`, the provider out of reach), the browser comes back with `?logout_error=failed` and the session stays open: the web interface then offers the logout of the registry alone. See [Log out at the provider](#log-out-at-the-provider) for the setup.
+
 ## Permissions
 
 Knowing *who* you are is half of the job. The server then checks *what* you may do with four permissions:
@@ -671,14 +777,14 @@ Prefer the redirect. Turn on the self-login when browsers cannot reach the provi
 
 ### Log out at the provider
 
-The web interface may offer a second logout, which also ends the session at the provider (OpenID Connect RP-Initiated Logout). It is offered when:
+The **Log out** button of the web interface also ends the session at the provider (OpenID Connect RP-Initiated Logout) when it can; otherwise it logs out of the registry only. See the diagrams in [Logging out](#5-logging-out). The logout at the provider is offered when:
 
 - the provider announces an `end_session_endpoint` in its discovery document: Keycloak and Casdoor do, Dex does not;
 - the registry knows where the provider sends the browser back: `logout-redirect-url`, or `public-url` followed by `/auth/oidc/<name>/logout/callback`. Register this address **exactly** at the provider (Keycloak: **Valid post logout redirect URIs**).
 
 `GET /capabilities` then shows `logout` for this provider. What happens:
 
-1. The web interface submits a form to `POST /auth/oidc/<name>/logout`, with the `csrfToken` of the session.
+1. The web interface submits a form to `POST /auth/oidc/<name>/logout`, with the `csrfToken` of the session and the page to come back to (`return_to`).
 2. The registry ends the session. The browser then posts the ID token of the login to the provider (`id_token_hint`), in the body of a form, never in a URL: the provider logs the person out without asking.
 3. The provider sends the browser back to `logout-redirect-url`; the registry sends it on to the web interface, at the page it started from, with `?logout=done`.
 

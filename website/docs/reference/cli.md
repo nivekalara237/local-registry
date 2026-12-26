@@ -303,14 +303,29 @@ With `--tls-cert` and `--tls-key`, the server speaks HTTPS only: TLS 1.2 or late
 At startup, on stdout:
 
 ```
-##################################################
-##          Local Registry Server               ##
-##################################################
+           ▗▄██▄▖
+       ▗▄▟████████▙▄▖
+    ▄▄████████████████▄▄
+▗▄▟██████████████████████▙▄▖
+▄▛▀██████████████████████▀▜▄
+███▙▄▀▜██████████████▛▀▄▞▀ ▐
+███████▄▞▀████████▀▚▄▀▘    ▐
+██████████▙▄▀▜▛▀▄▞▀  ▄▟▄▖  ▐    Local Registry
+█████████████▌▐▀ ▗▄█████▀▄ ▐    Self-hosted registry
+█████████████▌▐  ▙▄▀█▀▄▟██ ▐
+█████████████▌▐  ███▐█████ ▐
+█████████████▌▐  ███▐████▛ ▐
+▝▀▜██████████▌▐  ▀▜█▐█▀▘▄▖▀▘
+    ▝▀███████▌▐     ▗▄▀▘
+        ▀▜███▌▐  ▄▞▀
+           ▝▀▌▐▀▘
 
 Listen      : https://0.0.0.0:8443
 Start At    : 2026-10-10 10:56:12.091998 +0200 CEST m=+0.003639167
 Assets Path : /srv/registry
 ```
+
+In a terminal, the logo is in colours; it is plain text when standard output is not a terminal (`docker logs`, a file, a pipe), when `NO_COLOR` is set, or when `TERM` is `dumb`.
 
 `Listen` shows the actual scheme and bound address. Then one line per request on stderr:
 

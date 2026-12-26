@@ -146,7 +146,7 @@ cors:
 
 Avec un chemin de base, tous les chemins sauf `/healthz` et `/config.json` sont placés sous lui, comme `/registry/assets/<fichier>`. Voir [Chemin de base](#chemin-de-base).
 
-Seuls `GET` et `HEAD` sont autorisés. Chaque réponse porte une `Content-Security-Policy` qui n'autorise que les fichiers de l'interface et les requêtes vers `ui.api-url`.
+Seuls `GET` et `HEAD` sont autorisés. Chaque réponse porte une `Content-Security-Policy` qui n'autorise que les fichiers de l'interface, et les requêtes et formulaires vers `ui.api-url` (la [déconnexion chez le fournisseur](./authentication.md#se-déconnecter-chez-le-fournisseur) est un formulaire posté à l'API).
 
 ## Sondes
 

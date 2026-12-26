@@ -119,6 +119,62 @@ The same URL appears in the `Link: <…>; rel="next"` header. Keep the same crit
 | `400` | Unknown parameter, invalid value (`limit`, `sort`, `deprecated`, `prerelease`, `label`, `updatedSince`), invalid cursor, or a cursor made for other criteria or another sort. The message lists every invalid parameter. |
 | `500` | The disk cannot be read. |
 
+## Search releases by publisher
+
+`GET /releases/search?publishedBy=`
+
+Lists the versions one caller published, across all products, newest first. The web interface uses it for "My latest publications": it passes the `subject` of [`/whoami`](./index.md), or its `tokenId` for the upload token.
+
+The registry reads `versions[*].publishedBy` of each [`index.json`](../index-json.md), without reading any `release.json`. Deleted versions are left out. So are the versions of an `index.json` written before `publishedBy` was copied into it: they appear after the next publish of their product.
+
+| Parameter | In | Description |
+| --- | --- | --- |
+| `publishedBy` | query | Required. The exact `publishedBy` of the versions: `basic:alice`, `oauth2:<issuer>:<sub>`, or the `token_id` of the upload token. Not a prefix. |
+| `sort` | query | `-publishedAt` (default, most recent first) or `publishedAt`. |
+| `limit` | query | Page size, from 1 to 100. Default: 25. |
+| `cursor` | query | The `next` value of the previous page. |
+
+The route is public like the other reads, and needs credentials with `--anonymous-read=false`. `publishedBy` is already public in each `release.json`; this route only makes it easier to list.
+
+```sh
+curl -s "https://registry.corp.example/releases/search?publishedBy=basic:alice&limit=1"
+```
+
+```json
+{
+  "apiVersion": "local-registry/v1",
+  "next": "eyJrIjoiMjAyNi0xMC0xOFQwOToxMjo0NFoiLCJwIjoiYmlsbGluZy1kYi1taWdyYXRpb25zIiwidiI6InYxLjAuMCIsInEiOiIxYTJiM2M0ZDVlNmY3MDgxIn0",
+  "total": 3,
+  "limit": 1,
+  "items": [
+    {
+      "product": "billing-db-migrations",
+      "displayName": "Billing DB migrations",
+      "version": "v1.0.0",
+      "publishedAt": "2026-10-18T09:12:44Z",
+      "publishedBy": "basic:alice",
+      "prerelease": false,
+      "deprecated": false
+    }
+  ]
+}
+```
+
+| Field | Content |
+| --- | --- |
+| `items` | The versions of the page. `displayName` is the one of the product card; `deprecated` is `false`, `true` or a message, as in `index.json`. |
+| `total` | Number of versions that match, all pages together. |
+| `limit` | Page size used. |
+| `next` | Cursor of the next page, `null` on the last page. Also in the `Link: <…>; rel="next"` header. Keep the same `publishedBy` and `sort` across pages; `limit` may change. |
+
+`/capabilities` does not announce this route. A server older than it answers `405` (the method of the deprecated `POST /releases/{version}`), or `404` behind some proxies: a client then falls back to reading the indexes itself.
+
+| Status | Cause |
+| --- | --- |
+| `400` | `publishedBy` missing or empty, unknown parameter, invalid `sort` or `limit`, invalid cursor, or a cursor made for another `publishedBy` or sort. The message lists every invalid parameter. |
+| `401` | `--anonymous-read=false` and no valid credentials. |
+| `500` | The disk cannot be read. |
+
 ## Get a product index
 
 `GET /{product}/index`
@@ -166,7 +222,11 @@ curl -s https://registry.corp.example/bridge/index
       "publishedAt": "2026-10-12T08:00:00Z",
       "prerelease": true,
       "securityUpdates": false,
-      "deprecated": false
+      "deprecated": false,
+      "publishedBy": "e2186dbdb1bb",
+      "lastUpdatedBy": null,
+      "deletedAt": null,
+      "deletedBy": null
     },
     {
       "version": "v1.4.2",
@@ -174,7 +234,11 @@ curl -s https://registry.corp.example/bridge/index
       "publishedAt": "2026-10-10T18:05:02Z",
       "prerelease": false,
       "securityUpdates": true,
-      "deprecated": false
+      "deprecated": false,
+      "publishedBy": "e2186dbdb1bb",
+      "lastUpdatedBy": null,
+      "deletedAt": null,
+      "deletedBy": null
     }
   ]
 }
@@ -214,6 +278,9 @@ curl -s https://registry.corp.example/billing-db-migrations/releases/v1.0.0
   "builtAt": null,
   "publishedAt": "2026-10-18T09:12:44Z",
   "publishedBy": "e2186dbdb1bb",
+  "lastUpdatedBy": null,
+  "deletedAt": null,
+  "deletedBy": null,
   "deprecated": false,
   "securityUpdates": false,
   "changes": [

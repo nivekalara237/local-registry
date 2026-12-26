@@ -28,6 +28,9 @@ Pour retrouver un fichier, cherchez-le dans `artifacts`. Chaque entrée décrit 
   "builtAt": "2026-10-10T20:01:27+02:00",
   "publishedAt": "2026-10-10T18:05:02Z",
   "publishedBy": "e2186dbdb1bb",
+  "lastUpdatedBy": null,
+  "deletedAt": null,
+  "deletedBy": null,
   "deprecated": false,
   "securityUpdates": true,
   "changes": [
@@ -98,6 +101,9 @@ Pour retrouver un fichier, cherchez-le dans `artifacts`. Chaque entrée décrit 
 | `builtAt` | chaîne ou null | `date` de `metadata.json`, telle que GoReleaser l'a écrite. |
 | `publishedAt` | chaîne | Horloge du serveur à la publication, UTC, RFC 3339. |
 | `publishedBy` | chaîne | Qui a publié la version. Avec le jeton de dépôt : son `token_id`, les 12 premiers chiffres hexadécimaux de son sha256, jamais le jeton. Avec un utilisateur : `<méthode>:<nom d'utilisateur>`, par exemple `basic:alice`. |
+| `lastUpdatedBy` | null | Réservé : qui a modifié la version en dernier après sa publication. Aucune route ne modifie encore une version publiée, il vaut donc toujours `null`. |
+| `deletedAt` | null | Réservé : date de suppression de la version, UTC, RFC 3339. Toujours `null` pour l'instant. |
+| `deletedBy` | null | Réservé : qui a supprimé la version, sous la forme de `publishedBy`. Toujours `null` pour l'instant. |
 | `deprecated` | booléen ou chaîne | `deprecated` de `registry.yaml` : `false`, `true` ou un message. |
 | `securityUpdates` | booléen | `true` quand une des `changes` est de type `security`. |
 | `changes` | liste | Notes de version tirées de `CHANGELOG.md`, dans l'ordre ; `[]` sans lui. Consultez [CHANGELOG.md](./changelog-format.md). |

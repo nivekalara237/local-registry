@@ -17,6 +17,9 @@ jsonpath "$.prerelease" == false
 jsonpath "$.deprecated" == false
 jsonpath "$.publishedAt" isIsoDate
 jsonpath "$.publishedBy" matches /^[0-9a-f]{12}$/
+jsonpath "$.lastUpdatedBy" == null
+jsonpath "$.deletedAt" == null
+jsonpath "$.deletedBy" == null
 jsonpath "$.artifacts" count == 2
 jsonpath "$.artifacts[0].name" == "gitlab_0.1.0_linux_amd64.tar.gz"
 jsonpath "$.artifacts[0].kind" == "archive"

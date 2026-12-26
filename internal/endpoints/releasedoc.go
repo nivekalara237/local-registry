@@ -30,6 +30,11 @@ type ReleaseDocument struct {
 	PublishedAt string  `json:"publishedAt"`
 	// PublishedBy is the token_id of the upload token, never the token.
 	PublishedBy string `json:"publishedBy"`
+	// LastUpdatedBy, DeletedAt and DeletedBy are reserved for the routes that will change or
+	// delete a published version: no route does yet, so they are null.
+	LastUpdatedBy *string `json:"lastUpdatedBy"`
+	DeletedAt     *string `json:"deletedAt"`
+	DeletedBy     *string `json:"deletedBy"`
 	// Deprecated is false, true or a message, from registry.yaml.
 	Deprecated      any               `json:"deprecated"`
 	SecurityUpdates bool              `json:"securityUpdates"`

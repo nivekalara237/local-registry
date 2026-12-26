@@ -30,14 +30,29 @@ It does not check the disk. Watch free space separately (see [What to alert on](
 On startup, the server prints a banner on standard output:
 
 ```
-##################################################
-##          Local Registry Server               ##
-##################################################
+           ▗▄██▄▖
+       ▗▄▟████████▙▄▖
+    ▄▄████████████████▄▄
+▗▄▟██████████████████████▙▄▖
+▄▛▀██████████████████████▀▜▄
+███▙▄▀▜██████████████▛▀▄▞▀ ▐
+███████▄▞▀████████▀▚▄▀▘    ▐
+██████████▙▄▀▜▛▀▄▞▀  ▄▟▄▖  ▐    Local Registry
+█████████████▌▐▀ ▗▄█████▀▄ ▐    Self-hosted registry
+█████████████▌▐  ▙▄▀█▀▄▟██ ▐
+█████████████▌▐  ███▐█████ ▐
+█████████████▌▐  ███▐████▛ ▐
+▝▀▜██████████▌▐  ▀▜█▐█▀▘▄▖▀▘
+    ▝▀███████▌▐     ▗▄▀▘
+        ▀▜███▌▐  ▄▞▀
+           ▝▀▌▐▀▘
 
 Listen      : http://127.0.0.1:8077
 Start At    : 2026-10-18 10:56:12.091998 +0200 CEST m=+0.003639167
 Assets Path : /srv/registry
 ```
+
+In a terminal, the logo is in colours; it is plain text when standard output is not a terminal (`docker logs`, a file, a pipe), when `NO_COLOR` is set, or when `TERM` is `dumb`.
 
 `Listen` shows the scheme and the address actually bound: with `--port 0`, the port the system picked.
 

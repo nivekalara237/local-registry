@@ -29,6 +29,11 @@ jsonpath "$.versions[1].prerelease" == false
 jsonpath "$.versions[1].deprecated" == false
 jsonpath "$.versions[1].securityUpdates" == false
 jsonpath "$.versions[1].publishedAt" isIsoDate
+jsonpath "$.versions[1].publishedBy" matches /^[0-9a-f]{12}$/
+# Reserved until a route changes or deletes a version.
+jsonpath "$.versions[1].lastUpdatedBy" == null
+jsonpath "$.versions[1].deletedAt" == null
+jsonpath "$.versions[1].deletedBy" == null
 
 # deprecated: a message in registry.yaml is reported in the version entry.
 GET {{url}}/legacy-tool/index

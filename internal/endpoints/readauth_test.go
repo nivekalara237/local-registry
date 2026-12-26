@@ -50,6 +50,8 @@ func TestProtectedReads(t *testing.T) {
 		{"wrong password", testutil.Call{Method: "GET", Target: "/products", Header: basicHeader("alice", "wrong")}, http.StatusUnauthorized},
 		{"legacy POST read", testutil.Call{Method: "POST", Target: "/releases/gitlab/latest"}, http.StatusUnauthorized},
 		{"file download", testutil.Call{Method: "GET", Target: "/gitlab/artifacts/v0.1.0/files/a.bin"}, http.StatusUnauthorized},
+		{"release search", testutil.Call{Method: "GET", Target: "/releases/search?publishedBy=basic:alice"}, http.StatusUnauthorized},
+		{"release search, user", testutil.Call{Method: "GET", Target: "/releases/search?publishedBy=basic:alice", Header: basicHeader("reader", "reader-pw")}, http.StatusOK},
 		{"user", testutil.Call{Method: "GET", Target: "/products", Header: basicHeader("alice", "alice-pw")}, http.StatusOK},
 		{"upload token", testutil.Call{Method: "GET", Target: "/products", Token: testutil.TestToken}, http.StatusOK},
 		{"public capabilities", testutil.Call{Method: "GET", Target: "/capabilities"}, http.StatusOK},
@@ -80,8 +82,8 @@ func TestProtectedReads(t *testing.T) {
 			failures++
 		}
 	}
-	if failures != 4 {
-		t.Errorf("auth_failed events = %d, want 4 (one per refused read)", failures)
+	if failures != 5 {
+		t.Errorf("auth_failed events = %d, want 5 (one per refused read)", failures)
 	}
 }
 

@@ -30,14 +30,29 @@ Il ne vérifie pas le disque. Surveillez l'espace libre à part (voir [Quoi surv
 Au démarrage, le serveur affiche une bannière sur la sortie standard :
 
 ```
-##################################################
-##          Local Registry Server               ##
-##################################################
+           ▗▄██▄▖
+       ▗▄▟████████▙▄▖
+    ▄▄████████████████▄▄
+▗▄▟██████████████████████▙▄▖
+▄▛▀██████████████████████▀▜▄
+███▙▄▀▜██████████████▛▀▄▞▀ ▐
+███████▄▞▀████████▀▚▄▀▘    ▐
+██████████▙▄▀▜▛▀▄▞▀  ▄▟▄▖  ▐    Local Registry
+█████████████▌▐▀ ▗▄█████▀▄ ▐    Self-hosted registry
+█████████████▌▐  ▙▄▀█▀▄▟██ ▐
+█████████████▌▐  ███▐█████ ▐
+█████████████▌▐  ███▐████▛ ▐
+▝▀▜██████████▌▐  ▀▜█▐█▀▘▄▖▀▘
+    ▝▀███████▌▐     ▗▄▀▘
+        ▀▜███▌▐  ▄▞▀
+           ▝▀▌▐▀▘
 
 Listen      : http://127.0.0.1:8077
 Start At    : 2026-10-18 10:56:12.091998 +0200 CEST m=+0.003639167
 Assets Path : /srv/registry
 ```
+
+Dans un terminal, le logo est en couleurs ; il est en texte simple quand la sortie standard n'est pas un terminal (`docker logs`, un fichier, un pipe), quand `NO_COLOR` est défini, ou quand `TERM` vaut `dumb`.
 
 `Listen` montre le schéma et l'adresse réellement liée : avec `--port 0`, le port choisi par le système.
 

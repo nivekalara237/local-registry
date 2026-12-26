@@ -18,6 +18,7 @@ Par défaut, le serveur écoute sur `http://localhost:8077` (`--address`, `--por
 | --- | --- | --- | --- | --- |
 | `GET` | `/products` | — | Tous les produits, avec leur dernière version | [Produits](./products.md) |
 | `GET` | `/products/search` | — | Les produits qui répondent à des critères, une page à la fois | [Produits](./products.md) |
+| `GET` | `/releases/search?publishedBy=` | — | Les versions publiées par un appelant, les plus récentes d'abord, une page à la fois | [Produits](./products.md#rechercher-les-versions-dun-auteur) |
 | `GET` | `/{product}/index` | — | `index.json` : la fiche du produit et ses versions | [Produits](./products.md) |
 | `GET` | `/{product}/releases/{version}` | — | `release.json` d'une version (`latest` accepté) | [Produits](./products.md) |
 | `GET` | `/{product}/artifacts` | — | `artifacts.json` de la dernière version | [Artifacts](./artifacts.md) |
@@ -198,7 +199,7 @@ La déconnexion du registry est `DELETE /auth/session`, comme pour toute session
 
 **Déconnexion chez le fournisseur** : l'interface web envoie un formulaire (une navigation de page, pas un `fetch`) à `POST /auth/oidc/{name}/logout`, avec `Content-Type: application/x-www-form-urlencoded` et les champs `csrf_token` (le `csrfToken` de la session) et `return_to` (un chemin de l'interface web, `/` par défaut) ; 4 Kio au plus. La page qui l'envoie ne doit pas utiliser `Referrer-Policy: no-referrer` : le navigateur enverrait alors `Origin: null`, refusée en `403`.
 
-1. Avec une session de ce fournisseur et son `csrfToken`, la session se termine et le registry répond `200` avec une page qui poste `id_token_hint`, `client_id`, `post_logout_redirect_uri` et `state` à l'`end_session_endpoint` du fournisseur. Sans session, il répond `303` vers l'`end_session_endpoint`, sans `id_token_hint` : le fournisseur demande une confirmation.
+1. Avec une session de ce fournisseur et son `csrfToken`, la session se termine et le registry répond `200` avec une page qui poste `id_token_hint`, `client_id`, `post_logout_redirect_uri` et `state` à l'`end_session_endpoint` du fournisseur. Sans session, la page poste les mêmes champs sans `id_token_hint` : le fournisseur demande une confirmation. Le navigateur arrive toujours chez le fournisseur depuis cette page, jamais par une redirection : le `form-action` de la CSP de l'interface web s'applique aussi aux redirections qui suivent son formulaire.
 2. Le fournisseur renvoie le navigateur vers `GET /auth/oidc/{name}/logout/callback?state=…`, qui répond `303` vers `ui.public-url` + `ui.base-path` + `return_to`, avec `?logout=done`. Un state inconnu mène à la racine de l'interface web.
 
 | Statut | Quand |

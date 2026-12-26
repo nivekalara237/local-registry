@@ -39,6 +39,112 @@ La méthode se choisit avec `auth.type` dans le [fichier de configuration](confi
 
 Le token d'upload continue de fonctionner à côté de Basic et d'OAuth2 lorsqu'il est défini : pratique pour un vieux pipeline, ou comme clé de secours.
 
+## Pas à pas : se connecter et se déconnecter
+
+Cette section suit une personne, ou un pipeline, de la première requête jusqu'à la déconnexion, méthode par méthode, de la plus simple à la plus complète. Le détail de chaque réglage vient plus bas dans la page.
+
+### 1. Un outil avec un token ou un mot de passe (Token, Basic)
+
+Un outil comme `curl`, un script ou un job de CI n'a pas besoin de « se connecter » : **chaque requête porte les identifiants**, et le registry les vérifie à chaque fois.
+
+```mermaid
+sequenceDiagram
+    participant C as Outil (curl, CI, script)
+    participant R as Local Registry
+    C->>R: PUT …/files/app.tar.gz avec Authorization: Bearer <token> ou Basic <user:password>
+    R->>R: qui est-ce ? a-t-il le droit de publier ?
+    R-->>C: 201 Created (ou 401 identifiants faux, 403 permission manquante)
+```
+
+Il n'y a pas de déconnexion : il suffit de ne plus envoyer les identifiants. Pour retirer un accès, changez le token ou supprimez l'utilisateur, puis redémarrez le serveur.
+
+### 2. Un outil avec un token de votre fournisseur (OAuth2)
+
+Même principe, mais le token vient de votre fournisseur d'identité ou de votre CI, et expire au bout de quelques minutes. L'outil demande un token neuf au fournisseur, puis l'envoie à chaque requête ; le registry vérifie la signature localement. Consultez le schéma dans [OAuth2](#oauth2).
+
+### 3. Une personne dans l'interface web : la session de connexion
+
+Un navigateur n'envoie pas un mot de passe à chaque clic. Il **se connecte une fois** et reçoit un cookie, la *session de connexion* (`auth.session.enable: true`) :
+
+```mermaid
+sequenceDiagram
+    participant B as Navigateur (interface web)
+    participant R as Local Registry
+    B->>R: POST /auth/session avec Basic ou Bearer, une seule fois
+    R-->>B: 200 : qui vous êtes, un csrfToken, et le cookie de session
+    B->>R: GET /products (le cookie seul)
+    R-->>B: 200
+    B->>R: PUT …/files/app.tar.gz (le cookie + X-CSRF-Token)
+    R-->>B: 201
+    B->>R: DELETE /auth/session (déconnexion)
+    R-->>B: 204, cookie effacé
+```
+
+- Le cookie seul suffit pour **lire**. Pour **écrire**, la page envoie aussi le `csrfToken` reçu à la connexion : une page d'un autre site peut faire envoyer le cookie par le navigateur, mais ne peut pas lire ce jeton.
+- La session se termine à la déconnexion, après `idle-timeout` sans utilisation (1 heure), après `absolute-timeout` (24 heures), ou au redémarrage du serveur.
+
+Consultez [Sessions de connexion](security.md#sessions-de-connexion).
+
+### 4. Une personne avec la page de connexion de votre fournisseur (OIDC)
+
+Avec OIDC, la personne se connecte **chez le fournisseur** (Keycloak, Casdoor, Dex…), et le registry ouvre la même session de connexion que ci-dessus. Il y a deux façons d'entrer :
+
+- **Redirection** (recommandée) : le navigateur va sur la page de connexion du fournisseur, puis revient. Le registry ne voit jamais le mot de passe. Consultez le schéma dans [OIDC](#oidc).
+- **Self-login** : l'interface web affiche son propre formulaire, et le registry vérifie le mot de passe auprès du fournisseur :
+
+```mermaid
+sequenceDiagram
+    participant B as Navigateur (interface web)
+    participant R as Local Registry
+    participant P as Fournisseur d'identité
+    B->>R: POST /auth/oidc/corp/login {"username", "password"}
+    R->>P: les vérifier (password grant, secret du client)
+    P-->>R: ID token
+    R->>R: vérifier l'ID token, lire les rôles, garder l'ID token dans la session
+    R-->>B: 200 : qui vous êtes, un csrfToken, et le cookie de session
+```
+
+Dans les deux cas, les rôles sont lus **une fois**, à la connexion, et la session suit ensuite `auth.session`, pas l'expiration de l'ID token : être encore connecté une heure plus tard est normal.
+
+### 5. Se déconnecter
+
+L'interface web a un seul bouton **Se déconnecter**. Ce qu'il fait dépend de la session :
+
+| Session | Ce que fait le bouton |
+| --- | --- |
+| Token, Basic, ou un fournisseur OIDC sans déconnexion (Dex) | Déconnecte du registry seulement (`DELETE /auth/session`). |
+| OIDC, avec un fournisseur qui propose la déconnexion (Keycloak, Casdoor) | Déconnecte du registry **et** du fournisseur. |
+
+La déconnexion du registry seul :
+
+```mermaid
+sequenceDiagram
+    participant B as Navigateur (interface web)
+    participant R as Local Registry
+    B->>R: DELETE /auth/session
+    R-->>B: 204, cookie effacé
+    Note over B: toujours connecté chez le fournisseur : la connexion par redirection suivante peut ne pas redemander le mot de passe
+```
+
+La déconnexion chez le fournisseur aussi :
+
+```mermaid
+sequenceDiagram
+    participant B as Navigateur (interface web)
+    participant R as Local Registry
+    participant P as Fournisseur d'identité
+    B->>R: POST /auth/oidc/corp/logout (formulaire : csrf_token, return_to)
+    R->>R: vérifier l'origine et le csrfToken, fermer la session
+    R-->>B: 200 : une page qui poste aussitôt l'ID token au fournisseur
+    B->>P: POST end_session_endpoint (id_token_hint, client_id, state…)
+    P->>P: fermer la session chez le fournisseur
+    P-->>B: 302 vers /auth/oidc/corp/logout/callback?state=…
+    B->>R: GET /auth/oidc/corp/logout/callback?state=…
+    R-->>B: 303 vers l'interface web avec ?logout=done
+```
+
+En cas de problème (un `csrfToken` faux, un fournisseur injoignable), le navigateur revient avec `?logout_error=failed` et la session reste ouverte : l'interface web propose alors la déconnexion du registry seul. Consultez [Se déconnecter chez le fournisseur](#se-déconnecter-chez-le-fournisseur) pour la configuration.
+
 ## Permissions
 
 Savoir *qui* vous êtes ne fait que la moitié du travail. Le serveur vérifie ensuite *ce que* vous pouvez faire, avec quatre permissions :
@@ -671,14 +777,14 @@ Préférez la redirection. Activez le self-login quand les navigateurs ne peuven
 
 ### Se déconnecter chez le fournisseur
 
-L'interface web peut proposer une seconde déconnexion, qui termine aussi la session chez le fournisseur (OpenID Connect RP-Initiated Logout). Elle est proposée quand :
+Le bouton **Se déconnecter** de l'interface web termine aussi la session chez le fournisseur (OpenID Connect RP-Initiated Logout) quand c'est possible ; sinon, il déconnecte du registry seulement. Consultez les schémas de [Se déconnecter](#5-se-déconnecter). La déconnexion chez le fournisseur est proposée quand :
 
 - le fournisseur annonce un `end_session_endpoint` dans son document de découverte : c'est le cas de Keycloak et de Casdoor, pas de Dex ;
 - le registry sait où le fournisseur renvoie le navigateur : `logout-redirect-url`, ou `public-url` suivi de `/auth/oidc/<name>/logout/callback`. Enregistrez cette adresse **exactement** chez le fournisseur (Keycloak : **Valid post logout redirect URIs**).
 
 `GET /capabilities` affiche alors `logout` pour ce fournisseur. Ce qui se passe :
 
-1. L'interface web envoie un formulaire à `POST /auth/oidc/<name>/logout`, avec le `csrfToken` de la session.
+1. L'interface web envoie un formulaire à `POST /auth/oidc/<name>/logout`, avec le `csrfToken` de la session et la page où revenir (`return_to`).
 2. Le registry termine la session. Le navigateur poste ensuite l'ID token de la connexion au fournisseur (`id_token_hint`), dans le corps d'un formulaire, jamais dans une URL : le fournisseur déconnecte la personne sans demander de confirmation.
 3. Le fournisseur renvoie le navigateur vers `logout-redirect-url` ; le registry le renvoie vers l'interface web, à la page d'où il est parti, avec `?logout=done`.
 

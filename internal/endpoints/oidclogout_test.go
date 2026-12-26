@@ -132,18 +132,20 @@ func TestOIDCLogout(t *testing.T) {
 }
 
 // TestOIDCLogoutWithoutSession checks that without a session, the browser still goes to the
-// issuer, by a plain redirect without id_token_hint: the issuer asks the person to confirm.
+// issuer, from the page of the server (never by a redirect, which the CSP of the web interface
+// would block), without id_token_hint: the issuer asks the person to confirm.
 func TestOIDCLogoutWithoutSession(t *testing.T) {
 	fake := newFakeIdP(t)
 	_, h := readServer(t, oidcConfig(fake))
 	for name, cookie := range map[string]string{"no cookie": "", "unknown session": endpoints.SessionCookieName + "=gone"} {
 		response := postLogout(t, h, cookie, url.Values{"return_to": {"/"}})
-		location, _ := url.Parse(response.Header.Get("Location"))
-		query := location.Query()
-		if response.StatusCode != http.StatusSeeOther || !strings.HasPrefix(location.String(), fake.server.URL+"/logout?") ||
-			query.Has("id_token_hint") || query.Get("client_id") != oidcClientID || query.Get("state") == "" ||
-			query.Get("post_logout_redirect_uri") != "https://registry.example.com/auth/oidc/kc/logout/callback" {
-			t.Errorf("%s: status %d, Location %q", name, response.StatusCode, location)
+		page := readBody(t, response)
+		fields := hiddenFields(page)
+		if response.StatusCode != http.StatusOK || response.Header.Get("Location") != "" ||
+			!strings.Contains(page, `action="`+fake.server.URL+`/logout"`) ||
+			fields.Has("id_token_hint") || fields.Get("client_id") != oidcClientID || fields.Get("state") == "" ||
+			fields.Get("post_logout_redirect_uri") != "https://registry.example.com/auth/oidc/kc/logout/callback" {
+			t.Errorf("%s: status %d, fields %v", name, response.StatusCode, fields)
 		}
 	}
 }

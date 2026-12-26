@@ -146,7 +146,7 @@ cors:
 
 With a base path, every path but `/healthz` and `/config.json` is under it, such as `/registry/assets/<file>`. See [Base path](#base-path).
 
-Only `GET` and `HEAD` are allowed. Each answer carries a `Content-Security-Policy` that only allows the interface's own files and requests to `ui.api-url`.
+Only `GET` and `HEAD` are allowed. Each answer carries a `Content-Security-Policy` that only allows the interface's own files, and requests and forms to `ui.api-url` (the [logout at the provider](./authentication.md#log-out-at-the-provider) is a form posted to the API).
 
 ## Probes
 

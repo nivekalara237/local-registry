@@ -121,15 +121,17 @@ func Handler(files fs.FS, cfg Config) (http.Handler, error) {
 	return h, nil
 }
 
-// contentSecurityPolicy allows the page's own files, and requests to the API only.
+// contentSecurityPolicy allows the page's own files, and requests and forms to the API only.
+// Forms go to the API for the logout at an OIDC provider (POST /auth/oidc/{name}/logout); the
+// API answers with its own page, or a redirect back to the interface ('self').
 func contentSecurityPolicy(apiURL string) string {
-	connect := "'self'"
+	apiOrigins := "'self'"
 	if u, err := url.Parse(apiURL); err == nil && u.Scheme != "" && u.Host != "" {
-		connect += " " + u.Scheme + "://" + u.Host
+		apiOrigins += " " + u.Scheme + "://" + u.Host
 	}
 	return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-		"font-src 'self'; connect-src " + connect + "; object-src 'none'; base-uri 'self'; " +
-		"frame-ancestors 'none'; form-action 'self'"
+		"font-src 'self'; connect-src " + apiOrigins + "; object-src 'none'; base-uri 'self'; " +
+		"frame-ancestors 'none'; form-action " + apiOrigins
 }
 
 // hidden reports a path with a segment starting with a dot.

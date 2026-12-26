@@ -105,19 +105,25 @@ HTTP 303
 [Asserts]
 header "Location" == "http://localhost:3000/ui/?logout=done"
 
-# --- Without a session: a plain redirect without id_token_hint; the issuer asks to confirm.
+# --- Without a session: the same page, without id_token_hint (never a redirect: the CSP of
+# the web interface would block it); the issuer asks to confirm.
 POST {{url}}/auth/oidc/fake/logout
 [FormParams]
 return_to: /
-HTTP 303
+HTTP 200
 [Captures]
-confirm_url: header "Location"
+confirm_state: xpath "string(//input[@name='state']/@value)"
 [Asserts]
-header "Location" startsWith "{{idp_url}}/logout?"
-header "Location" contains "client_id=local-registry"
-header "Location" not contains "id_token_hint"
+header "Location" not exists
+xpath "string(//form/@action)" == "{{idp_url}}/logout"
+xpath "string(//input[@name='client_id']/@value)" == "local-registry"
+xpath "//input[@name='id_token_hint']" count == 0
 
-GET {{confirm_url}}
+POST {{idp_url}}/logout
+[FormParams]
+client_id: local-registry
+post_logout_redirect_uri: {{url}}/auth/oidc/fake/logout/callback
+state: {{confirm_state}}
 HTTP 200
 [Asserts]
 body contains "Do you want to log out"

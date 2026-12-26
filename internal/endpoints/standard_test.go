@@ -84,6 +84,7 @@ func TestPublishWritesReleaseAndIndex(t *testing.T) {
 		doc.Deprecated != false || !doc.SecurityUpdates || len(doc.Changes) != 2 || doc.Changes[0].Kind != "added" {
 		t.Fatalf("release.json = %s", raw)
 	}
+	checkReservedFields(t, "release.json", raw)
 	if c := doc.Checksums; c == nil || c.Name != "tool_0.1.0_checksums.txt" || c.Signature == nil ||
 		*c.Signature != base+"tool_0.1.0_checksums.txt.sigstore.json" {
 		t.Fatalf("checksums = %+v", c)
@@ -131,6 +132,20 @@ func TestPublishWritesReleaseAndIndex(t *testing.T) {
 		len(idx.Versions) != 2 || idx.Versions[0].Version != "v0.2.0-rc.1" || !idx.Versions[0].Prerelease ||
 		idx.Versions[1].Version != "v0.1.0" || idx.UpdatedAt == "" || len(idx.Owners) != 1 || onDisk.UpdatedAt != idx.UpdatedAt {
 		t.Fatalf("index = %+v\non disk = %+v", idx, onDisk)
+	}
+	for _, v := range idx.Versions {
+		if v.PublishedBy != "1ec1c26b50d5" {
+			t.Errorf("index %s: publishedBy = %q, want the token_id", v.Version, v.PublishedBy)
+		}
+	}
+	var versions struct {
+		Versions []json.RawMessage `json:"versions"`
+	}
+	if err := json.Unmarshal(raw, &versions); err != nil || len(versions.Versions) != 2 {
+		t.Fatalf("index.json versions: %v %s", err, raw)
+	}
+	for _, v := range versions.Versions {
+		checkReservedFields(t, "index.json version", v)
 	}
 
 	rec, _ = testutil.Do(t, reg.Mux, testutil.Call{Method: "GET", Target: "/gitlab/releases/latest"})
@@ -358,6 +373,21 @@ func TestAddProductSchemaInvalidation(t *testing.T) {
 		resp, _ := testutil.Do(t, registry.Mux, testutil.Call{Method: "GET", Target: "/registry/json-schema"})
 		if resp.Code != http.StatusInternalServerError {
 			t.Fatalf("GET /registry/json-schema: %d %s", resp.Code, resp.Body)
+		}
+	}
+}
+
+// checkReservedFields checks that document holds lastUpdatedBy, deletedAt and deletedBy, all
+// null: the keys are always there, and no route changes or deletes a version yet.
+func checkReservedFields(t *testing.T, name string, document []byte) {
+	t.Helper()
+	var fields map[string]any
+	if err := json.Unmarshal(document, &fields); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	for _, key := range []string{"lastUpdatedBy", "deletedAt", "deletedBy"} {
+		if value, found := fields[key]; !found || value != nil {
+			t.Errorf("%s: %s = %v (present %v), want null", name, key, value, found)
 		}
 	}
 }

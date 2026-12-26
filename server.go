@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nivekalara237/local-registry/cmd/banner"
 	"github.com/nivekalara237/local-registry/internal/audit"
 	"github.com/nivekalara237/local-registry/internal/core"
 	"github.com/nivekalara237/local-registry/internal/endpoints"
@@ -445,9 +446,7 @@ func (s *LocalRegistryServer) ServeContext(ctx context.Context) error {
 		scheme = "https"
 	}
 
-	fmt.Println("##################################################")
-	fmt.Println("##          Local Registry Server               ##")
-	fmt.Println("##################################################")
+	fmt.Print(banner.Text(banner.UseColor(os.Stdout)))
 	fmt.Println("")
 	fmt.Printf("Listen      : %s://%s\n", scheme, apiLn.Addr())
 	if len(servers) > 1 {

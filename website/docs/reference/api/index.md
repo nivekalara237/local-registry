@@ -18,6 +18,7 @@ The server listens on `http://localhost:8077` by default (`--address`, `--port`)
 | --- | --- | --- | --- | --- |
 | `GET` | `/products` | — | Every product, with its latest version | [Products](./products.md) |
 | `GET` | `/products/search` | — | The products that match criteria, one page at a time | [Products](./products.md) |
+| `GET` | `/releases/search?publishedBy=` | — | The versions one caller published, newest first, one page at a time | [Products](./products.md#search-releases-by-publisher) |
 | `GET` | `/{product}/index` | — | `index.json`: the product card and its versions | [Products](./products.md) |
 | `GET` | `/{product}/releases/{version}` | — | `release.json` of a version (`latest` allowed) | [Products](./products.md) |
 | `GET` | `/{product}/artifacts` | — | `artifacts.json` of the latest version | [Artifacts](./artifacts.md) |
@@ -198,7 +199,7 @@ The logout of the registry is `DELETE /auth/session`, as for any session. `GET /
 
 **Logout at the provider**: the web interface submits a form (a page navigation, not a `fetch`) to `POST /auth/oidc/{name}/logout`, with `Content-Type: application/x-www-form-urlencoded` and the fields `csrf_token` (the `csrfToken` of the session) and `return_to` (a path of the web interface, default `/`); 4 KiB at most. The page that submits it must not use `Referrer-Policy: no-referrer`: the browser would then send `Origin: null`, refused with `403`.
 
-1. With a session of this provider and its `csrfToken`, the session ends and the registry answers `200` with a page that posts `id_token_hint`, `client_id`, `post_logout_redirect_uri` and `state` to the `end_session_endpoint` of the provider. Without a session, it answers `303` to the `end_session_endpoint`, without `id_token_hint`: the provider asks the person to confirm.
+1. With a session of this provider and its `csrfToken`, the session ends and the registry answers `200` with a page that posts `id_token_hint`, `client_id`, `post_logout_redirect_uri` and `state` to the `end_session_endpoint` of the provider. Without a session, the page posts the same fields without `id_token_hint`: the provider asks the person to confirm. The browser always reaches the provider from this page, never by a redirect: the `form-action` of the web interface's CSP also applies to the redirects that follow its form.
 2. The provider sends the browser to `GET /auth/oidc/{name}/logout/callback?state=…`, which answers `303` to `ui.public-url` + `ui.base-path` + `return_to`, with `?logout=done`. An unknown state goes to the root of the web interface.
 
 | Status | When |

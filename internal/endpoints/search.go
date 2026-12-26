@@ -63,6 +63,8 @@ type querySearchParams struct {
 type searchCursor struct {
 	Key     string `json:"k"`
 	Product string `json:"p"`
+	// Version is set by GET /releases/search only, where a product has several items.
+	Version string `json:"v,omitempty"`
 	Query   string `json:"q"`
 }
 

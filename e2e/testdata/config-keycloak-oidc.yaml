@@ -12,7 +12,7 @@ auth:
   type: oidc
   # OIDC logs browsers in with a session cookie.
   session:
-    enable: true
+    enable: false
   oauth2:
     issuers:
       - name: keycloak

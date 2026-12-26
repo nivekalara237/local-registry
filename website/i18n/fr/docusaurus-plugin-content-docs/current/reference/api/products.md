@@ -117,6 +117,62 @@ curl -s "https://registry.corp.example/products/search?keyword=db&label=team=bil
 | `400` | Paramètre inconnu, valeur invalide (`limit`, `sort`, `deprecated`, `prerelease`, `label`, `updatedSince`), curseur invalide, ou curseur créé pour d'autres critères ou un autre tri. Le message liste tous les paramètres invalides. |
 | `500` | Le disque est illisible. |
 
+## Rechercher les versions d'un auteur
+
+`GET /releases/search?publishedBy=`
+
+Liste les versions publiées par un appelant, tous produits confondus, de la plus récente à la plus ancienne. L'interface web s'en sert pour « Mes dernières publications » : elle passe le `subject` de [`/whoami`](./index.md), ou son `tokenId` pour le jeton de dépôt.
+
+Le registry lit `versions[*].publishedBy` dans chaque [`index.json`](../index-json.md), sans lire de `release.json`. Les versions supprimées sont exclues. Celles d'un `index.json` écrit avant la copie de `publishedBy` le sont aussi : elles apparaissent après la prochaine publication de leur produit.
+
+| Paramètre | Dans | Description |
+| --- | --- | --- |
+| `publishedBy` | query | Obligatoire. Le `publishedBy` exact des versions : `basic:alice`, `oauth2:<émetteur>:<sub>`, ou le `token_id` du jeton de dépôt. Pas un préfixe. |
+| `sort` | query | `-publishedAt` (par défaut, les plus récentes d'abord) ou `publishedAt`. |
+| `limit` | query | Taille de page, de 1 à 100. Par défaut : 25. |
+| `cursor` | query | La valeur `next` de la page précédente. |
+
+La route est publique comme les autres lectures, et demande des identifiants avec `--anonymous-read=false`. `publishedBy` est déjà public dans chaque `release.json` ; cette route le rend seulement plus facile à lister.
+
+```sh
+curl -s "https://registry.corp.example/releases/search?publishedBy=basic:alice&limit=1"
+```
+
+```json
+{
+  "apiVersion": "local-registry/v1",
+  "next": "eyJrIjoiMjAyNi0xMC0xOFQwOToxMjo0NFoiLCJwIjoiYmlsbGluZy1kYi1taWdyYXRpb25zIiwidiI6InYxLjAuMCIsInEiOiIxYTJiM2M0ZDVlNmY3MDgxIn0",
+  "total": 3,
+  "limit": 1,
+  "items": [
+    {
+      "product": "billing-db-migrations",
+      "displayName": "Billing DB migrations",
+      "version": "v1.0.0",
+      "publishedAt": "2026-10-18T09:12:44Z",
+      "publishedBy": "basic:alice",
+      "prerelease": false,
+      "deprecated": false
+    }
+  ]
+}
+```
+
+| Champ | Contenu |
+| --- | --- |
+| `items` | Les versions de la page. `displayName` est celui de la fiche du produit ; `deprecated` vaut `false`, `true` ou un message, comme dans `index.json`. |
+| `total` | Nombre de versions qui correspondent, toutes pages confondues. |
+| `limit` | Taille de page utilisée. |
+| `next` | Curseur de la page suivante, `null` sur la dernière page. Aussi dans l'en-tête `Link: <…>; rel="next"`. Gardez le même `publishedBy` et le même `sort` d'une page à l'autre ; `limit` peut changer. |
+
+`/capabilities` n'annonce pas cette route. Un serveur plus ancien répond `405` (la méthode de `POST /releases/{version}`, dépréciée), ou `404` derrière certains proxys : un client revient alors à la lecture des index lui-même.
+
+| Statut | Cause |
+| --- | --- |
+| `400` | `publishedBy` absent ou vide, paramètre inconnu, `sort` ou `limit` invalide, curseur invalide, ou curseur créé pour un autre `publishedBy` ou un autre tri. Le message liste tous les paramètres invalides. |
+| `401` | `--anonymous-read=false` sans identifiants valides. |
+| `500` | Le disque est illisible. |
+
 ## Lire l'index d'un produit
 
 `GET /{product}/index`
@@ -164,7 +220,11 @@ curl -s https://registry.corp.example/bridge/index
       "publishedAt": "2026-10-12T08:00:00Z",
       "prerelease": true,
       "securityUpdates": false,
-      "deprecated": false
+      "deprecated": false,
+      "publishedBy": "e2186dbdb1bb",
+      "lastUpdatedBy": null,
+      "deletedAt": null,
+      "deletedBy": null
     },
     {
       "version": "v1.4.2",
@@ -172,7 +232,11 @@ curl -s https://registry.corp.example/bridge/index
       "publishedAt": "2026-10-10T18:05:02Z",
       "prerelease": false,
       "securityUpdates": true,
-      "deprecated": false
+      "deprecated": false,
+      "publishedBy": "e2186dbdb1bb",
+      "lastUpdatedBy": null,
+      "deletedAt": null,
+      "deletedBy": null
     }
   ]
 }
@@ -212,6 +276,9 @@ curl -s https://registry.corp.example/billing-db-migrations/releases/v1.0.0
   "builtAt": null,
   "publishedAt": "2026-10-18T09:12:44Z",
   "publishedBy": "e2186dbdb1bb",
+  "lastUpdatedBy": null,
+  "deletedAt": null,
+  "deletedBy": null,
   "deprecated": false,
   "securityUpdates": false,
   "changes": [

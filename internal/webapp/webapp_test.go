@@ -105,6 +105,8 @@ func TestSecurityHeaders(t *testing.T) {
 		hdr := get(h, "GET", target).Header()
 		csp := hdr.Get("Content-Security-Policy")
 		if !strings.Contains(csp, "script-src 'self';") || !strings.Contains(csp, "connect-src 'self' https://registry.corp.example;") ||
+			// The logout at an OIDC provider is a form posted to the API.
+			!strings.HasSuffix(csp, "form-action 'self' https://registry.corp.example") ||
 			!strings.Contains(csp, "frame-ancestors 'none'") || hdr.Get("X-Content-Type-Options") != "nosniff" ||
 			hdr.Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
 			t.Errorf("GET %s: headers %v", target, hdr)
@@ -141,8 +143,22 @@ func TestConfigWithoutAPIURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := get(h, "GET", "/config.json")
-	if rec.Body.String() != `{"apiUrl":""}` || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "connect-src 'self';") {
+	if csp := rec.Header().Get("Content-Security-Policy"); rec.Body.String() != `{"apiUrl":""}` || !strings.Contains(csp, "connect-src 'self';") ||
+		!strings.HasSuffix(csp, "form-action 'self'") {
 		t.Fatalf("config %q, CSP %q", rec.Body.String(), rec.Header().Get("Content-Security-Policy"))
+	}
+}
+
+// TestRelativeAPIURL checks that an API on the origin of the interface (a relative api-url)
+// adds no origin to the CSP: 'self' covers it.
+func TestRelativeAPIURL(t *testing.T) {
+	h, err := webapp.Handler(app(), webapp.Config{APIURL: "/api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	csp := get(h, "GET", "/").Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "connect-src 'self';") || !strings.HasSuffix(csp, "form-action 'self'") {
+		t.Errorf("CSP %q", csp)
 	}
 }
 

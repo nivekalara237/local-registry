@@ -67,6 +67,10 @@ func IsOIDCLogoutPath(path string) bool {
 // the web interface with logout_error=failed. Without a session (expired, or the server
 // restarted), the browser still goes to the issuer, without id_token_hint: the issuer asks the
 // person to confirm, so a page of another site cannot log anybody out silently.
+//
+// Either way, the browser goes to the issuer from a page of this server (writeLogoutForm), never
+// by a redirect: the form-action of the web interface's CSP applies to the redirects that
+// follow its form, and it cannot know the address of every issuer.
 func (s *uploader) oidcLogout(w http.ResponseWriter, r *http.Request) {
 	issuerName := r.PathValue("name")
 	setLoginHeaders(w)
@@ -131,21 +135,6 @@ func (s *uploader) oidcLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	clearSessionCookie(w)
-	if logout.Parameters.Get("id_token_hint") == "" {
-		// Nothing secret: a plain redirect.
-		target, err := url.Parse(logout.EndSession)
-		if err != nil {
-			failed()
-			return
-		}
-		query := target.Query() // an endpoint may carry its own parameters: keep them
-		for name, values := range logout.Parameters {
-			query[name] = values
-		}
-		target.RawQuery = query.Encode()
-		http.Redirect(w, r, target.String(), http.StatusSeeOther)
-		return
-	}
 	s.writeLogoutForm(w, r, logout)
 }
 
@@ -216,9 +205,9 @@ var logoutFormScriptHash = func() string {
 	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }()
 
-// logoutFormPage posts the logout parameters to the end_session_endpoint: the ID token goes in
-// the body of a POST, never in a URL (history, logs of the issuer, Referer). Without
-// JavaScript, the person clicks Continue.
+// logoutFormPage posts the logout parameters to the end_session_endpoint: the ID token, when
+// there is one, goes in the body of a POST, never in a URL (history, logs of the issuer,
+// Referer). Without JavaScript, the person clicks Continue.
 var logoutFormPage = template.Must(template.New("logout").Parse(`<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Logging out</title></head>
