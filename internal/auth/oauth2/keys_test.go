@@ -3,8 +3,10 @@ package oauth2
 import (
 	"context"
 	"crypto"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
@@ -379,11 +381,153 @@ func TestParseJWK(t *testing.T) {
 		"even exponent":       {"kty": "RSA", "n": "AQAB", "e": "Ag"},
 		"short ed25519":       {"kty": "OKP", "crv": "Ed25519", "x": "AQAB"},
 		"symmetric key":       {"kty": "oct", "k": "c2VjcmV0"},
+		"modulus not base64":  {"kty": "RSA", "n": "!!", "e": "AQAB"},
+		"exponent missing":    {"kty": "RSA", "n": "AQAB"},
+		"exponent too large":  {"kty": "RSA", "n": "AQAB", "e": "AQIDBAU"},
+		"x not base64":        {"kty": "EC", "crv": "P-256", "x": "!!", "y": "AA"},
+		"y not base64":        {"kty": "EC", "crv": "P-256", "x": "AA", "y": "!!"},
+		"wrong point length":  {"kty": "EC", "crv": "P-256", "x": "AA", "y": "AA"},
+		"X25519 curve":        {"kty": "OKP", "crv": "X25519", "x": "AA"},
+		"ed25519 not base64":  {"kty": "OKP", "crv": "Ed25519", "x": "!!"},
 	} {
 		data, _ := json.Marshal(map[string]any{"keys": []any{jwk}})
 		if _, err := parseJWKS(data); err == nil {
 			t.Errorf("%s: want an error", name)
 		}
+	}
+}
+
+// TestParseJWKSWithoutKey checks that a JWKS that is not JSON, or without any signing key, is
+// an error, and that a key of an unknown type fits no algorithm.
+func TestParseJWKSWithoutKey(t *testing.T) {
+	for name, data := range map[string]string{
+		"not JSON":        "{",
+		"no key":          `{"keys": []}`,
+		"encryption only": `{"keys": [{"kty": "RSA", "use": "enc", "n": "AQAB", "e": "AQAB"}]}`,
+	} {
+		if _, err := parseJWKS([]byte(data)); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	if (publicKey{key: "not a key"}).fits("RS256") {
+		t.Error("a key of an unknown type fits RS256")
+	}
+}
+
+// TestPublicKeyFileCertificate checks that a certificate gives its public key, and that a PEM
+// public key of a type that cannot sign (X25519) is refused.
+func TestPublicKeyFileCertificate(t *testing.T) {
+	signer := keyFor("ES256")
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+	certificate, err := x509.CreateCertificate(rand.Reader, template, template, signer.Public(), signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "keys.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := loadPublicKeyFile(path)
+	if err != nil || len(keys) != 1 || !keys[0].fits("ES256") {
+		t.Fatalf("certificate: %v, %v", keys, err)
+	}
+
+	exchangeKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(exchangeKey.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadPublicKeyFile(path); err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Errorf("X25519 key: err = %v", err)
+	}
+}
+
+// TestKeysDocumentErrors checks the discovery documents and answers that give no keys and no
+// login endpoints: invalid JSON, a missing or plain-http address, an answer cut short, too
+// large, or redirecting forever.
+func TestKeysDocumentErrors(t *testing.T) {
+	var document atomic.Value // the discovery document served, with ISSUER for the server address
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_, _ = w.Write([]byte(strings.ReplaceAll(document.Load().(string), "ISSUER", "http://"+r.Host)))
+		case "/truncated":
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte("{"))
+		case "/large":
+			_, _ = w.Write([]byte(strings.Repeat(" ", maxKeyDocumentSize+1)))
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		}
+	}))
+	defer server.Close()
+	newKeys := func() *issuerKeys {
+		return &issuerKeys{name: "test", issuer: server.URL, client: newKeyClient(), now: time.Now}
+	}
+
+	for name, tc := range map[string]struct{ document, want string }{
+		"not JSON":         {`{`, "discovery:"},
+		"no jwks_uri":      {`{"issuer": "ISSUER"}`, "no jwks_uri"},
+		"jwks_uri in http": {`{"issuer": "ISSUER", "jwks_uri": "http://idp.example.com/keys"}`, "jwks_uri"},
+	} {
+		document.Store(tc.document)
+		if _, err := newKeys().discover(context.Background()); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("discover, %s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+	for name, tc := range map[string]struct{ document, want string }{
+		"no token_endpoint": {`{"issuer": "ISSUER", "authorization_endpoint": "ISSUER/auth"}`, "no authorization_endpoint or token_endpoint"},
+		"authorization in http": {`{"issuer": "ISSUER", "authorization_endpoint": "http://idp.example.com/auth", "token_endpoint": "ISSUER/token"}`,
+			"authorization_endpoint:"},
+		"token in http": {`{"issuer": "ISSUER", "authorization_endpoint": "ISSUER/auth", "token_endpoint": "http://idp.example.com/token"}`,
+			"token_endpoint:"},
+	} {
+		document.Store(tc.document)
+		if _, err := newKeys().loginEndpoints(context.Background()); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("loginEndpoints, %s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+	for name, tc := range map[string]struct{ address, want string }{
+		"invalid address": {"http://bad host/keys", "invalid"},
+		"cut short":       {server.URL + "/truncated", "GET"},
+		"too large":       {server.URL + "/large", "larger than"},
+		"redirect loop":   {server.URL + "/loop", "too many redirects"},
+	} {
+		if _, err := newKeys().get(context.Background(), "jwks", tc.address); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("get, %s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+// TestKeysPickAndRun checks the refusal when no key fits the algorithm, and that Run returns at
+// once for a key file, and when its context ends after a failed fetch.
+func TestKeysPickAndRun(t *testing.T) {
+	keys := &issuerKeys{keys: []publicKey{{keyID: "r", key: keyFor("RS256").Public()}}}
+	if _, err := keys.pick("", "ES256"); !strings.Contains(reasonOf(err), "no key fits ES256") {
+		t.Errorf("pick: err = %v", err)
+	}
+
+	(&issuerKeys{fromFile: true}).Run(context.Background()) // returns: nothing to fetch
+
+	unreachable := httptest.NewServer(http.NotFoundHandler())
+	unreachable.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		(&issuerKeys{name: "down", issuer: unreachable.URL, client: newKeyClient(), now: time.Now}).Run(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run does not return when its context ends")
 	}
 }
 

@@ -492,7 +492,7 @@ func TestCleanReturnTo(t *testing.T) {
 		}
 	}
 	for _, returnTo := range []string{"//evil.example.com", "/\\evil.example.com", "https://evil.example.com/", "products",
-		"javascript:alert(1)", "/a\nb", "/" + strings.Repeat("a", maxReturnTo)} {
+		"javascript:alert(1)", "/a\nb", "/" + strings.Repeat("a", maxReturnTo), "/%zz"} {
 		if _, err := CleanReturnTo(returnTo); !errors.Is(err, ErrInvalidReturnTo) {
 			t.Errorf("%q: err = %v", returnTo, err)
 		}
@@ -510,6 +510,134 @@ func TestBasicCredentialsAndErrorCodes(t *testing.T) {
 		if got := errorCode(code); got != want {
 			t.Errorf("errorCode(%q) = %q, want %q", code, got, want)
 		}
+	}
+}
+
+// TestTokenEndpointUnavailable checks the answers of a token endpoint that is not one: they
+// are ErrUnavailable (502 for the person), never a refusal of the person.
+func TestTokenEndpointUnavailable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect": // never followed: it would send the code or the password elsewhere
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+		case "/truncated": // announces more than it sends
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte(`{"id_token":`))
+		case "/large":
+			_, _ = w.Write([]byte(strings.Repeat(" ", maxTokenAnswerSize+1)))
+		case "/elsewhere":
+			t.Error("the token client followed a redirect")
+		}
+	}))
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+
+	client := newTokenClient()
+	for name, endpoint := range map[string]string{
+		"redirect":         server.URL + "/redirect",
+		"truncated answer": server.URL + "/truncated",
+		"answer too large": server.URL + "/large",
+		"unreachable":      closed.URL + "/token",
+		"invalid address":  "http://bad host/token",
+	} {
+		_, err := client.passwordGrant(context.Background(), endpoint, credentials{clientID: clientID}, "alice", "pw", []string{"openid"})
+		if !errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: err = %v, want ErrUnavailable", name, err)
+		}
+	}
+	server.Close()
+}
+
+// stubVerifier answers the endpoints and the ID token checks of a test: an error when set.
+type stubVerifier struct {
+	endpoints      oauth2.Endpoints
+	endpointsError error
+	verifyError    error
+}
+
+func (stub stubVerifier) VerifyIDToken(context.Context, string, string, string) (*auth.Principal, error) {
+	return nil, stub.verifyError
+}
+
+func (stub stubVerifier) LoginEndpoints(context.Context, string) (oauth2.Endpoints, error) {
+	return stub.endpoints, stub.endpointsError
+}
+
+func (stub stubVerifier) KnownLoginEndpoints(string) oauth2.Endpoints { return stub.endpoints }
+
+// stubService is a service of the issuer kc (redirect and self-login, logout callback) that
+// asks stub for the endpoints and the ID token checks.
+func stubService(t *testing.T, stub stubVerifier) *Service {
+	t.Helper()
+	cfg := &auth.OAuth2Config{Issuers: []auth.Issuer{{
+		Name: "kc", Issuer: "https://sso.example.com", Audience: []string{clientID},
+		Login: &auth.OIDCLogin{ClientID: clientID, ClientSecret: clientSecret, SelfLogin: true},
+	}}}
+	service, err := New(cfg, publicURL, stub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service
+}
+
+// TestServiceFailures checks the logins and logouts that cannot go on: no login configured,
+// an issuer out of reach, an invalid authorization endpoint, too many logins in progress, a
+// state of another issuer, a callback without code, an ID token refused.
+func TestServiceFailures(t *testing.T) {
+	ctx := context.Background()
+	if _, err := New(&auth.OAuth2Config{Issuers: []auth.Issuer{{Name: "kc"}}}, publicURL, stubVerifier{}); err == nil {
+		t.Error("New without any login block: want an error")
+	}
+
+	down := stubService(t, stubVerifier{endpointsError: errors.New("connection refused")})
+	if _, _, err := down.BeginRedirect(ctx, "kc", "/"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("BeginRedirect, issuer down: %v", err)
+	}
+	if _, err := down.SelfLogin(ctx, "kc", "alice", "pw"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("SelfLogin, issuer down: %v", err)
+	}
+	if _, err := down.BeginLogout(ctx, "kc", "/", ""); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("BeginLogout, issuer down: %v", err)
+	}
+	state, _ := down.pending.add(pendingLogin{issuer: "kc"})
+	if _, _, err := down.FinishRedirect(ctx, "kc", Callback{State: state, Code: "c"}); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("FinishRedirect, issuer down: %v", err)
+	}
+
+	badAddress := stubService(t, stubVerifier{endpoints: oauth2.Endpoints{Authorization: "http://[::1", Token: "https://sso.example.com/token"}})
+	if _, _, err := badAddress.BeginRedirect(ctx, "kc", "/"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("BeginRedirect, invalid authorization endpoint: %v", err)
+	}
+
+	endpoints := oauth2.Endpoints{Authorization: "https://sso.example.com/auth", Token: "https://sso.example.com/token", EndSession: "https://sso.example.com/logout"}
+	busy := stubService(t, stubVerifier{endpoints: endpoints})
+	for range maxPending {
+		busy.pending.add(pendingLogin{issuer: "kc"})
+	}
+	if _, _, err := busy.BeginRedirect(ctx, "kc", "/"); !errors.Is(err, ErrBusy) {
+		t.Errorf("BeginRedirect, too many logins: %v", err)
+	}
+	if _, err := busy.BeginLogout(ctx, "kc", "/", ""); !errors.Is(err, ErrBusy) {
+		t.Errorf("BeginLogout, too many logins: %v", err)
+	}
+
+	service := stubService(t, stubVerifier{endpoints: endpoints})
+	if _, _, err := service.FinishRedirect(ctx, "absent", Callback{}); !errors.Is(err, ErrNoLogin) {
+		t.Errorf("FinishRedirect, unknown issuer: %v", err)
+	}
+	other, _ := service.pending.add(pendingLogin{issuer: "other"})
+	if _, _, err := service.FinishRedirect(ctx, "kc", Callback{State: other, Code: "c"}); reasonOf(err) != "state of another issuer" {
+		t.Errorf("FinishRedirect, state of another issuer: %v", err)
+	}
+	noCode, _ := service.pending.add(pendingLogin{issuer: "kc"})
+	if _, _, err := service.FinishRedirect(ctx, "kc", Callback{State: noCode}); reasonOf(err) != "no code" {
+		t.Errorf("FinishRedirect, no code: %v", err)
+	}
+
+	fake := newFakeIssuer(t)
+	refusing := stubService(t, stubVerifier{endpoints: oauth2.Endpoints{Token: fake.server.URL + "/token"}, verifyError: errors.New("bad signature")})
+	if _, err := refusing.SelfLogin(ctx, "kc", "alice", "alice-pw"); err == nil || err.Error() != "bad signature" {
+		t.Errorf("SelfLogin, ID token refused: %v", err)
 	}
 }
 

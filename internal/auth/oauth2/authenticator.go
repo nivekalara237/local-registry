@@ -228,10 +228,10 @@ func (a *OAuth2Authenticator) issuerNamed(name string) *trustedIssuer {
 func principalOf(issuer auth.Issuer, claims claimSet) (*auth.Principal, error) {
 	subject, count := claims.stringAt(issuer.Claims.Subject)
 	switch {
+	case count > 1: // stringAt gives "" then: check it before the missing subject
+		return nil, refuse("subject claim " + quoteReason(issuer.Claims.Subject) + " ambiguous")
 	case count == 0 || subject == "":
 		return nil, refuse("subject claim " + quoteReason(issuer.Claims.Subject) + " missing")
-	case count > 1:
-		return nil, refuse("subject claim " + quoteReason(issuer.Claims.Subject) + " ambiguous")
 	}
 	name, _ := claims.stringAt(issuer.Claims.Name)
 	if name == "" {

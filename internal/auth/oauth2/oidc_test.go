@@ -80,6 +80,9 @@ func TestVerifyIDToken(t *testing.T) {
 		"expired":               {idToken(map[string]any{"exp": time.Now().Add(-time.Hour).Unix()}), "n-123", "expired"},
 		"required claim":        {idToken(map[string]any{"email_verified": false}), "n-123", "required claim"},
 		"not a JWS":             {"abc", "n-123", "malformed"},
+		"too large":             {strings.Repeat("a", auth.DefaultOAuth2MaxSize+1), "n-123", "larger than max-size"},
+		"payload not object":    {nullPayloadToken, "n-123", "malformed payload"},
+		"no subject":            {idToken(map[string]any{"sub": nil}), "n-123", `subject claim "sub" missing`},
 		"signed by another key": {signToken(t, "ES256", keyFor("ES384"), map[string]any{"kid": "k1"}, map[string]any{"iss": provider.issuer()}), "", "bad signature"},
 	}
 	for name, tc := range refused {

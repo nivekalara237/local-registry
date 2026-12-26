@@ -451,6 +451,61 @@ func TestOIDCRedirectLoginRefusals(t *testing.T) {
 	}
 }
 
+// TestOIDCRedirectLoginEdgeCases checks the callbacks refused before the issuer is asked, an
+// unknown issuer, an issuer out of reach, too many logins in progress, and a configuration the
+// logins cannot run with.
+func TestOIDCRedirectLoginEdgeCases(t *testing.T) {
+	fake := newFakeIdP(t)
+	_, h := readServer(t, oidcConfig(fake))
+	location := func(target, cookie string) string {
+		t.Helper()
+		call := testutil.Call{Method: "GET", Target: target}
+		if cookie != "" {
+			call.Header = withCookie(cookie)
+		}
+		rec, _ := testutil.Do(t, h, call)
+		return rec.Header().Get("Location")
+	}
+	if got := location("http://registry.example.com/auth/oidc/kc/callback?state=s&code=c", ""); got != "https://ui.example.com/ui/?login_error=failed" {
+		t.Errorf("callback in plain http to another host: %q", got)
+	}
+	if got := location("http://localhost/auth/oidc/kc/callback?code=c", ""); got != "https://ui.example.com/ui/?login_error=failed" {
+		t.Errorf("callback without state: %q", got)
+	}
+	rec, _ := testutil.Do(t, h, testutil.Call{Method: "GET", Target: "http://localhost/auth/oidc/other/callback?state=s&code=c",
+		Header: withCookie(endpoints.OIDCStateCookieName + "=s")})
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("callback of an unknown issuer: status %d", rec.Code)
+	}
+
+	// Too many logins in progress: the next one waits.
+	for range 1000 {
+		testutil.Do(t, h, testutil.Call{Method: "GET", Target: "http://localhost/auth/oidc/kc/login"})
+	}
+	rec, _ = testutil.Do(t, h, testutil.Call{Method: "GET", Target: "http://localhost/auth/oidc/kc/login"})
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "60" {
+		t.Errorf("login beyond the logins in progress: status %d, headers %v", rec.Code, rec.Header())
+	}
+
+	// The issuer is out of reach before its discovery document was read.
+	down := newFakeIdP(t)
+	_, downHandler := readServer(t, oidcConfig(down))
+	down.server.Close()
+	if rec, _ := testutil.Do(t, downHandler, testutil.Call{Method: "GET", Target: "http://localhost/auth/oidc/kc/login"}); rec.Code != http.StatusBadGateway {
+		t.Errorf("issuer out of reach: status %d", rec.Code)
+	}
+
+	// A redirect login without public-url nor redirect-url cannot run: no OIDC route at all, the
+	// login is an unknown write.
+	config := oidcConfig(fake)
+	config.PublicURL = ""
+	_, noCallback := readServer(t, config)
+	if rec := selfLogin(t, noCallback, selfLoginURL, `{"username":"alice","password":"alice-pw"}`); rec.Code == http.StatusOK ||
+		len(rec.Result().Cookies()) != 0 {
+		t.Errorf("logins without a callback address: status %d, cookies %v", rec.Code, rec.Result().Cookies())
+	}
+}
+
 func TestOIDCRedirectWithoutUIURL(t *testing.T) {
 	fake := newFakeIdP(t)
 	cfg := oidcConfig(fake)

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nivekalara237/local-registry/internal/endpoints"
 	"github.com/nivekalara237/local-registry/internal/testutil"
@@ -212,6 +213,45 @@ func TestOIDCLogoutRefusals(t *testing.T) {
 
 // TestOIDCLogoutNotOffered checks an issuer without end_session_endpoint (Dex): 404, and the
 // session stays, so the web interface can still log out locally.
+// TestOIDCLogoutEdgeCases checks a logout with an expired session (it goes on, without the
+// ID token), with too many logins in progress, and with the issuer out of reach (back to the
+// web interface with logout_error).
+func TestOIDCLogoutEdgeCases(t *testing.T) {
+	fake := newFakeIdP(t)
+	config := oidcConfig(fake)
+	config.Auth.Session.IdleTimeout = time.Millisecond
+	auditPath, h := readServer(t, config)
+	cookie, csrfToken := oidcSession(t, h)
+	time.Sleep(5 * time.Millisecond)
+	response := postLogout(t, h, cookie, url.Values{endpoints.LogoutCSRFField: {csrfToken}})
+	if page := readBody(t, response); response.StatusCode != http.StatusOK || hiddenFields(page).Has("id_token_hint") {
+		t.Errorf("logout of an expired session: status %d, fields %v", response.StatusCode, hiddenFields(page))
+	}
+	expired := false
+	for _, event := range testutil.ReadAudit(t, auditPath) {
+		expired = expired || event["event"] == "session_expired"
+	}
+	if !expired {
+		t.Error("no session_expired event")
+	}
+
+	_, busy := readServer(t, oidcConfig(fake))
+	for range 1000 {
+		testutil.Do(t, busy, testutil.Call{Method: "GET", Target: "http://localhost/auth/oidc/kc/login"})
+	}
+	if response := postLogout(t, busy, "", url.Values{}); response.StatusCode != http.StatusServiceUnavailable || response.Header.Get("Retry-After") != "60" {
+		t.Errorf("logout beyond the logins in progress: status %d", response.StatusCode)
+	}
+
+	down := newFakeIdP(t)
+	_, downHandler := readServer(t, oidcConfig(down))
+	down.server.Close()
+	response = postLogout(t, downHandler, "", url.Values{"return_to": {"/products"}})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "https://ui.example.com/ui/products?logout_error=failed" {
+		t.Errorf("issuer out of reach: status %d, Location %q", response.StatusCode, response.Header.Get("Location"))
+	}
+}
+
 func TestOIDCLogoutNotOffered(t *testing.T) {
 	fake := newFakeIdP(t)
 	fake.noEndSession = true

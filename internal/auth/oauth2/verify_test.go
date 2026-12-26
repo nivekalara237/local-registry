@@ -140,6 +140,9 @@ func TestClaimTimes(t *testing.T) {
 		"not valid yet":    {`{"exp": 1800001000, "nbf": 1800000100}`, "nbf"},
 		"nbf in skew":      {`{"exp": 1800001000, "nbf": 1800000030}`, ""},
 		"issued in future": {`{"exp": 1800001000, "iat": 1800000100}`, "iat"},
+		"exp out of range": {`{"exp": 1e999}`, "exp is not a number"},
+		"nbf a string":     {`{"exp": 1800001000, "nbf": "soon"}`, "nbf is not a number"},
+		"iat a string":     {`{"exp": 1800001000, "iat": "now"}`, "iat is not a number"},
 	}
 	for name, tc := range cases {
 		claims, err := decodeClaims([]byte(tc.payload))
@@ -150,6 +153,23 @@ func TestClaimTimes(t *testing.T) {
 		if reason := reasonOf(err); (tc.reason == "" && err != nil) || !strings.Contains(reason, tc.reason) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.reason)
 		}
+	}
+}
+
+// TestDecodeClaimsRefusals checks that a payload that is not a JSON object is refused, and
+// that an invalid claim path finds nothing.
+func TestDecodeClaimsRefusals(t *testing.T) {
+	for _, payload := range []string{"", "null", "[1]", `{"sub":`} {
+		if _, err := decodeClaims([]byte(payload)); reasonOf(err) != "malformed payload" {
+			t.Errorf("%q: err = %v, want malformed payload", payload, err)
+		}
+	}
+	claims, err := decodeClaims([]byte(`{"sub": "alice"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found := claims.lookup("a..b"); found != nil {
+		t.Errorf("invalid path found %v", found)
 	}
 }
 

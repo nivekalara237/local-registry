@@ -91,6 +91,9 @@ func TestAuthenticateJWT(t *testing.T) {
 	}
 }
 
+// nullPayloadToken is a compact JWS whose payload is the JSON null, not a claim set.
+const nullPayloadToken = "eyJhbGciOiJFUzI1NiIsImtpZCI6InNzby0xIn0.bnVsbA.c2lnbmF0dXJl"
+
 func TestAuthenticateRefusals(t *testing.T) {
 	provider := newFakeProvider(t)
 	provider.setKeys(toJWK(t, "sso-1", keyFor("ES256").Public()), toJWK(t, "ci-1", keyFor("RS256").Public()))
@@ -139,6 +142,7 @@ func TestAuthenticateRefusals(t *testing.T) {
 		"required claim":       {sign("RS256", map[string]any{"kid": "ci-1"}, ciClaims), `required claim "repository_owner"`},
 		"no subject":           {sign("ES256", sso, valid(map[string]any{"sub": nil})), `subject claim "sub" missing`},
 		"alg none in a header": {sign("ES256", map[string]any{"kid": "sso-1", "alg": "none"}, valid(nil)), `"none" not allowed`},
+		"payload not object":   {"Bearer " + nullPayloadToken, "malformed payload"},
 	}
 	for name, tc := range cases {
 		principal, err := authenticate(authenticator, tc.header)
@@ -198,6 +202,41 @@ func TestGrantedPermissions(t *testing.T) {
 	}
 	if got := grantedPermissions(nil, nil, nil); !slices.Equal(got, auth.DefaultPermissions) {
 		t.Errorf("without permissions: %q", got)
+	}
+}
+
+// TestPrincipalOfAmbiguousSubject checks that a subject claim with several values is refused:
+// the audit log and publishedBy need one caller.
+func TestPrincipalOfAmbiguousSubject(t *testing.T) {
+	claims, err := decodeClaims([]byte(`{"ids": [{"id": "a"}, {"id": "b"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := principalOf(auth.Issuer{Name: "corp", Claims: auth.Claims{Subject: "ids.id"}}, claims); !strings.Contains(reasonOf(err), "ambiguous") {
+		t.Errorf("err = %v, want ambiguous", err)
+	}
+}
+
+// TestAuthenticatorRunAndUnknownIssuer checks that Run returns when its context ends, and that
+// an unknown issuer has no known endpoints.
+func TestAuthenticatorRunAndUnknownIssuer(t *testing.T) {
+	provider := newFakeProvider(t)
+	provider.setKeys(toJWK(t, "sso-1", keyFor("ES256").Public()))
+	authenticator := testAuthenticator(t, provider)
+	if endpoints := authenticator.KnownLoginEndpoints("absent"); endpoints != (Endpoints{}) {
+		t.Errorf("endpoints of an unknown issuer = %+v", endpoints)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		authenticator.Run(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run does not return when its context ends")
 	}
 }
 
