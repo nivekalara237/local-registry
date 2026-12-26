@@ -41,7 +41,8 @@ Un binaire statique, aucune base de données : tout tient dans un dossier que l'
 - **Une version ne change plus.** Une fois publiée, une version reste telle quelle : ce que vous avez installé hier est ce que vous installez aujourd'hui.
 - **Simple pour les scripts et les outils.** Chaque produit et chaque version sont décrits dans le même format simple : trouver « la dernière version » ou « le build Linux » tient en une requête. Voir le [standard `local-registry/v1`](SPEC.fr.md).
 - **Fonctionne avec vos outils.** Publiez la sortie de [goreleaser](https://goreleaser.com) telle quelle, ou n'importe quel dossier de fichiers.
-- **Simple à faire tourner.** Un seul programme, pas de base de données, les fichiers sur un disque ou dans un bucket. La publication est protégée par un token et chaque action est journalisée.
+- **Simple à faire tourner.** Un seul programme, pas de base de données, les fichiers sur un disque ou dans un bucket. Chaque action est journalisée.
+- **Qui êtes-vous, et que pouvez-vous faire ?** Publier demande des identifiants : un token d'upload, des utilisateurs avec un mot de passe (Basic), ou les tokens et les connexions de votre fournisseur d'identité (OAuth2, OIDC). Avec Basic et OAuth2/OIDC, l'accès est fondé sur les rôles (RBAC) : chaque utilisateur ou rôle reçoit ses permissions, comme lire ou publier. Voir [Authentification](#authentification).
 
 ## Démarrage rapide
 
@@ -191,6 +192,22 @@ Les versions publiées sont stockées sur un disque ou dans un bucket S3, au cho
 | <img src="assets/storage/hetzner.svg" alt="" height="28" /> | **Hetzner Object Storage** | Prévu | | |
 
 Avec un bucket, les identifiants viennent de la chaîne AWS (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, un profil ou un rôle), et `storage-downloads: redirect` renvoie les clients vers des URL signées au lieu de diffuser les fichiers. Consultez [Stockage et sauvegarde](website/i18n/fr/docusaurus-plugin-content-docs/current/operations/storage-and-backup.md) et [Configuration](website/i18n/fr/docusaurus-plugin-content-docs/current/reference/cli.md).
+
+## Authentification
+
+Le serveur répond à deux questions pour chaque requête : qui êtes-vous (l'authentification), et que pouvez-vous faire (des permissions comme `read` et `publish`). La lecture est publique par défaut ; `--anonymous-read=false` demande des identifiants pour chaque lecture. Les méthodes se combinent : le token d'upload reste disponible pour la CI à côté des utilisateurs de Basic ou du fournisseur d'identité.
+
+| Méthode | Supportée | Qui êtes-vous ? | Que pouvez-vous faire ? (RBAC) | Testée |
+| | Méthode | Supportée | Qui êtes-vous ? | Que pouvez-vous faire ? (RBAC) | Testée | Résultat |
+| :---: | --- | :---: | --- | --- | --- | :---: |
+| <img src="assets/auth/token.svg" alt="" height="28" /> | **Token d'upload** (`Bearer`) | <img src="assets/storage/check.svg" alt="oui" height="20" /> | Une identité partagée, nommée par son `token_id` | Tout : pas de rôles | CI | <img src="assets/storage/check.svg" alt="oui" height="20" /> |
+| <img src="assets/auth/basic.svg" alt="" height="28" /> | **Basic** (utilisateur et mot de passe) | <img src="assets/storage/check.svg" alt="oui" height="20" /> | Le nom d'utilisateur | Les `scopes` de chaque utilisateur | CI | <img src="assets/storage/check.svg" alt="oui" height="20" /> |
+| <img src="assets/auth/oauth2.svg" alt="" height="28" /> | **OAuth2 / JWT** (`Bearer`) | <img src="assets/storage/check.svg" alt="oui" height="20" /> | Le `sub` du token, par émetteur | Les rôles ou scopes du token, associés à des permissions ; `required-claims` | CI, manuellement (Keycloak, Dex, Casdoor) | <img src="assets/storage/check.svg" alt="oui" height="20" /> |
+| <img src="assets/auth/oidc.svg" alt="" height="28" /> | **OIDC** (connexion à l'interface web, déconnexion chez le fournisseur) | <img src="assets/storage/check.svg" alt="oui" height="20" /> | La personne connectée chez le fournisseur | Les rôles de l'ID token, associés à des permissions | CI, manuellement (Keycloak, Dex) | <img src="assets/storage/check.svg" alt="oui" height="20" /> |
+| <img src="assets/auth/ldap.svg" alt="" height="28" /> | **LDAP** | Bientôt | | | | |
+| <img src="assets/auth/saml.svg" alt="" height="28" /> | **SAML 2.0** | Pas nativement | | | | |
+
+Pour SAML 2.0, placez devant un fournisseur qui le traduit en OIDC, comme Keycloak et son identity brokering. Voir [Authentification](website/i18n/fr/docusaurus-plugin-content-docs/current/operations/authentication.md) et [Sécurité](website/i18n/fr/docusaurus-plugin-content-docs/current/operations/security.md).
 
 ## Contribuer
 

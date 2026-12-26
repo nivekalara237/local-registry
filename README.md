@@ -41,7 +41,8 @@ One static binary, no database: everything lives in a directory you can back up 
 - **Releases never change.** Once published, a version stays as it is: what you installed yesterday is what you install today.
 - **Easy for scripts and tools.** Every product and version is described in the same simple format, so finding "the latest version" or "the Linux build" takes one request. See the [`local-registry/v1` standard](SPEC.md).
 - **Works with what you already use.** Publish the output of [goreleaser](https://goreleaser.com) as is, or any folder of files.
-- **Simple to run.** One program, no database, files on a disk or in a bucket. Publishing is protected by a token and every action is logged.
+- **Simple to run.** One program, no database, files on a disk or in a bucket. Every action is logged.
+- **Who are you, and what can you do?** Publishing needs credentials: an upload token, users with a password (Basic), or the tokens and logins of your identity provider (OAuth2, OIDC). With Basic and OAuth2/OIDC, access is role-based (RBAC): each user or role gets its permissions, such as read or publish. See [Authentication](#authentication).
 
 ## Quick start
 
@@ -191,6 +192,22 @@ Published versions live on a disk or in an S3 bucket, chosen with `storage-type`
 | <img src="assets/storage/hetzner.svg" alt="" height="28" /> | **Hetzner Object Storage** | Planned | | |
 
 With a bucket, credentials come from the AWS chain (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, a profile or a role), and `storage-downloads: redirect` sends clients to signed URLs instead of streaming the files. See [Storage and backup](website/docs/operations/storage-and-backup.md) and [Configuration](website/docs/reference/cli.md).
+
+## Authentication
+
+The server answers two questions for each request: who are you (authentication), and what can you do (permissions such as `read` and `publish`). Reads are public by default; `--anonymous-read=false` asks credentials for every read. The methods can be combined: the upload token stays available for CI next to the users of Basic or of the identity provider.
+
+| Method | Supported | Who are you? | What can you do? (RBAC) | Tested |
+| | Method | Supported | Who are you? | What can you do? (RBAC) | Tested | Result |
+| :------------: | --- | :---: | --- | --- | --- | :---: |
+| <img src="assets/auth/token.svg" alt="" height="28" /> | **Upload token** (`Bearer`) | <img src="assets/storage/check.svg" alt="yes" height="20" /> | One shared identity, named by its `token_id` | Everything: no roles | CI | <img src="assets/storage/check.svg" alt="yes" height="20" /> |
+| <img src="assets/auth/basic.svg" alt="" height="28" /> | **Basic** (user and password) | <img src="assets/storage/check.svg" alt="yes" height="20" /> | The user name | The `scopes` of each user | CI | <img src="assets/storage/check.svg" alt="yes" height="20" /> |
+| <img src="assets/auth/oauth2.svg" alt="" height="28" /> | **OAuth2 / JWT** (`Bearer`) | <img src="assets/storage/check.svg" alt="yes" height="20" /> | The `sub` of the token, per issuer | The roles or scopes of the token, mapped to permissions; `required-claims` | CI, manually (Keycloak, Dex, Casdoor) | <img src="assets/storage/check.svg" alt="yes" height="20" /> |
+| <img src="assets/auth/oidc.svg" alt="" height="28" /> | **OIDC** (login to the web interface, logout at the provider) | <img src="assets/storage/check.svg" alt="yes" height="20" /> | The person logged in at the provider | The roles of the ID token, mapped to permissions | CI, manually (Keycloak, Dex) | <img src="assets/storage/check.svg" alt="yes" height="20" /> |
+| <img src="assets/auth/ldap.svg" alt="" height="28" /> | **LDAP** | Soon | | | | |
+| <img src="assets/auth/saml.svg" alt="" height="28" /> | **SAML 2.0** | Not natively | | | | |
+
+For SAML 2.0, put a provider that turns it into OIDC in front, such as Keycloak and its identity brokering. See [Authentication](website/docs/operations/authentication.md) and [Security](website/docs/operations/security.md).
 
 ## Contributing
 
